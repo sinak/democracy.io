@@ -26,6 +26,7 @@ Cloudflare dashboard → **My Profile → API Tokens → Create Token → Create
 | Name | `democracy.io GitHub preview deploys` |
 | Permissions | **Account · Workers Scripts · Edit** |
 | | **Account · D1 · Edit** |
+| | **Account · Queues · Edit** (for staging deploys, see `docs/staging.md`) |
 | Account Resources | Include → *the democracy.io account only* |
 | Zone Resources | none needed (previews use workers.dev, not a custom route) |
 | Client IP filtering | leave empty (GitHub runners have changing IPs) |
@@ -56,14 +57,9 @@ rather than skipping.
 
 ### 3. Make sure the staging Worker exists
 
-`wrangler versions upload` only adds versions to a Worker that already exists. If
-`democracy-io-staging` has never been deployed, deploy it once from your machine:
-
-```bash
-cd apps/web
-npm run db:migrate:staging
-CLOUDFLARE_ENV=staging npm run deploy
-```
+`wrangler versions upload` only adds versions to a Worker that already exists. The
+`deploy-staging` job creates `democracy-io-staging` on the first push to `revamp` after the
+token is added (see `docs/staging.md`), so previews start working after that.
 
 Preview URLs follow `workers_dev`, which is on by default. If you ever set
 `"workers_dev": false` in `wrangler.jsonc`, also set `"preview_urls": true`, or the job will

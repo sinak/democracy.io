@@ -141,3 +141,125 @@ jobs:
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
+
+  deploy-staging:
+    # Deploys every push to the revamp branch to the staging Worker
+    # (democracy-io-staging, staging D1, staging queue). Skips (and stays green)
+    # when CLOUDFLARE_API_TOKEN is absent. Setup: docs/staging.md
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/revamp'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Must be set for the build as well as every wrangler command (see the preview job).
+      CLOUDFLARE_ENV: staging
+      STAGING_QUEUE: democracy-io-delivery-staging
+    steps:
+      - name: Check for Cloudflare credentials
+        id: gate
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Staging deploy skipped::CLOUDFLARE_API_TOKEN is not set. See docs/staging.md."
+            exit 0
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=Staging deploy misconfigured::CLOUDFLARE_API_TOKEN is set but CLOUDFLARE_ACCOUNT_ID is not. See docs/staging.md."
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm ci
+
+      - name: Make sure the staging queue exists
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: apps/web
+        run: |
+          if npx wrangler queues info "$STAGING_QUEUE" > /dev/null 2>&1; then
+            echo "Queue $STAGING_QUEUE exists."
+          else
+            npx wrangler queues create "$STAGING_QUEUE"
+          fi
+
+      # Runs before the build, while wrangler still reads wrangler.jsonc directly.
+      - name: Apply D1 migrations to staging
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: apps/web
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm run build --workspace apps/web
+
+      - name: Prepare Worker secrets
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: apps/web
+        env:
+          SECRETS_FILE: ${{ runner.temp }}/staging-secrets.json
+          # Optional: copied to the Worker when set as repo secrets.
+          SMARTY_AUTH_ID: ${{ secrets.SMARTY_AUTH_ID }}
+          SMARTY_AUTH_TOKEN: ${{ secrets.SMARTY_AUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+        run: |
+          # Secrets the Worker already has are kept. The list is empty on the first deploy.
+          existing=$(npx wrangler secret list --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null || true)
+          json='{}'
+          add() { json=$(jq -c --arg k "$1" --arg v "$2" '. + {($k): $v}' <<<"$json"); }
+
+          # Generated once, then left alone so sessions survive redeploys.
+          # RELAY_SECRET is deliberately NOT the production relay's secret: the
+          # relay rejects staging, so staging can never deliver real messages
+          # to Congress.
+          for name in SESSION_SECRET IP_SALT RELAY_SECRET; do
+            if ! grep -qx "$name" <<<"$existing"; then
+              value=$(openssl rand -hex 32)
+              echo "::add-mask::$value"
+              add "$name" "$value"
+              echo "Generating $name"
+            fi
+          done
+
+          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY ADMIN_EMAIL; do
+            if [ -n "${!name}" ]; then
+              add "$name" "${!name}"
+              echo "Syncing $name from repo secrets"
+            fi
+          done
+
+          echo "$json" > "$SECRETS_FILE"
+
+      - name: Deploy to staging
+        id: deploy
+        if: steps.gate.outputs.enabled == 'true'
+        working-directory: apps/web
+        env:
+          SECRETS_FILE: ${{ runner.temp }}/staging-secrets.json
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
+        run: |
+          npx wrangler deploy --secrets-file "$SECRETS_FILE" \
+            --message "revamp @ ${GITHUB_SHA:0:7}"
+          rm -f "$SECRETS_FILE"
+          url=$(jq -r 'select(.type == "deploy") | .targets[]? // empty' "$WRANGLER_OUTPUT_FILE_PATH" | grep -m1 'workers.dev' || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Staging deployed"
+            echo "Commit ${GITHUB_SHA:0:7}"
+            [ -n "$url" ] && echo "$url"
+          } >> "$GITHUB_STEP_SUMMARY"

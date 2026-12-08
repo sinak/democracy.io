@@ -22,7 +22,7 @@ export interface TopicBrief {
 
 /** A brief is shown for this long; the daily job refreshes it well before. */
 export const BRIEF_MAX_AGE_DAYS = 4;
-const REFRESH_AFTER_HOURS = 20;
+const REFRESH_AFTER_HOURS = 22;
 
 interface ResearchConfig extends LlmConfig {
   researchModel?: string;
@@ -73,7 +73,7 @@ export async function researchTopic(
   { now = new Date(), fetchImpl = fetch }: { now?: Date; fetchImpl?: typeof fetch } = {},
 ): Promise<{ summary: string; sources: Source[]; model: string } | null> {
   if (!cfg.apiKey) throw new LlmUnavailableError("AI is not configured.");
-  const model = cfg.researchModel ?? cfg.model ?? "google/gemma-4-31b-it";
+  const model = cfg.researchModel ?? cfg.model ?? "openai/gpt-6-luna";
   const today = now.toISOString().slice(0, 10);
   const instructions = [
     `Today is ${today}. You brief constituents who are about to write to their members of the U.S. Congress.`,
@@ -97,7 +97,7 @@ export async function researchTopic(
       instructions,
       input: JSON.stringify({ topic: topic.name, policyArea: topic.area ?? undefined }),
       tools: [{ type: "openrouter:web_search", parameters: { engine: "exa", max_results: 6, search_context_size: "low" } }],
-      max_tool_calls: 3,
+      max_tool_calls: 2,
       reasoning: { effort: "medium" },
       max_output_tokens: 1500,
       provider: { data_collection: "deny" },
@@ -108,7 +108,7 @@ export async function researchTopic(
   });
   if (!res.ok) throw new LlmUnavailableError(`Research returned ${res.status}`);
   const data = (await res.json()) as Parameters<typeof outputText>[0];
-  const text = outputText(data).trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
+  const text = outputText(data).trim();
   let parsed: { summary?: unknown; sources?: unknown };
   try {
     parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
@@ -146,7 +146,7 @@ async function topicsToRefresh(db: D1Database, limit: number, now: Date) {
 }
 
 /** Hourly job: refreshes a few briefs at a time so no run takes long. */
-export async function refreshTopicBriefs(db: D1Database, cfg: ResearchConfig, { limit = 4, now = new Date(), fetchImpl }: { limit?: number; now?: Date; fetchImpl?: typeof fetch } = {}) {
+export async function refreshTopicBriefs(db: D1Database, cfg: ResearchConfig, { limit = 2, now = new Date(), fetchImpl }: { limit?: number; now?: Date; fetchImpl?: typeof fetch } = {}) {
   if (!cfg.apiKey) return 0;
   let done = 0;
   for (const t of await topicsToRefresh(db, limit, now)) {

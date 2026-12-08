@@ -1,0 +1,195 @@
+import { useState } from "react";
+import { Form } from "react-router";
+import { suggestChangeKind as suggestKind } from "~/lib/letter-diff";
+import { ErrorList, buttonOutline, buttonPrimary, inputClass, labelClass } from "./site";
+
+export interface CampaignFormValues {
+  title: string;
+  summary: string;
+  body: string;
+  subject: string;
+  letter: string;
+  issueId: string;
+  recipients: "all" | "senate" | "house";
+  goal: string;
+  allowStories: boolean;
+  showPublicLetters: boolean;
+  askForUpdates: boolean;
+  organizationName: string;
+  organizationUrl: string;
+}
+
+export const EMPTY_CAMPAIGN: CampaignFormValues = {
+  title: "",
+  summary: "",
+  body: "",
+  subject: "",
+  letter: "",
+  issueId: "",
+  recipients: "all",
+  goal: "",
+  allowStories: true,
+  showPublicLetters: true,
+  askForUpdates: false,
+  organizationName: "",
+  organizationUrl: "",
+};
+
+export function CampaignForm({
+  values,
+  issues,
+  errors,
+  busy,
+  mode,
+  versionNote,
+  original,
+}: {
+  values: CampaignFormValues;
+  issues: Array<{ id: string; name: string }>;
+  errors?: string[] | null;
+  busy: boolean;
+  mode: "create" | "edit-draft" | "edit-published";
+  versionNote?: { number: number } | null;
+  original?: { subject: string; letter: string } | null;
+}) {
+  const [title, setTitle] = useState(values.title);
+  const [letter, setLetter] = useState(values.letter);
+  const [subject, setSubject] = useState(values.subject);
+  const [org, setOrg] = useState(Boolean(values.organizationName));
+  const changed = original && (original.letter !== letter || original.subject !== subject);
+  const suggestion = changed ? suggestKind(original!.letter, letter, original!.subject, subject) : null;
+
+  return (
+    <div className="flex flex-wrap items-start gap-9">
+      <Form method="post" className="flex min-w-0 flex-[999_1_600px] flex-col gap-[22px]">
+        <ErrorList errors={errors} />
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+          Campaign title
+          <input name="title" required maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Fund school counselors in every public school" className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+          One-line summary <span className="font-normal text-muted">(shown on cards and share previews)</span>
+          <input name="summary" maxLength={300} defaultValue={values.summary} className={inputClass} />
+        </label>
+        <div className="flex flex-wrap gap-4">
+          <label className="flex flex-[1_1_240px] flex-col gap-1.5 text-[15px] font-semibold">
+            Topic
+            <select name="issueId" defaultValue={values.issueId} className={inputClass}>
+              <option value="">Choose a topic…</option>
+              {issues.map((i) => (
+                <option key={i.id} value={i.id}>{i.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-[1_1_240px] flex-col gap-1.5 text-[15px] font-semibold">
+            Who it goes to
+            <select name="recipients" defaultValue={values.recipients} className={inputClass}>
+              <option value="all">Each person's representative and both senators</option>
+              <option value="senate">Senators only</option>
+              <option value="house">House representative only</option>
+            </select>
+          </label>
+        </div>
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+          Why this matters
+          <textarea name="body" rows={5} maxLength={5000} defaultValue={values.body} placeholder="Shown on the campaign page. Explain what's happening and what you're asking Congress to do." className={`${inputClass} leading-relaxed`} />
+        </label>
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+          Letter subject
+          <input name="subject" maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+          The letter
+          <span className="text-[13px] font-normal text-muted">We add "Dear Senator …," for each office. Supporters can send it as written or add their own story.</span>
+          <textarea name="letter" rows={10} maxLength={10000} value={letter} onChange={(e) => setLetter(e.target.value)} className={`${inputClass} leading-relaxed`} />
+          <span className="text-[13px] font-normal text-muted">
+            {mode === "edit-published"
+              ? `Currently letter version ${versionNote?.number ?? 1}.`
+              : "You can keep editing after you publish. Small fixes keep the same campaign. Bigger rewrites publish as a new letter version, which congressional offices see as a new campaign; your page and totals carry over."}
+          </span>
+        </label>
+
+        {mode === "edit-published" && changed && (
+          <fieldset className="flex flex-col gap-2.5 rounded-xl border border-line bg-sand p-4">
+            <legend className="px-1 text-[15px] font-semibold">How big is this change?</legend>
+            <p className="text-sm text-body">
+              We suggest <strong>{suggestion === "major" ? "a new version" : "a small fix"}</strong> based on how much changed. If the letter now asks for something
+              different, choose a new version.
+            </p>
+            <label className="flex items-start gap-2.5 text-[15px]">
+              <input type="radio" name="changeKind" value="minor" defaultChecked={suggestion === "minor"} className="mt-1 size-4 accent-[#D23C17]" />
+              <span><strong>Small fix</strong>: typos or a sentence. Same letter version.</span>
+            </label>
+            <label className="flex items-start gap-2.5 text-[15px]">
+              <input type="radio" name="changeKind" value="major" defaultChecked={suggestion === "major"} className="mt-1 size-4 accent-[#D23C17]" />
+              <span><strong>New version</strong>: offices see it as a new campaign. Your page and totals carry over.</span>
+            </label>
+          </fieldset>
+        )}
+
+        <fieldset className="m-0 flex flex-col gap-3 rounded-xl border border-line px-5 pt-3 pb-5">
+          <legend className="px-1.5 text-[15px] font-semibold">Settings</legend>
+          <Check name="allowStories" defaultChecked={values.allowStories}>Let supporters add their own story to the letter</Check>
+          <Check name="showPublicLetters" defaultChecked={values.showPublicLetters}>Show supporters' public letters on the campaign page (they opt in per letter)</Check>
+          <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>
+          <label className="flex flex-wrap items-center gap-2.5 text-[15px]">
+            Letter goal
+            <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field px-2.5 py-2" />
+          </label>
+          <label className="flex items-center gap-2.5 text-[15px]">
+            <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-[#D23C17]" />
+            Organized by an organization
+          </label>
+          {org && (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+              <label className={labelClass}>Organization name<input name="organizationName" maxLength={100} defaultValue={values.organizationName} className={inputClass} /></label>
+              <label className={labelClass}>Website<input name="organizationUrl" type="url" placeholder="https://" defaultValue={values.organizationUrl} className={inputClass} /></label>
+            </div>
+          )}
+        </fieldset>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {mode === "edit-published" ? (
+            <button name="intent" value="save" className={buttonPrimary} disabled={busy}>Save changes</button>
+          ) : (
+            <>
+              <button name="intent" value="publish" className={buttonPrimary} disabled={busy}>Publish campaign</button>
+              <button name="intent" value="draft" className={buttonOutline} disabled={busy} formNoValidate>Save draft</button>
+            </>
+          )}
+          <span className="text-sm text-muted">Published campaigns get an automatic content review before they can appear in Trending.</span>
+        </div>
+      </Form>
+
+      <aside className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
+        <p className="text-[13px] font-semibold tracking-[0.06em] text-muted uppercase">Share preview</p>
+        <div className="overflow-hidden rounded-[14px] border border-line">
+          <div className="flex h-40 items-end bg-ink p-[18px]">
+            <span className="font-display text-2xl leading-tight font-bold text-white">{title || "Your campaign title"}</span>
+          </div>
+          <div className="flex flex-col gap-1.5 p-4">
+            <span className="text-[13px] text-muted">democracy.io/c/…</span>
+            <span className="text-[15px] font-semibold">Write to your legislators: {title || "your campaign"}</span>
+          </div>
+        </div>
+        <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-[#FBFAF8] p-5">
+          <h2 className="font-display text-lg font-semibold">What supporters see</h2>
+          <p className="text-sm leading-normal text-body">
+            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email
+            unless they opt in to updates.
+          </p>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
+  return (
+    <label className="flex items-start gap-2.5 text-[15px] leading-snug">
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C17]" />
+      <span>{children}</span>
+    </label>
+  );
+}
+

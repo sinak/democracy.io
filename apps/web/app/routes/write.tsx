@@ -160,9 +160,10 @@ export async function action({ request }: Route.ActionArgs) {
   // Topics: use what the person picked, otherwise suggest one per office.
   const { forms } = await formsFor(picked.map((l) => l.bioguideId));
   const areas = (await env.DB.prepare("SELECT id, name FROM issues WHERE kind = 'policy_area'").all<{ id: string; name: string }>()).results;
+  const campaignArea = joined?.campaign.issue_id ? areas.find((a) => a.id === joined.campaign.issue_id)?.name : undefined;
   const suggestion = await suggestTopics(
     { baseUrl: env.OPENROUTER_BASE_URL, apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL },
-    `${subject}\n\n${message}`,
+    `${campaignArea ? `${campaignArea}\n` : ""}${subject}\n\n${message}`,
     forms.map((f) => ({ bioguideId: f.bioguideId, options: topicOptions(f) })),
     areas.map((a) => a.name),
   );

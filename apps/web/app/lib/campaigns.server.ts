@@ -136,31 +136,7 @@ async function uniqueSlug(db: D1Database, title: string): Promise<string> {
   return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-/**
- * Words-level change ratio between two letters (0 = same, 1 = entirely different),
- * from the longest common subsequence of words.
- */
-export function changeRatio(a: string, b: string): number {
-  const wa = a.split(/\s+/).filter(Boolean);
-  const wb = b.split(/\s+/).filter(Boolean);
-  if (!wa.length && !wb.length) return 0;
-  // LCS with two rows; letters are capped at 10k characters so this stays small.
-  let prev = new Uint16Array(wb.length + 1);
-  for (let i = 1; i <= wa.length; i++) {
-    const cur = new Uint16Array(wb.length + 1);
-    for (let j = 1; j <= wb.length; j++) cur[j] = wa[i - 1] === wb[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
-    prev = cur;
-  }
-  const lcs = prev[wb.length];
-  return 1 - (2 * lcs) / (wa.length + wb.length);
-}
-
-/** Suggests minor or major from how much changed. The organizer decides. */
-export function suggestChangeKind(oldLetter: string, newLetter: string, oldSubject: string, newSubject: string): "minor" | "major" {
-  if (changeRatio(oldLetter, newLetter) > 0.15) return "major";
-  if (changeRatio(oldSubject, newSubject) > 0.5) return "major";
-  return "minor";
-}
+export { changeRatio, suggestChangeKind } from "./letter-diff";
 
 export async function createCampaign(
   db: D1Database,
@@ -333,4 +309,61 @@ export async function campaignsCreatedToday(db: D1Database, userId: string): Pro
 /** Whether people can send through this campaign right now. */
 export function isJoinable(c: CampaignRow): boolean {
   return c.status === "published" && c.moderation_status !== "blocked";
+}
+
+export async function issueOptions(db: D1Database): Promise<Array<{ id: string; name: string }>> {
+  const r = await db
+    .prepare("SELECT id, name FROM issues WHERE status = 'active' ORDER BY kind DESC, name")
+    .all<{ id: string; name: string }>();
+  return r.results;
+}
+
+export function formValuesFrom(c: CampaignRow, v: LetterVersion | null) {
+  return {
+    title: c.title,
+    summary: c.summary ?? "",
+    body: c.body_markdown ?? "",
+    subject: v?.subject ?? "",
+    letter: v?.letter_text === "(draft)" ? "" : (v?.letter_text ?? ""),
+    issueId: c.issue_id ?? "",
+    recipients: c.recipients,
+    goal: c.goal ? String(c.goal) : "",
+    allowStories: Boolean(c.allow_stories),
+    showPublicLetters: Boolean(c.show_public_letters),
+    askForUpdates: Boolean(c.ask_for_updates),
+    organizationName: c.organization_name ?? "",
+    organizationUrl: c.organization_url ?? "",
+  };
+}
+
+export function inputToFormValues(i: CampaignInput) {
+  return { ...i, issueId: i.issueId ?? "", goal: i.goal ? String(i.goal) : "" };
+}
+
+/** Browse list: published, not blocked or limited, most active first. */
+export async function browseCampaigns(db: D1Database, { issueId, limit = 30 }: { issueId?: string; limit?: number } = {}) {
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const r = await db
+    .prepare(
+      `SELECT c.slug, c.title, c.summary, i.name AS topic,
+              (SELECT count(*) FROM message_submissions ms WHERE ms.campaign_id = c.id) AS count,
+              (SELECT count(*) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ms.submitted_at >= ?) AS recent,
+              coalesce(c.organization_name, CASE WHEN p.visibility IN ('public', 'selective') AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
+       FROM campaigns c LEFT JOIN issues i ON i.id = c.issue_id LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
+       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') ${issueId ? "AND c.issue_id = ?" : ""}
+       ORDER BY recent DESC, c.first_published_at DESC
+       LIMIT ?`,
+    )
+    .bind(...(issueId ? [since, issueId, limit] : [since, limit]))
+    .all<{ slug: string; title: string; summary: string | null; topic: string | null; count: number; recent: number; organizer: string | null }>();
+  return r.results;
+}
+
+export async function campaignModerationTextFor(db: D1Database, id: string): Promise<string> {
+  const c = await getCampaignById(db, id);
+  const v = c ? await currentVersion(db, c) : null;
+  if (!c || !v) return "";
+  return [`Title: ${c.title}`, c.summary ? `Summary: ${c.summary}` : "", c.body_markdown ? `Page text: ${c.body_markdown}` : "", c.organization_name ? `Organization: ${c.organization_name} ${c.organization_url ?? ""}` : "", `Letter subject: ${v.subject}`, `Letter: ${v.letter_text}`]
+    .filter(Boolean)
+    .join("\n\n");
 }

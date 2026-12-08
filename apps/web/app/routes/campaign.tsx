@@ -1,0 +1,284 @@
+import { data, Form, Link, redirect, useNavigation } from "react-router";
+import type { Route } from "./+types/campaign";
+import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { ShareButtons } from "~/components/share";
+import { env, siteUrl } from "~/lib/config.server";
+import { getUser } from "~/lib/auth.server";
+import { hashIp } from "~/lib/crypto.server";
+import { clientIp, lookupAddress, signAddress } from "~/lib/flow.server";
+import { hit } from "~/lib/rate-limit.server";
+import { campaignCount, campaignModerationTextFor, currentVersion, getCampaignBySlug, isJoinable, publicLetters, versions } from "~/lib/campaigns.server";
+import { llmFromEnv, moderate } from "~/lib/moderation.server";
+
+export async function loader({ params, request }: Route.LoaderArgs) {
+  const c = await getCampaignBySlug(env.DB, params.slug);
+  if (!c) throw data(null, { status: 404 });
+  const user = await getUser(env.DB, request);
+  const isOrganizer = user?.id === c.organizer_user_id;
+  // Drafts and blocked campaigns are visible only to their organizer.
+  if (!isOrganizer && (c.status === "draft" || c.status === "disabled" || c.moderation_status === "blocked")) throw data(null, { status: 404 });
+  const [v, count, letters, all, issue, organizer, lastReview] = await Promise.all([
+    currentVersion(env.DB, c),
+    campaignCount(env.DB, c.id),
+    c.show_public_letters ? publicLetters(env.DB, c.id) : Promise.resolve([]),
+    versions(env.DB, c.id),
+    c.issue_id ? env.DB.prepare("SELECT name, slug FROM issues WHERE id = ?").bind(c.issue_id).first<{ name: string; slug: string }>() : null,
+    env.DB.prepare("SELECT handle, display_name, visibility, moderation_status FROM profiles WHERE user_id = ?").bind(c.organizer_user_id).first<{
+      handle: string | null; display_name: string | null; visibility: string | null; moderation_status: string;
+    }>(),
+    isOrganizer ? env.DB.prepare("SELECT trigger FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id).first<{ trigger: string }>() : null,
+  ]);
+  const showOrganizer = organizer && organizer.visibility && organizer.visibility !== "private" && organizer.moderation_status !== "blocked" && organizer.handle;
+  const url = new URL(request.url);
+  return {
+    c: {
+      slug: c.slug,
+      title: c.title,
+      summary: c.summary,
+      body: c.body_markdown,
+      status: c.status,
+      moderation: c.moderation_status,
+      moderationReason: c.moderation_reason,
+      recipients: c.recipients,
+      goal: c.goal,
+      allowStories: Boolean(c.allow_stories),
+      orgName: c.organization_name,
+      orgUrl: c.organization_url,
+      firstPublished: c.first_published_at,
+      updatedAt: v?.updated_at ?? c.updated_at,
+    },
+    letter: v ? { subject: v.subject, text: v.letter_text, number: v.version_number } : null,
+    versionCount: all.length,
+    count,
+    letters,
+    issue,
+    organizer: c.organization_name
+      ? { name: c.organization_name, href: c.organization_url }
+      : showOrganizer
+        ? { name: organizer!.display_name ?? organizer!.handle!, href: `/u/${organizer!.handle}` }
+        : null,
+    isOrganizer,
+    joinable: isJoinable(c),
+    appealed: lastReview?.trigger === "appeal",
+    justPublished: url.searchParams.get("published") === "1",
+    site: siteUrl(),
+  };
+}
+
+export function meta({ loaderData: d }: Route.MetaArgs) {
+  if (!d) return [{ title: "Campaign not found · democracy.io" }];
+  const description = d.c.summary ?? `Write to your legislators: ${d.c.title}`;
+  const url = `${SITE_URL}/c/${d.c.slug}`;
+  const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
+  return [
+    { title: `${d.c.title} · democracy.io` },
+    { name: "description", content: description },
+    { tagName: "link", rel: "canonical", href: url },
+    { property: "og:type", content: "website" },
+    { property: "og:title", content: d.c.title },
+    { property: "og:description", content: description },
+    { property: "og:url", content: url },
+    { name: "twitter:card", content: "summary" },
+    ...(noindex ? [{ name: "robots", content: "noindex" }] : []),
+  ];
+}
+
+export async function action({ params, request }: Route.ActionArgs) {
+  const c = await getCampaignBySlug(env.DB, params.slug);
+  if (!c) throw data(null, { status: 404 });
+  const form = await request.formData();
+  const intent = String(form.get("intent"));
+  if (intent === "join") {
+    const street = String(form.get("street") ?? "").trim();
+    const city = String(form.get("city") ?? "").trim();
+    const zip = String(form.get("zip") ?? "").trim();
+    if (!street || !/^\d{5}(-\d{4})?$/.test(zip)) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null }, { status: 400 });
+    const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+    if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null }, { status: 429 });
+    const found = await lookupAddress({ street, city, zip }).catch(() => null);
+    if (!found) return data({ intent, errors: ["We couldn't check that address right now. Please try again."], choices: null }, { status: 502 });
+    if (!found.length) return data({ intent, errors: ["We couldn't find that address. Check the street number and ZIP."], choices: null }, { status: 400 });
+    const hrefs = await Promise.all(found.map(async (a) => `/write?c=${encodeURIComponent(c.slug)}&a=${encodeURIComponent(await signAddress(a))}`));
+    if (hrefs.length === 1) throw redirect(hrefs[0]);
+    return { intent, errors: null, choices: found.map((a, i) => ({ label: a.address, href: hrefs[i] })) };
+  }
+  if (intent === "report") {
+    const reason = String(form.get("reason") ?? "").trim().slice(0, 1000);
+    if (!reason) return data({ intent, errors: ["Tell us briefly what's wrong."] }, { status: 400 });
+    const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+    if (ip && !(await hit(env.DB, `report:${ip}`, { limit: 10, windowSeconds: 86400 })).ok) return data({ intent, errors: ["Too many reports today."] }, { status: 429 });
+    await env.DB.prepare("INSERT INTO reports (id, item_type, item_id, reason, request_ip_hash) VALUES (?, 'campaign', ?, ?, ?)").bind(crypto.randomUUID(), c.id, reason, ip).run();
+    await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "report", { context: `A reader reported this: ${reason}` });
+    return { intent, done: true, errors: null };
+  }
+  if (intent === "appeal") {
+    const user = await getUser(env.DB, request);
+    if (user?.id !== c.organizer_user_id || c.moderation_status !== "blocked") throw data(null, { status: 403 });
+    const already = await env.DB.prepare("SELECT 1 FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? AND trigger = 'appeal' AND created_at > (SELECT coalesce(max(created_at), '') FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? AND trigger <> 'appeal')").bind(c.id, c.id).first();
+    if (already) return data({ intent, errors: ["This decision was already appealed. Edit the campaign to request a new review."] }, { status: 400 });
+    const note = String(form.get("note") ?? "").slice(0, 1000);
+    await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "appeal", {
+      context: `Earlier decision: ${c.moderation_reason ?? ""}. Organizer's appeal: ${note}`,
+    });
+    return { intent, done: true, errors: null };
+  }
+  return data({ intent, errors: ["Unknown action."] }, { status: 400 });
+}
+
+export default function CampaignPage({ loaderData: d, actionData }: Route.ComponentProps) {
+  const nav = useNavigation();
+  const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
+  const to = d.c.recipients === "senate" ? "Goes to your two senators" : d.c.recipients === "house" ? "Goes to your House representative" : "Goes to your House rep and both senators";
+  const shareUrl = `${d.site}/c/${d.c.slug}`;
+  return (
+    <Page>
+      <JsonLd data={{ "@context": "https://schema.org", "@type": "WebPage", name: d.c.title, description: d.c.summary ?? undefined, url: `${SITE_URL}/c/${d.c.slug}` }} />
+      <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-10 px-6 pt-10 pb-18">
+        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+          {d.isOrganizer && <OrganizerBar d={d} actionData={actionData} busy={nav.state === "submitting"} />}
+          {d.issue && (
+            <Link to={`/topics/${d.issue.slug}`} className="self-start rounded-md bg-tint px-2 py-1 text-[13px] font-semibold text-link no-underline">
+              {d.issue.name} · Campaign
+            </Link>
+          )}
+          <h1 className="font-display text-[clamp(2.1rem,5vw,2.9rem)] leading-[1.08] font-bold tracking-[-0.015em]">{d.c.title}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px] text-muted">
+            {d.organizer && (
+              <span>
+                Started by {d.organizer.href ? <a href={d.organizer.href}>{d.organizer.name}</a> : d.organizer.name}
+                {d.c.firstPublished && ` on ${new Date(d.c.firstPublished).toLocaleDateString("en-US", { dateStyle: "medium" })}`}
+              </span>
+            )}
+            <span>
+              <strong className="text-ink">{d.count.people.toLocaleString()}</strong> {d.count.people === 1 ? "person has" : "people have"} written
+            </span>
+            <span>{to}</span>
+            {d.versionCount > 1 && d.letter && <span>Letter version {d.letter.number}</span>}
+          </div>
+          {pct !== null && (
+            <div>
+              <div className="h-2 rounded-full bg-sand-2" role="progressbar" aria-valuenow={d.count.people} aria-valuemin={0} aria-valuemax={d.c.goal!} aria-label="Progress toward goal">
+                <div className="h-2 rounded-full bg-[linear-gradient(90deg,#f85628,#F93469)]" style={{ width: `${Math.max(pct, 1)}%` }} />
+              </div>
+              <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a {d.c.goal!.toLocaleString()} letter goal</p>
+            </div>
+          )}
+          {d.c.body && (
+            <section className="flex flex-col gap-3.5 rounded-[14px] border border-line p-7">
+              <h2 className="text-[13px] font-semibold tracking-[0.06em] text-muted uppercase">Why this matters (from the organizer)</h2>
+              <div className="flex flex-col gap-3 text-[17px] leading-relaxed">
+                {d.c.body.split(/\n{2,}/).map((p, i) => <p key={i} className="whitespace-pre-line">{p}</p>)}
+              </div>
+            </section>
+          )}
+          {d.letter && (
+            <section className="flex flex-col gap-3" aria-labelledby="letter-h">
+              <h2 id="letter-h" className="font-display text-[26px] font-semibold">The letter</h2>
+              <div className="rounded-xl border border-line bg-[#FBFAF8] p-6">
+                <p className="text-sm font-semibold text-muted">Subject: {d.letter.subject}</p>
+                <p className="mt-3 text-[15px] text-muted">Dear [your legislator],</p>
+                <div className="mt-2 flex flex-col gap-3 text-base leading-relaxed">
+                  {d.letter.text.split(/\n{2,}/).map((p, i) => <p key={i} className="whitespace-pre-line">{p}</p>)}
+                </div>
+              </div>
+            </section>
+          )}
+          {d.letters.length > 0 && (
+            <section className="flex flex-col gap-3.5" aria-labelledby="letters-h">
+              <h2 id="letters-h" className="font-display text-[26px] font-semibold">Recent letters</h2>
+              <p className="text-[15px] text-muted">Shown only for people who chose to make their letter public.</p>
+              {d.letters.map((l) => (
+                <article key={l.id} className="flex flex-col gap-1.5 border-t border-line pt-4">
+                  <p className="text-[15px] font-semibold">{l.signature}</p>
+                  <p className="line-clamp-6 text-base leading-relaxed whitespace-pre-line text-body">{l.text}</p>
+                </article>
+              ))}
+            </section>
+          )}
+          <details className="mt-4 text-sm">
+            <summary className="cursor-pointer text-muted">Report this campaign</summary>
+            {actionData?.intent === "report" && "done" in actionData ? (
+              <p role="status" className="mt-2 text-body">Thanks. We've sent it for another review.</p>
+            ) : (
+              <Form method="post" className="mt-3 flex max-w-[480px] flex-col gap-2">
+                <input type="hidden" name="intent" value="report" />
+                {actionData?.intent === "report" && <ErrorList errors={actionData.errors} />}
+                <label className={labelClass}>What's wrong?<textarea name="reason" rows={3} maxLength={1000} className={inputClass} /></label>
+                <button className={buttonOutline + " self-start"}>Send report</button>
+              </Form>
+            )}
+          </details>
+        </main>
+
+        <aside id="join" className="flex min-w-0 flex-[1_1_380px] scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-white p-[26px] shadow-[0_2px_12px_rgba(21,23,28,0.06)] lg:sticky lg:top-6">
+          {d.justPublished && d.isOrganizer && (
+            <div role="status" className="rounded-lg bg-[#E8F4EC] p-3 text-[15px] text-[#1F6B3A]">
+              Published. Share the link below to get your first supporters.
+            </div>
+          )}
+          {d.joinable ? (
+            <>
+              <h2 className="font-display text-2xl font-semibold">Add your voice</h2>
+              <p className="text-[15px] text-body">Enter your address and we'll send this letter to your own legislators. {d.c.allowStories ? "You can add your own story first." : ""}</p>
+              <Form method="post" className="flex flex-col gap-3">
+                <input type="hidden" name="intent" value="join" />
+                {actionData?.intent === "join" && <ErrorList errors={actionData.errors} />}
+                {actionData?.intent === "join" && "choices" in actionData && actionData.choices && (
+                  <div className="flex flex-col gap-2" role="status">
+                    <p className="text-[15px] font-semibold">Which of these is your address?</p>
+                    {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
+                  </div>
+                )}
+                <label className={labelClass}>Street address<input name="street" required autoComplete="street-address" className={inputClass} /></label>
+                <div className="flex flex-wrap gap-3">
+                  <label className={`${labelClass} flex-[2_1_150px]`}>City<input name="city" autoComplete="address-level2" className={inputClass} /></label>
+                  <label className={`${labelClass} flex-[1_1_90px]`}>ZIP<input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} /></label>
+                </div>
+                <button className={buttonPrimary} disabled={nav.state === "submitting"}>{nav.state === "submitting" ? "Finding your legislators…" : "Continue"}</button>
+              </Form>
+            </>
+          ) : (
+            <p className="text-[15px] text-body">{d.c.status === "archived" ? "This campaign has ended." : "This campaign isn't accepting letters right now."}</p>
+          )}
+          <div className="flex flex-col gap-2 border-t border-line pt-4">
+            <p className="text-sm font-semibold">Share this campaign</p>
+            <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
+          </div>
+        </aside>
+      </div>
+    </Page>
+  );
+}
+
+function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loaderData"]; actionData: Route.ComponentProps["actionData"]; busy: boolean }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-line bg-sand p-4 text-[15px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          You organize this campaign · <strong>{d.c.status}</strong>
+          {d.c.status === "published" && d.c.moderation === "pending" && " · content review pending"}
+          {d.c.moderation === "limited" && " · live, but kept out of Trending"}
+        </span>
+        <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
+      </div>
+      {d.c.moderation === "blocked" && (
+        <div className="flex flex-col gap-2 rounded-lg border border-[#E9A08A] bg-white p-3">
+          <p className="font-semibold text-[#A3201A]">This campaign is hidden by our automated content review.</p>
+          {d.c.moderationReason && <p className="text-body">{d.c.moderationReason}</p>}
+          {actionData?.intent === "appeal" && "done" in actionData ? (
+            <p role="status">Your appeal was reviewed. Reload to see the result.</p>
+          ) : d.appealed ? (
+            <p className="text-sm text-muted">Your appeal was reviewed and the decision stands. Editing the campaign starts a fresh review.</p>
+          ) : (
+            <Form method="post" className="flex flex-col gap-2">
+              <input type="hidden" name="intent" value="appeal" />
+              {actionData?.intent === "appeal" && <ErrorList errors={actionData.errors} />}
+              <label className={labelClass}>Why should this be reconsidered? (optional)<textarea name="note" rows={2} maxLength={1000} className={inputClass} /></label>
+              <button className={buttonOutline + " self-start"} disabled={busy}>Appeal: ask for a second review</button>
+            </Form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

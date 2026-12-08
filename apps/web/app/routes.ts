@@ -7,6 +7,11 @@ export default [
   route("write", "routes/write.tsx"),
   route("sent", "routes/sent.tsx"),
   route("api/topics", "routes/api.topics.ts"),
+  // Campaigns
+  route("campaigns", "routes/campaigns-index.tsx"),
+  route("campaigns/new", "routes/campaigns-new.tsx"),
+  route("c/:slug", "routes/campaign.tsx"),
+  route("c/:slug/edit", "routes/campaign-edit.tsx"),
   // Accounts and profiles
   route("sign-in", "routes/sign-in.tsx"),
   route("auth/verify", "routes/auth.verify.tsx"),

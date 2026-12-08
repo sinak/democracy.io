@@ -1,0 +1,78 @@
+// Picks each office's required topic option for a message, and a policy area for
+// our own topic tracking. AI first; a keyword match is the fallback so sending
+// never depends on the AI being up.
+import { chatJson, type LlmConfig } from "./openrouter.server";
+
+export interface TopicRequest {
+  bioguideId: string;
+  options: Array<{ label: string; value: string }>;
+}
+
+const STOP = new Set("the a an and or of to in for on with my our your is are be this that it as at by from i we you".split(" "));
+
+function words(s: string): Set<string> {
+  return new Set(
+    s
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length > 2 && !STOP.has(w))
+      .map((w) => w.replace(/(ies|es|s)$/, "")),
+  );
+}
+
+/** Best option by word overlap with the message; falls back to a general option, then the first. */
+export function keywordPick(message: string, options: Array<{ label: string; value: string }>): string | undefined {
+  if (!options.length) return undefined;
+  const msg = words(message);
+  let best = { score: 0, value: "" };
+  for (const o of options) {
+    let score = 0;
+    for (const w of words(o.label)) if (msg.has(w)) score++;
+    if (score > best.score) best = { score, value: o.value };
+  }
+  if (best.score > 0) return best.value;
+  const general = options.find((o) => /general|other|miscellaneous/i.test(o.label));
+  return (general ?? options[0]).value;
+}
+
+export async function suggestTopics(
+  llm: LlmConfig,
+  message: string,
+  offices: TopicRequest[],
+  policyAreas: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ perOffice: Record<string, string>; policyArea: string | null; source: "ai" | "keywords" }> {
+  const fallback = () => ({
+    perOffice: Object.fromEntries(
+      offices.filter((o) => o.options.length).map((o) => [o.bioguideId, keywordPick(message, o.options)!]),
+    ),
+    policyArea: keywordPick(message, policyAreas.map((p) => ({ label: p, value: p }))) ?? null,
+    source: "keywords" as const,
+  });
+  if (!message.trim() || message.trim().split(/\s+/).length < 7) return fallback();
+  try {
+    const out = await chatJson<{ topics?: Array<{ bioguideId: string; option: string }>; policyArea?: string }>(
+      llm,
+      [
+        "You classify a constituent's message to Congress.",
+        "Return JSON: {\"topics\":[{\"bioguideId\":string,\"option\":string}],\"policyArea\":string}.",
+        "For each office choose exactly one option copied verbatim from its allowed options.",
+        "policyArea must be copied verbatim from the given policy areas.",
+        "Base choices only on the message. No extra keys.",
+      ].join(" "),
+      { message, offices: offices.map((o) => ({ bioguideId: o.bioguideId, allowedOptions: o.options.map((x) => x.label) })), policyAreas },
+      { maxTokens: 400, temperature: 0, fetchImpl },
+    );
+    const fb = fallback();
+    const perOffice: Record<string, string> = { ...fb.perOffice };
+    for (const t of out.topics ?? []) {
+      const office = offices.find((o) => o.bioguideId === t.bioguideId);
+      const match = office?.options.find((o) => o.label.trim().toLowerCase() === String(t.option).trim().toLowerCase());
+      if (match) perOffice[t.bioguideId] = match.value;
+    }
+    const pa = policyAreas.find((p) => p.toLowerCase() === String(out.policyArea ?? "").toLowerCase()) ?? fb.policyArea;
+    return { perOffice, policyArea: pa, source: "ai" };
+  } catch {
+    return fallback();
+  }
+}

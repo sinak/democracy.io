@@ -1,0 +1,224 @@
+// Delivers a message to each chosen office. The person is present, so we try
+// right away (an office may ask for a CAPTCHA they need to solve). If the relay
+// or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
+// retried in the background.
+import { makePOTCMessage, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import type { VerifiedAddress } from "./address.server";
+import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+
+export const MAX_SUBJECT = 200;
+export const MAX_MESSAGE = 10_000;
+
+export interface Recipient {
+  bioguideId: string;
+  recipientName: string;
+  /** e.g. "Dear Senator Schiff," */
+  greeting: string;
+  topic?: string;
+}
+
+export interface CampaignRef extends ServerCampaign {
+  campaignId: string;
+  letterVersionId: string;
+}
+
+export interface SendRequest {
+  address: VerifiedAddress;
+  sender: MessageSender;
+  subject: string;
+  message: string;
+  recipients: Recipient[];
+  campaign?: CampaignRef | null;
+  userId?: string | null;
+  issueId?: string | null;
+  isPublic?: boolean;
+  publicSignature?: string | null;
+  endpoint: string;
+  requestIpHash?: string | null;
+}
+
+export interface QueuedDelivery {
+  kind: "deliver";
+  submissionId: string;
+  potc: POTCMessage;
+}
+
+export interface SendOutcome {
+  submissionId: string;
+  bioguideId: string;
+  recipientName: string;
+  status: "success" | "captcha_needed" | "queued" | "error";
+  captchaUrl?: string;
+  error?: string;
+}
+
+export interface SendDeps {
+  db: D1Database;
+  relay: RelayConfig;
+  queue?: { send(body: QueuedDelivery, opts?: { delaySeconds?: number }): Promise<void> };
+  defaultCampaignTag: string;
+  fetchImpl?: typeof fetch;
+}
+
+export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sender"> & { recipients: unknown[] }): string[] {
+  const errors: string[] = [];
+  if (!req.recipients.length) errors.push("Choose at least one legislator.");
+  if (!req.subject.trim()) errors.push("Add a subject.");
+  if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
+  if (req.message.trim().length < 10) errors.push("Write a message (at least a sentence).");
+  if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString()} characters.`);
+  if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.sender.email)) errors.push("Add a valid email address.");
+  if (req.sender.phone && req.sender.phone.replace(/\D/g, "").length < 10) errors.push("Phone numbers need 10 digits.");
+  return errors;
+}
+
+export function formatPhone(raw: string | undefined): { phone?: string; parenPhone?: string } {
+  const d = (raw ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (d.length !== 10) return {};
+  return { phone: `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`, parenPhone: `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` };
+}
+
+export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<SendOutcome[]> {
+  const batchId = crypto.randomUUID();
+  const outcomes: SendOutcome[] = [];
+
+  await Promise.all(
+    req.recipients.map(async (r) => {
+      const body = `${r.greeting}\n\n${req.message.trim()}`;
+      const potc = makePOTCMessage(
+        {
+          bioguideId: r.bioguideId,
+          topic: r.topic,
+          subject: req.subject.trim(),
+          message: body,
+          sender: req.sender,
+          canonicalAddress: req.address,
+        },
+        req.campaign ?? null,
+        `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`,
+      );
+      const submissionId = crypto.randomUUID();
+      let result: DeliveryResult | { status: "queued" };
+      try {
+        result = await fillOutForm(deps.relay, potc, deps.fetchImpl);
+      } catch (err) {
+        if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
+          await deps.queue.send({ kind: "deliver", submissionId, potc }, { delaySeconds: 60 });
+          result = { status: "queued" };
+        } else {
+          result = { status: "error", error: (err as Error).message };
+        }
+      }
+      await deps.db
+        .prepare(
+          `INSERT INTO message_submissions (
+             id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
+             subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
+             campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
+             user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          submissionId,
+          batchId,
+          req.endpoint,
+          req.requestIpHash ?? null,
+          r.bioguideId,
+          r.recipientName,
+          r.topic ?? null,
+          req.subject.trim(),
+          body,
+          req.subject.trim().length,
+          body.length,
+          req.address.state,
+          req.address.district,
+          req.sender.county ?? req.address.county ?? null,
+          potc.campaign_tag,
+          req.campaign?.cwcCampaignUuid ?? null,
+          req.campaign?.orgName ?? null,
+          req.campaign?.orgUrl ?? null,
+          result.status,
+          "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
+          "uid" in result ? (result.uid ?? null) : null,
+          "error" in result ? (result.error ?? null) : null,
+          req.userId ?? null,
+          req.campaign?.campaignId ?? null,
+          req.campaign?.letterVersionId ?? null,
+          req.issueId ?? null,
+          req.isPublic ? 1 : 0,
+          req.isPublic ? (req.publicSignature ?? null) : null,
+          req.isPublic ? "pending" : null,
+        )
+        .run();
+      outcomes.push({
+        submissionId,
+        bioguideId: r.bioguideId,
+        recipientName: r.recipientName,
+        status: result.status,
+        captchaUrl: "captchaUrl" in result ? result.captchaUrl : undefined,
+        error: "error" in result ? result.error : undefined,
+      });
+    }),
+  );
+  const order = new Map(req.recipients.map((r, i) => [r.bioguideId, i]));
+  return outcomes.sort((a, b) => order.get(a.bioguideId)! - order.get(b.bioguideId)!);
+}
+
+/** Solves an office's CAPTCHA for a submission that belongs to this batch. */
+export async function solveCaptcha(
+  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl">,
+  submissionId: string,
+  answer: string,
+): Promise<DeliveryResult> {
+  const row = await deps.db
+    .prepare("SELECT delivery_uid, delivery_status FROM message_submissions WHERE id = ?")
+    .bind(submissionId)
+    .first<{ delivery_uid: string | null; delivery_status: string }>();
+  if (!row?.delivery_uid || row.delivery_status !== "captcha_needed") return { status: "error", error: "Nothing to solve." };
+  let result: DeliveryResult;
+  try {
+    result = await fillOutCaptcha(deps.relay, { uid: row.delivery_uid, answer: answer.trim() }, deps.fetchImpl);
+  } catch (err) {
+    return { status: "error", error: (err as Error).message };
+  }
+  if (result.status === "success") {
+    await deps.db
+      .prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_url = NULL, delivery_error = NULL WHERE id = ?")
+      .bind(submissionId)
+      .run();
+  } else if (result.status === "captcha_needed") {
+    // A wrong answer gets a fresh CAPTCHA image.
+    await deps.db
+      .prepare("UPDATE message_submissions SET delivery_url = ?, delivery_uid = ? WHERE id = ?")
+      .bind(result.captchaUrl ?? null, result.uid ?? row.delivery_uid, submissionId)
+      .run();
+  }
+  return result;
+}
+
+export const MAX_QUEUE_ATTEMPTS = 8;
+
+/** Queue consumer step for one delivery. Returns "retry" to ask the queue to try again later. */
+export async function processQueuedDelivery(
+  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl">,
+  job: QueuedDelivery,
+  attempt: number,
+): Promise<"done" | "retry"> {
+  let result: DeliveryResult;
+  try {
+    result = await fillOutForm(deps.relay, job.potc, deps.fetchImpl);
+  } catch (err) {
+    if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
+    result = { status: "error", error: (err as Error).message };
+  }
+  // Nobody is there to solve a CAPTCHA in the background; record it so the
+  // sender can be told to use the office's own form.
+  const status = result.status === "captcha_needed" ? "error" : result.status;
+  const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
+  await deps.db
+    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ? WHERE id = ?")
+    .bind(status, error, job.submissionId)
+    .run();
+  return "done";
+}

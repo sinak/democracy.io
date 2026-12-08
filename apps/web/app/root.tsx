@@ -9,6 +9,14 @@ import {
 
 import type { Route } from "./+types/root";
 import "./app.css";
+import { env } from "~/lib/config.server";
+import { getUser } from "~/lib/auth.server";
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const user = await getUser(env.DB, request).catch(() => null);
+  // Only whether someone is signed in reaches every page; never the email.
+  return { user: user ? { signedIn: true } : null };
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -25,10 +33,11 @@ export const links: Route.LinksFunction = () => [
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="scroll-smooth">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#ffffff" />
         <Meta />
         <Links />
       </head>

@@ -1,0 +1,152 @@
+import { data, Form, Link, redirect, useNavigation } from "react-router";
+import type { Route } from "./+types/sent";
+import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
+import { env, siteUrl } from "~/lib/config.server";
+import { signValue, verifyValue } from "~/lib/crypto.server";
+import { sessionSecret } from "~/lib/flow.server";
+import { solveCaptcha } from "~/lib/send.server";
+import { ShareButtons } from "~/components/share";
+
+interface Outcome {
+  id: string;
+  name: string;
+  status: "success" | "captcha_needed" | "queued" | "error";
+  captchaUrl?: string;
+  bioguideId: string;
+}
+interface SentResult {
+  outcomes: Outcome[];
+  campaign: { slug: string; title: string } | null;
+  subject: string;
+  signedIn: boolean;
+  email: string | null;
+}
+
+export function meta() {
+  return [{ title: "Message sent · democracy.io" }, { name: "robots", content: "noindex" }];
+}
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const r = new URL(request.url).searchParams.get("r");
+  const result = await verifyValue<SentResult>(sessionSecret(), r);
+  if (!result) throw redirect("/");
+  return { r: r!, result: { ...result, email: null }, hasEmail: Boolean(result.email), site: siteUrl() };
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const form = await request.formData();
+  const r = String(form.get("r") ?? "");
+  const result = await verifyValue<SentResult>(sessionSecret(), r);
+  if (!result) throw redirect("/");
+  const id = String(form.get("id") ?? "");
+  const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
+  if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
+  const answer = String(form.get("answer") ?? "").trim();
+  if (!answer) return data({ error: "Type the characters you see in the image.", id }, { status: 400 });
+  const res = await solveCaptcha({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, id, answer);
+  if (res.status === "error") return data({ error: "That didn't go through. Please try again in a moment.", id }, { status: 502 });
+  const next: SentResult = {
+    ...result,
+    outcomes: result.outcomes.map((o) =>
+      o.id !== id ? o : res.status === "success" ? { ...o, status: "success", captchaUrl: undefined } : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
+    ),
+  };
+  const token = await signValue(sessionSecret(), next, 6 * 3600);
+  if (res.status === "captcha_needed") {
+    return data({ error: "That wasn't quite right. Here's a new image to try.", id, r: token });
+  }
+  throw redirect(`/sent?r=${encodeURIComponent(token)}`);
+}
+
+const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
+  success: { text: "Delivered", tone: "text-[#1F6B3A]" },
+  queued: { text: "Sending: we'll keep trying for you", tone: "text-body" },
+  captcha_needed: { text: "Needs one more step", tone: "text-link" },
+  error: { text: "Didn't go through", tone: "text-[#A3201A]" },
+};
+
+export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
+  const { result, site } = loaderData;
+  const r: string = actionData && "r" in actionData && typeof actionData.r === "string" ? actionData.r : loaderData.r;
+  const nav = useNavigation();
+  const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
+  const allDone = captchas.length === 0;
+  const delivered = result.outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const shareUrl = result.campaign ? `${site}/c/${result.campaign.slug}` : site;
+  const shareText = result.campaign
+    ? `I just wrote to Congress about "${result.campaign.title}". Add your voice:`
+    : "I just wrote to my members of Congress. It takes two minutes:";
+
+  return (
+    <Page header={<SiteHeader minimal><Steps current={3} /></SiteHeader>}>
+      <main className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-12 pb-18">
+        <div>
+          <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">
+            {allDone ? (delivered > 0 ? "Your message is on its way." : "Your message didn't go through.") : "Almost there."}
+          </h1>
+          <p className="mt-3 text-lg text-body">
+            {allDone
+              ? delivered > 0
+                ? "Offices log every constituent message by topic. Thank you for speaking up."
+                : "Some offices' forms are temporarily broken. You can use their official contact form instead."
+              : captchas.length === 1
+                ? "One office asks you to prove you're a person before it accepts your message."
+                : `${captchas.length} offices ask you to prove you're a person before they accept your message.`}
+          </p>
+        </div>
+
+        <ul className="flex flex-col divide-y divide-line rounded-xl border border-line" aria-label="Delivery status">
+          {result.outcomes.map((o) => (
+            <li key={o.id} className="flex flex-col gap-3 p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-semibold">{o.name}</span>
+                <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
+              </div>
+              {o.status === "captcha_needed" && (
+                <Form method="post" className="flex flex-col gap-2.5">
+                  <input type="hidden" name="r" value={r} />
+                  <input type="hidden" name="id" value={o.id} />
+                  {actionData && "id" in actionData && actionData.id === o.id && <ErrorList errors={[actionData.error]} />}
+                  {o.captchaUrl && (
+                    <img src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line" />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <label className="sr-only" htmlFor={`ans-${o.id}`}>Characters in the image</label>
+                    <input id={`ans-${o.id}`} name="answer" autoComplete="off" required className={`${inputClass} max-w-[220px]`} placeholder="Type what you see" />
+                    <button className={buttonDark} disabled={nav.state === "submitting"}>Submit</button>
+                  </div>
+                  <p className="text-[13px] text-muted">This comes from the office's own website. An audio version isn't available, sorry.</p>
+                </Form>
+              )}
+              {o.status === "error" && (
+                <p className="text-sm text-body">
+                  Try again later, or use the office's <Link to={`/l/${o.bioguideId}`}>official contact form</Link>.
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {allDone && delivered > 0 && (
+          <section className="flex flex-col gap-3 rounded-xl bg-sand p-6" aria-labelledby="share-h">
+            <h2 id="share-h" className="font-display text-xl font-semibold">Ask a friend to write too</h2>
+            <p className="text-[15px] text-body">Offices pay attention to volume. One share often brings in two or three more messages.</p>
+            <ShareButtons url={shareUrl} text={shareText} />
+          </section>
+        )}
+
+        {!result.signedIn && allDone && (
+          <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
+            <h2 className="font-display text-xl font-semibold">Save time next time</h2>
+            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
+            <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
+          </section>
+        )}
+        {allDone && <div className="flex flex-wrap gap-3">
+          <Link to="/" className={buttonPrimary}>Write another message</Link>
+          <Link to="/campaigns" className={buttonOutline}>Browse campaigns</Link>
+        </div>}
+      </main>
+    </Page>
+  );
+}

@@ -1,0 +1,38 @@
+// Typed access to the Worker's bindings, variables and secrets.
+// Secrets are set with `wrangler secret put` (or .dev.vars locally).
+import { env as rawEnv } from "cloudflare:workers";
+
+export interface AppEnv {
+  DB: D1Database;
+  DELIVERY_QUEUE?: Queue<unknown>;
+  EMAIL?: { send(msg: { to: string; from: string; subject: string; html?: string; text?: string }): Promise<{ messageId: string }> };
+  SITE_URL?: string;
+  RELAY_URL?: string;
+  RELAY_SECRET?: string;
+  SMARTY_BASE_URL?: string;
+  SMARTY_AUTH_ID?: string;
+  SMARTY_AUTH_TOKEN?: string;
+  OPENROUTER_BASE_URL?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODEL?: string;
+  OPENROUTER_STRONG_MODEL?: string;
+  SESSION_SECRET?: string;
+  IP_SALT?: string;
+  EMAIL_FROM?: string;
+  CAMPAIGN_TAG?: string;
+  /** Set to "log" locally to print emails to the console instead of sending them. */
+  EMAIL_MODE?: string;
+  LEGISLATOR_DATA_BASE?: string;
+}
+
+export const env = rawEnv as unknown as AppEnv;
+
+export function siteUrl(): string {
+  return (env.SITE_URL ?? "https://democracy.io").replace(/\/$/, "");
+}
+
+export function required(name: keyof AppEnv): string {
+  const v = env[name];
+  if (typeof v !== "string" || !v) throw new Error(`Missing configuration: ${name}`);
+  return v;
+}

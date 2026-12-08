@@ -1,0 +1,13 @@
+# Copy to .dev.vars for local development with the mock services
+# (node dev-fixtures/mock-services.mjs). Never commit .dev.vars.
+LEGISLATOR_DATA_BASE=http://localhost:8799
+SMARTY_BASE_URL=http://localhost:8799
+SMARTY_AUTH_ID=dev
+SMARTY_AUTH_TOKEN=dev
+RELAY_URL=http://localhost:8799
+RELAY_SECRET=dev-relay-secret-at-least-32-characters-long
+SESSION_SECRET=dev-session-secret-at-least-32-characters-long
+IP_SALT=dev-salt
+EMAIL_MODE=log
+SITE_URL=http://localhost:5173
+# OPENROUTER_API_KEY=   (optional: without it, topics fall back to keyword matching and AI help is off)

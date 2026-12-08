@@ -1,0 +1,59 @@
+// Shared pieces of the address → write → send flow.
+import type { Legislator } from "@dio/core";
+import type { VerifiedAddress } from "./address.server";
+import { verifyAddress } from "./address.server";
+import { env, required } from "./config.server";
+import { signValue, verifyValue } from "./crypto.server";
+import { getLegislatorData } from "./legislators.server";
+import { getForms, type LegislatorForm } from "./potc.server";
+import { honorific } from "./legislator-page";
+
+export const ADDRESS_TTL = 6 * 3600;
+
+export function sessionSecret(): string {
+  return required("SESSION_SECRET");
+}
+
+export async function signAddress(a: VerifiedAddress) {
+  return signValue(sessionSecret(), a, ADDRESS_TTL);
+}
+
+export async function readAddress(token: string | null): Promise<VerifiedAddress | null> {
+  return verifyValue<VerifiedAddress>(sessionSecret(), token);
+}
+
+export function lookupAddress(input: { street: string; city?: string; zip: string }) {
+  return verifyAddress(input, { baseUrl: env.SMARTY_BASE_URL, authId: env.SMARTY_AUTH_ID, authToken: env.SMARTY_AUTH_TOKEN });
+}
+
+export async function legislatorsFor(address: VerifiedAddress): Promise<Legislator[]> {
+  const { index } = await getLegislatorData();
+  return index
+    .forDistrict(address.state, address.district)
+    .sort((a, b) => (a.chamber === b.chamber ? a.lastName.localeCompare(b.lastName) : a.chamber === "house" ? -1 : 1));
+}
+
+/** Office forms from Phantom; if the relay is down we still let people write (and queue). */
+export async function formsFor(ids: string[]): Promise<{ forms: LegislatorForm[]; relayDown: boolean }> {
+  try {
+    return { forms: await getForms({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids), relayDown: false };
+  } catch {
+    return { forms: ids.map((id) => ({ bioguideId: id, supported: true, defunct: false, elements: [] })), relayDown: true };
+  }
+}
+
+export function greetingFor(l: Legislator): string {
+  return `Dear ${honorific(l)} ${l.lastName},`;
+}
+
+export function recipientName(l: Legislator): string {
+  return `${l.chamber === "senate" ? "Sen." : "Rep."} ${l.firstName} ${l.lastName}`;
+}
+
+export function districtLabel(l: Legislator): string {
+  return l.chamber === "senate" ? l.state : `${l.state}-${l.district === 0 ? "AL" : l.district}`;
+}
+
+export function clientIp(request: Request): string | null {
+  return request.headers.get("CF-Connecting-IP");
+}

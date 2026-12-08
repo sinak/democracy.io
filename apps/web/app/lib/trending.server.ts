@@ -1,0 +1,65 @@
+// Trending = most messages in the last 7 days, above a minimum count, and only
+// items the AI moderator approved (campaigns) or active topics.
+
+export const TRENDING_DAYS = 7;
+export const MIN_TRENDING_MESSAGES = 10;
+
+export interface TrendingTopic {
+  slug: string;
+  name: string;
+  count: number;
+}
+
+export async function trendingTopics(
+  db: D1Database,
+  { limit = 8, now = new Date(), min = MIN_TRENDING_MESSAGES }: { limit?: number; now?: Date; min?: number } = {},
+): Promise<TrendingTopic[]> {
+  const since = new Date(now.getTime() - TRENDING_DAYS * 86400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT i.slug AS slug, i.name AS name, count(ms.id) AS count
+       FROM message_submissions ms
+       JOIN issues i ON i.id = coalesce((SELECT merged_into FROM issues WHERE id = ms.issue_id AND status = 'merged'), ms.issue_id)
+       WHERE ms.submitted_at >= ? AND i.status = 'active' AND lower(ms.delivery_status) <> 'error'
+       GROUP BY i.id
+       HAVING count(ms.id) >= ?
+       ORDER BY count DESC, i.name
+       LIMIT ?`,
+    )
+    .bind(since, min, limit)
+    .all<TrendingTopic>();
+  return results;
+}
+
+export interface CampaignSummary {
+  slug: string;
+  title: string;
+  summary: string | null;
+  topic: string | null;
+  count: number;
+  organizer: string | null;
+}
+
+export async function trendingCampaigns(
+  db: D1Database,
+  { limit = 3, now = new Date(), min = MIN_TRENDING_MESSAGES }: { limit?: number; now?: Date; min?: number } = {},
+): Promise<CampaignSummary[]> {
+  const since = new Date(now.getTime() - TRENDING_DAYS * 86400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT c.slug, c.title, c.summary, i.name AS topic, count(ms.id) AS count,
+              coalesce(c.organization_name, CASE WHEN p.visibility IN ('public', 'selective') THEN p.display_name END) AS organizer
+       FROM campaigns c
+       JOIN message_submissions ms ON ms.campaign_id = c.id AND ms.submitted_at >= ?
+       LEFT JOIN issues i ON i.id = c.issue_id
+       LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
+       WHERE c.status = 'published' AND c.moderation_status = 'approved'
+       GROUP BY c.id
+       HAVING count(ms.id) >= ?
+       ORDER BY count DESC
+       LIMIT ?`,
+    )
+    .bind(since, min, limit)
+    .all<CampaignSummary>();
+  return results;
+}

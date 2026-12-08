@@ -1,0 +1,138 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { verifyRelayRequest } from "@dio/core";
+import { processQueuedDelivery, sendMessages, solveCaptcha, validateSend, formatPhone, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
+import { freshDb } from "./helpers/d1";
+
+const SECRET = "x".repeat(40);
+let db: D1Database;
+let dispose: () => Promise<void>;
+beforeAll(async () => ({ db, dispose } = await freshDb()));
+afterAll(() => dispose());
+
+// A fake relay that checks signatures like the real one and answers per office.
+function fakeRelay(answers: Record<string, () => Response | Promise<Response>>, seen: Array<{ path: string; body: any }> = []) {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = String(init?.body);
+    const h = init?.headers as Record<string, string>;
+    const ok = await verifyRelayRequest(SECRET, "POST", url.pathname, body, h["x-dio-timestamp"], h["x-dio-signature"]);
+    if (!ok.ok) return new Response("{}", { status: 401 });
+    const parsed = JSON.parse(body);
+    seen.push({ path: url.pathname, body: parsed });
+    const key = url.pathname === "/fill-out-captcha" ? `captcha:${parsed.answer}` : parsed.bio_id;
+    return answers[key]();
+  }) as typeof fetch;
+}
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+
+const base: SendRequest = {
+  address: {
+    address: "1 Main St, Laguna Hills CA 92653",
+    district: "40",
+    state: "CA",
+    county: "Orange",
+    components: { primaryNumber: "1", streetName: "Main", streetSuffix: "St", cityName: "Laguna Hills", stateAbbreviation: "CA", zipcode: "92653" },
+  },
+  sender: { namePrefix: "Ms.", firstName: "Jo", lastName: "Rivera", email: "jo@example.com", ...formatPhone("949 555 0100") },
+  subject: "Fund school counselors",
+  message: "Our schools need more counselors. Please support the bill.",
+  recipients: [
+    { bioguideId: "S001150", recipientName: "Sen. Adam Schiff", greeting: "Dear Senator Schiff,", topic: "Education" },
+    { bioguideId: "K000397", recipientName: "Rep. Young Kim", greeting: "Dear Representative Kim," },
+    { bioguideId: "P000145", recipientName: "Sen. Alex Padilla", greeting: "Dear Senator Padilla," },
+  ],
+  endpoint: "/write",
+};
+
+describe("sendMessages", () => {
+  it("delivers, asks for CAPTCHAs, queues when the relay is down, and records each office", async () => {
+    const queued: QueuedDelivery[] = [];
+    const seen: Array<{ path: string; body: any }> = [];
+    const fetchImpl = fakeRelay(
+      {
+        S001150: () => json({ status: "success" }),
+        K000397: () => json({ status: "captcha_needed", url: "https://captcha/img.png", uid: "uid-1" }),
+        P000145: () => new Response("bad gateway", { status: 502 }),
+      },
+      seen,
+    );
+    const out = await sendMessages(base, {
+      db,
+      relay: { url: "http://relay.test", secret: SECRET },
+      queue: { send: async (b) => void queued.push(b) },
+      defaultCampaignTag: "democracy.io",
+      fetchImpl,
+    });
+    expect(out.map((o) => [o.bioguideId, o.status])).toEqual([
+      ["S001150", "success"],
+      ["K000397", "captcha_needed"],
+      ["P000145", "queued"],
+    ]);
+    const schiff = seen.find((s) => s.body.bio_id === "S001150")!.body;
+    expect(schiff.fields.$MESSAGE).toBe("Dear Senator Schiff,\n\nOur schools need more counselors. Please support the bill.");
+    expect(schiff.fields.$TOPIC).toBe("Education");
+    expect(schiff.fields.$PHONE).toBe("949-555-0100");
+    expect(schiff.campaign_tag).toMatch(/^democracy\.io-[0-9a-f]{32}$/);
+    expect(queued).toHaveLength(1);
+
+    const rows = await db.prepare("SELECT bioguide_id, delivery_status, is_public, public_signature FROM message_submissions ORDER BY bioguide_id").all();
+    expect(rows.results.map((r: any) => [r.bioguide_id, r.delivery_status, r.is_public, r.public_signature])).toEqual([
+      ["K000397", "captcha_needed", 0, null],
+      ["P000145", "queued", 0, null],
+      ["S001150", "success", 0, null],
+    ]);
+
+    // Solving the CAPTCHA: a wrong answer gets a new image, a right one delivers.
+    const captchaFetch = fakeRelay({
+      "captcha:wrong": () => json({ status: "captcha_needed", url: "https://captcha/2.png", uid: "uid-2" }),
+      "captcha:right": () => json({ status: "success" }),
+    });
+    const kim = out[1].submissionId;
+    expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "wrong")).status).toBe("captcha_needed");
+    expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "right")).status).toBe("success");
+    expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "right")).status).toBe("error");
+
+    // The queue retries while the relay is down, then records the outcome.
+    const down = fakeRelay({ P000145: () => new Response("", { status: 503 }) });
+    const up = fakeRelay({ P000145: () => json({ status: "success" }) });
+    const relay = { url: "http://relay.test", secret: SECRET };
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: down }, queued[0], 1)).toBe("retry");
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: up }, queued[0], 2)).toBe("done");
+    const p = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(queued[0].submissionId).first<{ delivery_status: string }>();
+    expect(p?.delivery_status).toBe("success");
+  });
+
+  it("gives up after the last queue attempt and records an error", async () => {
+    const job: QueuedDelivery = { kind: "deliver", submissionId: crypto.randomUUID(), potc: { bio_id: "X", fields: {}, campaign_tag: "t" } };
+    await db
+      .prepare("INSERT INTO message_submissions (id, batch_id, endpoint, bioguide_id, subject, message_body, subject_length, message_length, delivery_status) VALUES (?, 'b', 'e', 'X', 's', 'm', 1, 1, 'queued')")
+      .bind(job.submissionId)
+      .run();
+    const down = fakeRelay({ X: () => new Response("", { status: 503 }) });
+    expect(await processQueuedDelivery({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: down }, job, 8)).toBe("done");
+    const row = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first<{ delivery_status: string }>();
+    expect(row?.delivery_status).toBe("error");
+  });
+
+  it("stores a public signature only when the letter is public", async () => {
+    const fetchImpl = fakeRelay({ S001150: () => json({ status: "success" }) });
+    const [o] = await sendMessages(
+      { ...base, recipients: [base.recipients[0]], isPublic: true, publicSignature: "Jo, California" },
+      { db, relay: { url: "http://relay.test", secret: SECRET }, defaultCampaignTag: "d", fetchImpl },
+    );
+    const row = await db.prepare("SELECT is_public, public_signature, moderation_status FROM message_submissions WHERE id = ?").bind(o.submissionId).first();
+    expect(row).toEqual({ is_public: 1, public_signature: "Jo, California", moderation_status: "pending" });
+  });
+});
+
+describe("validateSend", () => {
+  it("explains what's missing in plain words", () => {
+    expect(validateSend({ subject: "", message: "hi", recipients: [], sender: { firstName: "", lastName: "", email: "nope" } })).toEqual([
+      "Choose at least one legislator.",
+      "Add a subject.",
+      "Write a message (at least a sentence).",
+      "Add your first and last name.",
+      "Add a valid email address.",
+    ]);
+  });
+});

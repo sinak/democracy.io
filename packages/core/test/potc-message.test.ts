@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { makePOTCMessage, parseFormElements, type OutgoingMessage } from '../src/potc-message.ts';
+
+function message(overrides: Partial<OutgoingMessage> = {}): OutgoingMessage {
+  return {
+    bioguideId: 'S001150',
+    topic: 'International Affairs',
+    subject: 'Stop the war in Iran',
+    message: 'Dear Senator, ...',
+    sender: {
+      namePrefix: 'Mr.',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      phone: '9495550123',
+      parenPhone: '(949) 555-0123',
+      county: 'Orange',
+    },
+    canonicalAddress: {
+      address: '100 N Main St W, Laguna Hills CA 92653-1234',
+      components: {
+        primaryNumber: '100',
+        streetPredirection: 'N',
+        streetName: 'Main',
+        streetPostdirection: 'W',
+        streetSuffix: 'St',
+        cityName: 'Laguna Hills',
+        stateAbbreviation: 'CA',
+        stateName: 'California',
+        zipcode: '92653',
+        plus4Code: '1234',
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe('makePOTCMessage', () => {
+  it('maps sender and address to the POTC field names offices expect', () => {
+    const out = makePOTCMessage(message(), null, 'democracy.io');
+    expect(out.bio_id).toBe('S001150');
+    expect(out.fields).toMatchObject({
+      $NAME_PREFIX: 'Mr.',
+      $NAME_FULL: 'Ada Lovelace',
+      $ADDRESS_STREET: '100 N Main W St',
+      $ADDRESS_CITY: 'Laguna Hills',
+      $ADDRESS_STATE_POSTAL_ABBREV: 'CA',
+      $ADDRESS_STATE_FULL: 'California',
+      $ADDRESS_COUNTY: 'Orange',
+      $ADDRESS_ZIP5: '92653',
+      $ADDRESS_ZIP4: '1234',
+      $ADDRESS_ZIP_PLUS_4: '92653-1234',
+      $PHONE_PARENTHESES: '(949) 555-0123',
+      $TOPIC: 'International Affairs',
+    });
+  });
+
+  it('leaves out ZIP+4 and missing parts instead of sending empty values', () => {
+    const m = message();
+    m.canonicalAddress.components = { primaryNumber: '5', streetName: 'Elm', zipcode: '20500', cityName: 'Washington', stateAbbreviation: 'DC' };
+    const out = makePOTCMessage(m, null, 'democracy.io');
+    expect(out.fields.$ADDRESS_STREET).toBe('5 Elm');
+    expect(out.fields.$ADDRESS_ZIP_PLUS_4).toBe('20500');
+    expect(out.fields).not.toHaveProperty('$ADDRESS_ZIP4');
+    expect(out.fields).not.toHaveProperty('$ADDRESS_STATE_FULL');
+    expect(Object.values(out.fields)).not.toContain('');
+  });
+
+  it('sends no campaign fields for a one-off message and uses the default tag', () => {
+    const out = makePOTCMessage(message(), null, 'democracy.io');
+    expect(out.campaign_tag).toBe('democracy.io');
+    expect(out.fields).not.toHaveProperty('$CAMPAIGN_UUID');
+    expect(out.fields).not.toHaveProperty('$ORG_NAME');
+  });
+
+  it('takes campaign ID and organization only from the server-side campaign', () => {
+    const out = makePOTCMessage(
+      message(),
+      { cwcCampaignUuid: '6f1c2e3a-0000-4000-8000-000000000001', tag: 'iran-war-powers', orgName: 'Teachers for Peace', orgUrl: 'https://example.org' },
+      'democracy.io',
+    );
+    expect(out.campaign_tag).toBe('iran-war-powers');
+    expect(out.fields.$CAMPAIGN_UUID).toBe('6f1c2e3a-0000-4000-8000-000000000001');
+    expect(out.fields.$ORG_NAME).toBe('Teachers for Peace');
+  });
+
+  it('ignores campaign data smuggled into the message object', () => {
+    const smuggled = { ...message(), campaign: { uuid: 'attacker', orgName: 'Fake Org' } } as unknown as OutgoingMessage;
+    const out = makePOTCMessage(smuggled, null, 'democracy.io');
+    expect(out.fields).not.toHaveProperty('$CAMPAIGN_UUID');
+    expect(out.fields).not.toHaveProperty('$ORG_NAME');
+  });
+});
+
+describe('parseFormElements', () => {
+  it('converts POTC required_actions into form elements', () => {
+    const entry = {
+      required_actions: [
+        { value: '$NAME_PREFIX', maxlength: null, options_hash: ['Mr.', 'Ms.'] },
+        { value: '$MESSAGE', maxlength: 2000, options_hash: null },
+        { value: '$TOPIC', options_hash: { Education: 'EDU' } },
+      ],
+    };
+    expect(parseFormElements(entry)).toEqual([
+      { value: '$NAME_PREFIX', maxLength: null, optionsHash: ['Mr.', 'Ms.'] },
+      { value: '$MESSAGE', maxLength: 2000, optionsHash: null },
+      { value: '$TOPIC', maxLength: null, optionsHash: { Education: 'EDU' } },
+    ]);
+  });
+
+  it('returns no elements for a legislator POTC has no form for', () => {
+    expect(parseFormElements(undefined)).toEqual([]);
+    expect(parseFormElements({})).toEqual([]);
+  });
+});

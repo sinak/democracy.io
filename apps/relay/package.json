@@ -1,0 +1,21 @@
+{
+  "name": "@dio/relay",
+  "private": true,
+  "type": "module",
+  "description": "Forwards signed requests from the democracy.io Worker to Action Network's Phantom (POTC), from a fixed, allowlisted IP.",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/relay.mjs",
+    "start": "node dist/relay.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dio/core": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

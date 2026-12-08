@@ -15,25 +15,48 @@ export interface Edit {
   reason: string;
 }
 
-export async function groundingQuestions(llm: LlmConfig, input: { vent: string; recipients: string[] }, fetchImpl?: typeof fetch): Promise<string[]> {
-  if (!input.vent.trim()) return DEFAULT_QUESTIONS;
+export interface NewsContext {
+  id: string;
+  topic: string;
+  summary: string;
+}
+
+/**
+ * Asks 2 or 3 grounding questions. When recent-news briefs are given, also picks
+ * the one (if any) that matches the notes, and may ask one question about it,
+ * such as what the person wants their legislator to do about a named bill.
+ */
+export async function groundingQuestions(
+  llm: LlmConfig,
+  input: { vent: string; recipients: string[]; news?: NewsContext[]; topicId?: string | null },
+  fetchImpl?: typeof fetch,
+): Promise<{ questions: string[]; topicId: string | null }> {
+  const fallback = { questions: DEFAULT_QUESTIONS, topicId: input.topicId ?? null };
+  if (!input.vent.trim()) return fallback;
+  const news = (input.news ?? []).slice(0, 40);
   try {
-    const out = await chatJson<{ questions?: unknown }>(
+    const out = await chatJson<{ questions?: unknown; topicId?: unknown }>(
       llm,
       [
         "You help a constituent find their own words before writing to their members of Congress.",
         "Read their rough notes and ask 2 or 3 short, neutral questions that draw out specifics only they know:",
         "a local or personal effect, the concrete action they want, and what compromise they could accept.",
         "Never suggest opinions, arguments or wording. Never take a political side. Plain language, under 20 words each.",
-        'Return JSON {"questions":[string]}.',
+        news.length
+          ? "news lists short briefs on what is happening in Congress now. Set topicId to the id of the one brief the notes are clearly about, or null if none is." +
+            (input.topicId ? " topicHint is the topic they chose; prefer it if it fits." : "") +
+            " If one matches and names a specific bill, vote or action, one question may ask what they want their legislator to do about it, naming it neutrally. Use only facts from that brief."
+          : "",
+        'Return JSON {"questions":[string],"topicId":string|null}.',
       ].join(" "),
-      { notes: input.vent.slice(0, 4000), writingTo: input.recipients },
-      { maxTokens: 250, temperature: 0.3, fetchImpl },
+      { notes: input.vent.slice(0, 4000), writingTo: input.recipients, ...(news.length ? { news, topicHint: input.topicId ?? undefined } : {}) },
+      { maxTokens: 400, temperature: 0.3, fetchImpl },
     );
     const qs = Array.isArray(out.questions) ? out.questions.map(String).filter((q) => q.length > 5 && q.length < 200).slice(0, 3) : [];
-    return qs.length >= 2 ? qs : DEFAULT_QUESTIONS;
+    const picked = typeof out.topicId === "string" && news.some((n) => n.id === out.topicId) ? out.topicId : (input.topicId ?? null);
+    return { questions: qs.length >= 2 ? qs : DEFAULT_QUESTIONS, topicId: picked };
   } catch {
-    return DEFAULT_QUESTIONS;
+    return fallback;
   }
 }
 
@@ -67,7 +90,7 @@ export function validEdits(draft: string, edits: unknown): Edit[] {
 
 export async function tightenSuggestions(
   llm: LlmConfig,
-  input: { draft: string; recipients: string[]; maxLength: number },
+  input: { draft: string; recipients: string[]; maxLength: number; news?: NewsContext | null },
   fetchImpl?: typeof fetch,
 ): Promise<Edit[]> {
   const out = await chatJson<{ edits?: unknown }>(
@@ -80,9 +103,12 @@ export async function tightenSuggestions(
       "Never add facts, statistics, claims or opinions they didn't write. Never take a political side.",
       `The message must fit in ${input.maxLength} characters.`,
       "Each edit's original must be copied exactly from the message (a phrase or sentence, not the whole thing).",
+      input.news
+        ? "news is a sourced brief on what is happening now. Use it only to correct a bill name or number, a date or a fact the writer got wrong, or to name the bill they clearly mean. Never add arguments from it."
+        : "",
       'Return JSON {"edits":[{"original":string,"replacement":string,"reason":string}]}. reason: under 12 words.',
     ].join(" "),
-    { message: input.draft.slice(0, 10_000), writingTo: input.recipients },
+    { message: input.draft.slice(0, 10_000), writingTo: input.recipients, ...(input.news ? { news: input.news.summary } : {}) },
     { maxTokens: 900, temperature: 0.2, fetchImpl },
   );
   return validEdits(input.draft, out.edits);

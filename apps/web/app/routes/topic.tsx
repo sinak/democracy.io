@@ -5,6 +5,8 @@ import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonOutline, b
 import { CampaignCard } from "~/components/campaign-card";
 import { env } from "~/lib/config.server";
 import { MIN_PUBLIC_COUNT } from "~/lib/constants";
+import { NewsBox } from "~/components/writing-help";
+import { briefFor } from "~/lib/news.server";
 import { campaignsForTopic, getIssue, getIssueBySlug, issuesInArea, topicStats } from "~/lib/issues.server";
 
 export async function loader({ params }: Route.LoaderArgs) {
@@ -14,11 +16,12 @@ export async function loader({ params }: Route.LoaderArgs) {
     if (target) throw redirect(`/topics/${target.slug}`, 301);
   }
   if (!issue || issue.status !== "active") throw new Response("Not found", { status: 404 });
-  const [stats, campaigns, children, area] = await Promise.all([
+  const [stats, campaigns, children, area, brief] = await Promise.all([
     topicStats(env.DB, issue),
     campaignsForTopic(env.DB, issue),
     issue.kind === "policy_area" ? issuesInArea(env.DB, issue.id) : Promise.resolve([]),
     issue.policy_area_id ? getIssue(env.DB, issue.policy_area_id) : Promise.resolve(null),
+    briefFor(env.DB, issue.id).catch(() => null),
   ]);
   return {
     topic: { id: issue.id, slug: issue.slug, name: issue.name, kind: issue.kind },
@@ -26,6 +29,7 @@ export async function loader({ params }: Route.LoaderArgs) {
     stats: { ...stats, topStates: stats.topStates.map((s) => ({ ...s, name: stateByCode(s.state)?.name ?? s.state })) },
     campaigns,
     children,
+    news: brief ? { name: brief.name, slug: brief.slug, summary: brief.summary, sources: brief.sources, generatedAt: brief.generatedAt } : null,
   };
 }
 
@@ -90,6 +94,12 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
             </p>
           )}
         </div>
+
+        {d.news && (
+          <div className="mt-6 max-w-2xl">
+            <NewsBox news={d.news} onTopicPage />
+          </div>
+        )}
 
         <div className="mt-7 flex flex-wrap gap-3">
           <Link to={`/?topic=${topic.slug}#street`} className={buttonPrimary}>Write to your legislators</Link>

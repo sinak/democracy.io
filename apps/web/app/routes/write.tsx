@@ -42,6 +42,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const joined = await loadCampaign(url.searchParams.get("c"));
+  const campaignTopicSlug = joined?.campaign.issue_id
+    ? ((await env.DB.prepare("SELECT slug FROM issues WHERE id = ? AND status = 'active'").bind(joined.campaign.issue_id).first<{ slug: string }>())?.slug ?? null)
+    : null;
   let legislators = await legislatorsFor(address);
   if (joined?.campaign.recipients === "senate") legislators = legislators.filter((l) => l.chamber === "senate");
   if (joined?.campaign.recipients === "house") legislators = legislators.filter((l) => l.chamber === "house");
@@ -85,6 +88,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     phoneRequired: phoneRequired(forms),
     toMissing: toMissing ? recipientName(toMissing) : null,
     topicName: topic?.status === "active" ? topic.name : null,
+    topicSlug: (topic?.status === "active" ? topic.slug : null) ?? campaignTopicSlug,
     restrictedTo: joined && joined.campaign.recipients !== "all" ? joined.campaign.recipients : null,
     signedIn: Boolean(user),
     userEmail: user?.email ?? null,
@@ -512,6 +516,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
             subject={subject}
             facts={d.facts}
             campaignLetter={d.campaign?.letter ?? null}
+            topicSlug={d.topicSlug}
             onApply={(text) => {
               // On a campaign, the person's story goes above the campaign letter rather than replacing it.
               setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);

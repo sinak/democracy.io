@@ -26,7 +26,7 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
-  // A few topics an hour, so every active topic's news is refreshed about once a day.
+  // Two topics an hour (about $0.03 each with search), so up to 48 topics stay fresh daily.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }

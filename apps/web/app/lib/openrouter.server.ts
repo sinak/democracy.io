@@ -24,7 +24,7 @@ export async function chatJson<T>(
       "X-Title": "democracy.io",
     },
     body: JSON.stringify({
-      model: model ?? cfg.model ?? "google/gemma-4-31b-it",
+      model: model ?? cfg.model ?? "openai/gpt-6-luna",
       messages: [
         { role: "system", content: system },
         { role: "user", content: typeof user === "string" ? user : JSON.stringify(user) },

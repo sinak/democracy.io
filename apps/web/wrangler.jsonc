@@ -17,7 +17,7 @@
 		"SITE_URL": "https://democracy.io",
 		"RELAY_URL": "https://relay.democracy.io",
 		"EMAIL_FROM": "democracy.io <hello@democracy.io>",
-		"OPENROUTER_MODEL": "google/gemma-4-31b-it",
+		"OPENROUTER_MODEL": "openai/gpt-6-luna",
 		"OPENROUTER_STRONG_MODEL": "anthropic/claude-sonnet-5.5",
 		"CAMPAIGN_TAG": "democracy.io"
 	},
@@ -37,7 +37,7 @@
 				"SITE_URL": "https://staging.democracy.io",
 				"RELAY_URL": "https://relay.democracy.io",
 				"EMAIL_FROM": "democracy.io staging <hello@democracy.io>",
-				"OPENROUTER_MODEL": "google/gemma-4-31b-it",
+				"OPENROUTER_MODEL": "openai/gpt-6-luna",
 				"OPENROUTER_STRONG_MODEL": "anthropic/claude-sonnet-5.5",
 				"CAMPAIGN_TAG": "democracy.io-staging"
 			},

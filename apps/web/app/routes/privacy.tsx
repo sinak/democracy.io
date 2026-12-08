@@ -8,12 +8,17 @@ export function meta() {
 export default function Privacy() {
   return (
     <ProsePage title="Privacy policy" updated="December 8, 2026">
-      <p>democracy.io helps you write to your members of Congress. We keep as little about you as we can, and we never sell or share it.</p>
+      <p>democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
       <ul>
         <li>Your address is checked with Smarty, an address verification service, to find your congressional district.</li>
         <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>
+        <li>
+          Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
+          newsletter. If you're added and don't want it, use the unsubscribe link in their email.
+        </li>
+        <li>We never add you to a democracy.io mailing list. We only email you about your own messages, sign-in, and campaign updates you ask for.</li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>

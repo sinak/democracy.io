@@ -53,7 +53,7 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-line bg-sand">
       <div className="mx-auto flex max-w-[1180px] flex-wrap gap-x-6 gap-y-2 px-6 py-8 text-sm text-muted">
-        <span className="flex-[1_1_260px]">democracy.io delivers your message to official congressional inboxes. We never sell or share your email.</span>
+        <span className="flex-[1_1_260px]">democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own newsletter.</span>
         <Link to="/legislators">Find your legislators</Link>
         <Link to="/assistants">Use with your AI assistant</Link>
         <Link to="/privacy">Privacy</Link>

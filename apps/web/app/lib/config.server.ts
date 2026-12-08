@@ -5,7 +5,7 @@ import { env as rawEnv } from "cloudflare:workers";
 export interface AppEnv {
   DB: D1Database;
   DELIVERY_QUEUE?: Queue<unknown>;
-  EMAIL?: { send(msg: { to: string; from: string; subject: string; html?: string; text?: string }): Promise<{ messageId: string }> };
+  EMAIL?: { send(msg: { to: string; from: string | { name: string; email: string }; subject: string; html?: string; text?: string }): Promise<{ messageId: string }> };
   SITE_URL?: string;
   RELAY_URL?: string;
   RELAY_SECRET?: string;

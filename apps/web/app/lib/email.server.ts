@@ -1,6 +1,7 @@
 // Outgoing email through Cloudflare Email Sending. Locally (EMAIL_MODE=log) the
 // message is printed instead, so sign-in links can be clicked from the console.
 import { env } from "./config.server";
+import { senderAddress } from "./email-address";
 
 export interface Email {
   to: string;
@@ -26,7 +27,7 @@ export async function sendEmail(msg: Email): Promise<void> {
   }
   // Never fall back to logging: the text holds personal details and live sign-in links.
   if (!env.EMAIL) throw new EmailUnavailableError("Email sending is not configured.");
-  await env.EMAIL.send({ from: env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>", ...msg });
+  await env.EMAIL.send({ from: senderAddress(env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>"), ...msg });
 }
 
 export function escapeHtml(s: string): string {

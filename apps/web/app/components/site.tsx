@@ -56,6 +56,7 @@ export function SiteFooter() {
         <span className="flex-[1_1_260px]">democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own newsletter.</span>
         <Link to="/legislators">Find your legislators</Link>
         <Link to="/assistants">Use with your AI assistant</Link>
+        <Link to="/feedback">Report a problem or suggest an idea</Link>
         <Link to="/privacy">Privacy</Link>
         <Link to="/terms">Terms</Link>
         <a href="https://github.com/sinak/democracy.io">Code on GitHub</a>

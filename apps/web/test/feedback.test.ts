@@ -1,0 +1,273 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  browserLabel,
+  errorFingerprint,
+  isClientNoise,
+  recordError,
+  safePage,
+  saveFeedback,
+  scrub,
+  validateFeedback,
+} from "../app/lib/feedback.server";
+import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "../app/lib/triage.server";
+import { freshDb, insertSubmission } from "./helpers/d1";
+
+let db: D1Database;
+let dispose: () => Promise<void>;
+beforeAll(async () => ({ db, dispose } = await freshDb()));
+afterAll(() => dispose());
+
+/** An in-memory GitHub Issues API that records every call. */
+function fakeGitHub() {
+  const issues: Array<{ number: number; title: string; body: string; labels: Array<{ name: string }>; state: "open" | "closed"; closed_at: string | null; comments: string[] }> = [];
+  const calls: string[] = [];
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const path = url.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    calls.push(`${method} ${path}`);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (method === "POST" && path === "/issues") {
+      const issue = { number: issues.length + 1, title: body.title, body: body.body, labels: body.labels.map((name: string) => ({ name })), state: "open" as const, closed_at: null, comments: [] };
+      issues.push(issue);
+      return Response.json({ number: issue.number });
+    }
+    const m = path.match(/^\/issues\/(\d+)(\/comments)?$/);
+    if (m) {
+      const issue = issues[Number(m[1]) - 1];
+      if (m[2]) {
+        issue.comments.push(body.body);
+        return Response.json({});
+      }
+      if (method === "PATCH") {
+        issue.state = body.state;
+        issue.closed_at = body.state === "closed" ? new Date().toISOString() : null;
+      }
+      return Response.json(issue);
+    }
+    if (method === "GET" && path === "/issues") {
+      const label = url.searchParams.get("labels");
+      return Response.json(issues.filter((i) => i.state === "open" && i.labels.some((l) => l.name === label)).reverse());
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  return { issues, calls, cfg: { token: "t", repo: "sinak/triage", fetchImpl } };
+}
+
+function fakeLlm(answer: (input: { feedback: { message: string } }) => unknown) {
+  const seen: unknown[] = [];
+  const fetchImpl = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    const input = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    seen.push(input);
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer(input)) } }] }));
+  }) as typeof fetch;
+  return { seen, fetchImpl, llm: { apiKey: "k", model: "m" } };
+}
+
+describe("scrub", () => {
+  it("removes emails, phones, addresses, ZIPs and query strings", () => {
+    const out = scrub("Jane jane.doe+x@example.com (415) 555-1234 lives at 123 Main Street, 94110. See https://democracy.io/write?addr=123&zip=94110#x");
+    expect(out).not.toMatch(/jane\.doe|555-1234|123 Main|94110|addr=/);
+    expect(out).toContain("[email]");
+    expect(out).toContain("[phone]");
+    expect(out).toContain("[address]");
+    expect(out).toContain("https://democracy.io/write?…");
+  });
+  it("leaves ordinary error text alone", () => {
+    expect(scrub("TypeError: Cannot read properties of undefined (reading 'map')")).toBe("TypeError: Cannot read properties of undefined (reading 'map')");
+  });
+});
+
+describe("small helpers", () => {
+  it("labels browsers without the full user agent", () => {
+    expect(browserLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1")).toBe("Safari on iOS");
+    expect(browserLabel("Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36 Edg/140.0")).toBe("Edge on Windows");
+    expect(browserLabel(null)).toBeNull();
+  });
+  it("accepts only same-site paths", () => {
+    expect(safePage("/write?zip=94110")).toBe("/write");
+    expect(safePage("//evil.com/x")).toBeNull();
+    expect(safePage("https://evil.com")).toBeNull();
+  });
+  it("validates feedback", () => {
+    expect(validateFeedback({ kind: "problem", message: "The send button does nothing" })).toEqual([]);
+    expect(validateFeedback({ kind: "nope", message: "hi" })).toHaveLength(2);
+    expect(validateFeedback({ kind: "idea", message: "Add dark mode please", replyEmail: "not-an-email" })).toHaveLength(1);
+  });
+  it("drops browser-extension and network noise", () => {
+    expect(isClientNoise("Script error.")).toBe(true);
+    expect(isClientNoise("x is undefined", "at foo (chrome-extension://abc/content.js:1:2)")).toBe(true);
+    expect(isClientNoise("TypeError: Failed to fetch")).toBe(true);
+    expect(isClientNoise("TypeError: x.map is not a function")).toBe(false);
+  });
+});
+
+describe("error grouping", () => {
+  beforeEach(() => db.prepare("DELETE FROM error_groups").run());
+
+  it("groups the same error with different ids and numbers", async () => {
+    const a = await errorFingerprint({ source: "client", name: "TypeError", message: "Cannot find campaign 3f2a9c1e-1111-4222-8333-444455556666 at index 4", stack: "at load (https://x/assets/campaign-AbC12345.js:10:5)" });
+    const b = await errorFingerprint({ source: "client", name: "TypeError", message: "Cannot find campaign 9e8d7c6b-1111-4222-8333-444455556666 at index 17", stack: "at load (https://x/assets/campaign-ZzZ98765.js:11:9)" });
+    expect(a).toBe(b);
+    const c = await errorFingerprint({ source: "server", name: "TypeError", message: "Cannot find campaign x at index 4" });
+    expect(c).not.toBe(a);
+  });
+
+  it("counts repeats and stores scrubbed text", async () => {
+    await recordError(db, { source: "server", name: "Error", message: "Lookup failed for jane@example.com", route: "/write?zip=94110" });
+    await recordError(db, { source: "server", name: "Error", message: "Lookup failed for bob@example.org", route: "/write" });
+    const rows = (await db.prepare("SELECT message, route, count FROM error_groups").all<{ message: string; route: string; count: number }>()).results;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ message: "Lookup failed for [email]", route: "/write", count: 2 });
+  });
+});
+
+describe("triageFeedback", () => {
+  beforeEach(() => db.prepare("DELETE FROM feedback").run());
+
+  it("files bugs and ideas with an AI summary, never the raw text or email", async () => {
+    const gh = fakeGitHub();
+    await saveFeedback(db, { kind: "problem", message: "I'm Jane Roe at 12 Oak Street. The send button spins forever", page: "/write?x=1", replyEmail: "jane@example.com", userAgent: "Mozilla/5.0 (Macintosh; Mac OS X) Safari/605.1.15", context: { failedOffices: ["S001150"] } });
+    await saveFeedback(db, { kind: "idea", message: "please add dark mode, call me at 415-555-1234" });
+    await saveFeedback(db, { kind: "other", message: "BUY CHEAP WATCHES" });
+    const ai = fakeLlm((i) =>
+      i.feedback.message.includes("send button")
+        ? { category: "bug", title: "Send button spins forever", summary: "The send button spins forever on the write page.", duplicate_of: null }
+        : i.feedback.message.includes("dark mode")
+          ? { category: "idea", title: "Dark mode", summary: "Wants a dark mode. Call 415-555-1234.", duplicate_of: null }
+          : { category: "spam", title: "", summary: "", duplicate_of: null },
+    );
+    const r = await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
+    expect(r.triaged).toBe(3);
+    expect(gh.issues.map((i) => i.title)).toEqual(["Send button spins forever", "Dark mode"]);
+    const all = JSON.stringify(gh.issues);
+    expect(all).not.toMatch(/Jane|Oak Street|jane@example|555-1234/);
+    expect(gh.issues[0].body).toContain("`/write`");
+    expect(gh.issues[0].body).toContain("S001150");
+    expect(gh.issues[0].labels.map((l) => l.name)).toEqual(["from-site", "bug"]);
+    const statuses = (await db.prepare("SELECT category, status, github_issue FROM feedback ORDER BY created_at").all()).results;
+    expect(statuses.map((s) => s.status).sort()).toEqual(["filed", "filed", "spam"]);
+  });
+
+  it("comments on an existing issue for duplicates", async () => {
+    const gh = fakeGitHub();
+    await saveFeedback(db, { kind: "problem", message: "Map page is blank" });
+    const ai = fakeLlm(() => ({ category: "bug", title: "Map page blank", summary: "The map page is blank.", duplicate_of: null }));
+    await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
+    await saveFeedback(db, { kind: "problem", message: "The map is empty for me too" });
+    const ai2 = fakeLlm(() => ({ category: "bug", title: "Map empty", summary: "The map page shows nothing.", duplicate_of: 1 }));
+    await triageFeedback(db, ai2.llm, gh.cfg, { fetchImpl: ai2.fetchImpl });
+    expect(gh.issues).toHaveLength(1);
+    expect(gh.issues[0].comments[0]).toContain("Another person reported this");
+    // The AI saw existing issues so it could spot the duplicate.
+    expect((ai2.seen[0] as { existing_issues: unknown[] }).existing_issues).toEqual([{ number: 1, title: "Map page blank" }]);
+  });
+
+  it("leaves feedback waiting when AI is unavailable", async () => {
+    await saveFeedback(db, { kind: "problem", message: "Something broke" });
+    const down = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    await triageFeedback(db, { apiKey: "k" }, fakeGitHub().cfg, { fetchImpl: down });
+    expect((await db.prepare("SELECT status FROM feedback").first<{ status: string }>())?.status).toBe("new");
+  });
+});
+
+describe("fileErrors", () => {
+  beforeEach(() => db.prepare("DELETE FROM error_groups").run());
+
+  it("files once, updates only on real growth, and reopens when an error comes back", async () => {
+    const gh = fakeGitHub();
+    await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 1, updated: 0 });
+    expect(gh.issues[0].labels.map((l) => l.name)).toEqual(["error", "bug"]);
+    // One more occurrence isn't worth a comment.
+    await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 0 });
+    for (let i = 0; i < 6; i++) await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
+    expect(gh.issues[0].comments[0]).toContain("Still happening: 8 times");
+
+    // Fixed and closed; then it happens again (enough to pass the growth threshold).
+    gh.issues[0].state = "closed";
+    gh.issues[0].closed_at = new Date(Date.now() - 1000).toISOString();
+    for (let i = 0; i < 10; i++) await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
+    expect(gh.issues[0].state).toBe("open");
+    expect(gh.issues[0].comments[1]).toContain("Reopening");
+  });
+
+  it("does nothing without GitHub configured", async () => {
+    await recordError(db, { source: "server", message: "boom" });
+    expect(await fileErrors(db, {})).toEqual({ filed: 0, updated: 0 });
+  });
+});
+
+describe("checkFormHealth", () => {
+  const recent = () => new Date(Date.now() - 3600_000).toISOString();
+  beforeEach(async () => {
+    await db.prepare("DELETE FROM message_submissions").run();
+    await db.prepare("DELETE FROM form_health").run();
+  });
+
+  it("flags an office whose form keeps failing, ignoring relay and CAPTCHA failures", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 4; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "error", delivery_error: "Capybara::ElementNotFound: Unable to find css \"#input_2_39\"", submitted_at: recent() });
+    await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: recent() });
+    // Another office failing only because the relay was down: not a form problem.
+    for (let i = 0; i < 5; i++) await insertSubmission(db, { bioguide_id: "P000197", delivery_status: "error", delivery_error: "Relay unreachable: TimeoutError", submitted_at: recent() });
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "B001288", delivery_status: "error", delivery_error: "captcha_after_retry", submitted_at: recent() });
+    const r = await checkFormHealth(db, gh.cfg, { nameFor: (id) => (id === "S001150" ? "Sen. Adam Schiff" : id) });
+    expect(r).toEqual({ flagged: ["S001150"], recovered: [], outage: false });
+    expect(gh.issues).toHaveLength(1);
+    expect(gh.issues[0].title).toBe("Broken form: Sen. Adam Schiff (S001150)");
+    expect(gh.issues[0].body).toContain("4 of 5 messages failed");
+    expect(gh.issues[0].body).toContain("<!-- dio-form:S001150 -->");
+
+    // Next hour, still failing: no new issue or comment.
+    await checkFormHealth(db, gh.cfg);
+    expect(gh.issues).toHaveLength(1);
+    expect(gh.issues[0].comments).toHaveLength(0);
+  });
+
+  it("adds to an issue the daily form check already opened", async () => {
+    const gh = fakeGitHub();
+    gh.issues.push({ number: 1, title: "Broken form: S001150", body: "Form check failed\n<!-- dio-form:S001150 -->", labels: [{ name: "broken-form" }], state: "open", closed_at: null, comments: [] });
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "error", delivery_error: "Element not found", submitted_at: recent() });
+    await checkFormHealth(db, gh.cfg);
+    expect(gh.issues).toHaveLength(1);
+    expect(gh.issues[0].comments[0]).toContain("Real deliveries are failing too");
+  });
+
+  it("files one outage issue when nearly every office fails", async () => {
+    const gh = fakeGitHub();
+    for (const id of ["A000001", "A000002", "A000003", "A000004", "A000005", "A000006"]) {
+      for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: id, delivery_status: "error", delivery_error: "InvalidAccessKeyId", submitted_at: recent() });
+    }
+    const r = await checkFormHealth(db, gh.cfg);
+    expect(r.outage).toBe(true);
+    expect(gh.issues.map((i) => i.title)).toEqual(["Delivery outage: messages are failing for nearly every office"]);
+  });
+
+  it("notes recovery once messages get through again", async () => {
+    const gh = fakeGitHub();
+    const old = new Date(Date.now() - 8 * 86400_000).toISOString();
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "error", delivery_error: "Element not found", submitted_at: recent() });
+    await checkFormHealth(db, gh.cfg);
+    // The failures age out of the window and new messages succeed.
+    await db.prepare("UPDATE message_submissions SET submitted_at = ?").bind(old).run();
+    await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: recent() });
+    const r = await checkFormHealth(db, gh.cfg);
+    expect(r.recovered).toEqual(["S001150"]);
+    expect(gh.issues[0].comments.at(-1)).toContain("delivered again");
+  });
+});
+
+describe("feedbackDigest", () => {
+  it("summarizes the week", async () => {
+    await db.prepare("DELETE FROM feedback").run();
+    await saveFeedback(db, { kind: "idea", message: "dark mode" });
+    await db.prepare("UPDATE feedback SET category = 'idea', summary = 'Wants a dark mode.', github_issue = 7").run();
+    const lines = await feedbackDigest(db, new Date(Date.now() - 7 * 86400_000).toISOString());
+    expect(lines.join("\n")).toContain("- idea: 1");
+    expect(lines.join("\n")).toContain("Wants a dark mode. (#7)");
+  });
+});

@@ -116,6 +116,7 @@ export async function deleteAccount(db: D1Database, userId: string): Promise<voi
     db.prepare("DELETE FROM campaign_followers WHERE lower(email) = lower(?)").bind(user?.email ?? ""),
     db.prepare("DELETE FROM sign_in_tokens WHERE lower(email) = lower(?)").bind(user?.email ?? ""),
     db.prepare("UPDATE campaigns SET organizer_email = '' WHERE organizer_user_id = ?").bind(userId),
+    db.prepare("DELETE FROM feedback WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM users WHERE id = ?").bind(userId),
   ]);
 }

@@ -1,5 +1,8 @@
+import { useEffect } from "react";
 import {
   isRouteErrorResponse,
+  Link,
+  useLocation,
   Links,
   Meta,
   Outlet,
@@ -12,6 +15,7 @@ import { Page } from "~/components/site";
 import "./app.css";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
+import { installErrorReporter, reportError } from "~/lib/report-error";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await getUser(env.DB, request).catch(() => null);
@@ -52,10 +56,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  useEffect(() => installErrorReporter(), []);
   return <Outlet />;
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  const notFound = isRouteErrorResponse(error) && error.status === 404;
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (!isRouteErrorResponse(error)) reportError(error);
+  }, [error]);
   let message = "Something went wrong";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
@@ -81,6 +91,15 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
           <a href="/legislators">Find your legislators</a>
           <a href="/campaigns">Browse campaigns</a>
         </p>
+        {!notFound && (
+          <p className="mt-6 text-[15px] text-muted">
+            We log errors like this automatically. If you can tell us what you were doing,{" "}
+            <Link to={`/feedback?kind=problem&from=${encodeURIComponent(pathname)}`} reloadDocument>
+              report the problem
+            </Link>
+            .
+          </p>
+        )}
         {stack && (
           <pre className="w-full overflow-x-auto p-4">
             <code>{stack}</code>

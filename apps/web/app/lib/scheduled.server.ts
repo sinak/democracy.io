@@ -3,6 +3,9 @@
 // the weekly moderation digest (Mondays 14:00 UTC).
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
 import { tagSpecificIssues } from "./issues.server";
+import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
+import { recordError } from "./feedback.server";
+import { getLegislatorData } from "./legislators.server";
 
 interface CronEnv {
   DB: D1Database;
@@ -13,6 +16,8 @@ interface CronEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
   OPENROUTER_STRONG_MODEL?: string;
+  GITHUB_TRIAGE_TOKEN?: string;
+  GITHUB_TRIAGE_REPO?: string;
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -21,9 +26,13 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     env.DB.prepare("DELETE FROM sign_in_tokens WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM pending_sends WHERE expires_at < ?").bind(now),
+    // Feedback is kept for a year; error groups nobody filed fade after 90 days.
+    env.DB.prepare("DELETE FROM feedback WHERE created_at < ?").bind(daysAgo(365)),
+    env.DB.prepare("DELETE FROM error_groups WHERE last_seen < ? AND github_issue IS NULL").bind(daysAgo(90)),
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
+  await runTriage(env);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }
 
@@ -44,6 +53,38 @@ export async function moderatePendingLetters(env: CronEnv, limit = 25) {
   }
 }
 
+function daysAgo(n: number) {
+  return new Date(Date.now() - n * 86400_000).toISOString();
+}
+
+/** Feedback, errors and failing forms go to GitHub issues for the AI fixer. Each step fails on its own. */
+export async function runTriage(env: CronEnv) {
+  const gh = { token: env.GITHUB_TRIAGE_TOKEN, repo: env.GITHUB_TRIAGE_REPO };
+  const steps: Array<[string, () => Promise<unknown>]> = [
+    ["triageFeedback", () => triageFeedback(env.DB, llmFromEnv(env), gh)],
+    ["fileErrors", () => fileErrors(env.DB, gh)],
+    [
+      "checkFormHealth",
+      async () => {
+        const { index } = await getLegislatorData().catch(() => ({ index: null }));
+        return checkFormHealth(env.DB, gh, {
+          nameFor: (id) => {
+            const l = index?.byBioguideId(id);
+            return l ? `${l.chamber === "senate" ? "Sen." : "Rep."} ${l.firstName} ${l.lastName}` : id;
+          },
+        });
+      },
+    ],
+  ];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      await recordError(env.DB, { source: "cron", name: (err as Error).name, message: `${name}: ${(err as Error).message}`, stack: (err as Error).stack });
+    }
+  }
+}
+
 export async function sendWeeklyDigest(env: CronEnv) {
   if (!env.ADMIN_EMAIL || !env.EMAIL) return;
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
@@ -56,6 +97,8 @@ export async function sendWeeklyDigest(env: CronEnv) {
     "",
     "Limited or blocked:",
     ...d.notApproved.map((b) => `- ${b.created_at.slice(0, 10)} ${b.item_type} ${b.item_id} (${b.trigger}): ${b.reason ?? ""}`),
+    "",
+    ...(await feedbackDigest(env.DB, since).catch(() => [])),
   ];
-  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>", subject: "democracy.io weekly moderation digest", text: lines.join("\n") });
+  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>", subject: "democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
 }

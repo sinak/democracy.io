@@ -6,7 +6,7 @@ import { requireUser } from "~/lib/auth.server";
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(env.DB, request);
   const q = (sql: string) => env.DB.prepare(sql).bind(user.id).all().then((r) => r.results);
-  const [account, profile, saved, facts, messages, campaigns, following] = await Promise.all([
+  const [account, profile, saved, facts, messages, campaigns, following, feedback] = await Promise.all([
     q("SELECT id, email, created_at, last_sign_in_at FROM users WHERE id = ?"),
     q("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters FROM profiles WHERE user_id = ?"),
     q("SELECT name_prefix, first_name, last_name, phone, updated_at FROM saved_details WHERE user_id = ?"),
@@ -23,8 +23,9 @@ export async function loader({ request }: Route.LoaderArgs) {
       .bind(user.email)
       .all()
       .then((r) => r.results),
+    q("SELECT created_at, kind, message, page, reply_email FROM feedback WHERE user_id = ? ORDER BY created_at"),
   ]);
-  const body = JSON.stringify({ exported_at: new Date().toISOString(), account: account[0], profile: profile[0], saved_details: saved[0] ?? null, about_facts: facts, messages, campaigns, campaign_updates_subscribed: following }, null, 2);
+  const body = JSON.stringify({ exported_at: new Date().toISOString(), account: account[0], profile: profile[0], saved_details: saved[0] ?? null, about_facts: facts, messages, campaigns, campaign_updates_subscribed: following, feedback }, null, 2);
   return new Response(body, {
     headers: {
       "Content-Type": "application/json; charset=utf-8",

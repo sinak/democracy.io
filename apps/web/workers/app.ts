@@ -3,6 +3,7 @@ import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.serv
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
+import { recordError } from "../app/lib/feedback.server";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -43,13 +44,18 @@ export default {
         const r = await processQueuedDelivery({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, job, msg.attempts);
         if (r === "retry") msg.retry({ delaySeconds: Math.min(60 * 2 ** msg.attempts, 3600) });
         else msg.ack();
-      } catch {
+      } catch (err) {
+        await recordError(env.DB, { source: "queue", name: (err as Error).name, message: (err as Error).message ?? String(err), stack: (err as Error).stack });
         msg.retry({ delaySeconds: 300 });
       }
     }
   },
 
   async scheduled(controller, env: WorkerEnv, ctx) {
-    ctx.waitUntil(Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]));
+    ctx.waitUntil(
+      Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]).catch((err: Error) =>
+        recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }),
+      ),
+    );
   },
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>;

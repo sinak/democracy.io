@@ -10,4 +10,8 @@ SESSION_SECRET=dev-session-secret-at-least-32-characters-long
 IP_SALT=dev-salt
 EMAIL_MODE=log
 SITE_URL=http://localhost:5173
-# OPENROUTER_API_KEY=   (optional: without it, topics fall back to keyword matching and AI help is off)
+# AI: point at the mock for canned answers, or at OpenRouter with a real key.
+# Without a key, topics fall back to keyword matching and AI help is off.
+OPENROUTER_BASE_URL=http://localhost:8799
+OPENROUTER_API_KEY=dev
+ADMIN_EMAIL=admin@example.com

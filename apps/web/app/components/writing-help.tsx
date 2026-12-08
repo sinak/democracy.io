@@ -1,5 +1,17 @@
-// Placeholder replaced by the Socratic editor commit.
-export function WritingHelp(_: {
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { promptForOwnAi } from "~/lib/own-ai-prompt";
+import { buttonDark, buttonOutline } from "./site";
+
+interface Edit {
+  original: string;
+  replacement: string;
+  reason: string;
+}
+
+type Tab = "words" | "ai";
+
+export function WritingHelp(props: {
   recipients: string[];
   maxLength: number;
   draft: string;
@@ -8,5 +20,250 @@ export function WritingHelp(_: {
   campaignLetter: string | null;
   onApply: (text: string) => void;
 }) {
-  return null;
+  const [tab, setTab] = useState<Tab>("words");
+  return (
+    <aside className="flex min-w-0 flex-[1_1_360px] flex-col rounded-[14px] border border-line bg-[#FBFAF8] lg:sticky lg:top-6" aria-label="Writing help">
+      <div role="tablist" aria-label="Writing help" className="flex border-b border-line">
+        {(
+          [
+            ["words", "Find your words"],
+            ["ai", "Use your own AI"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            id={`tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls={`panel-${id}`}
+            onClick={() => setTab(id)}
+            className={`flex-1 cursor-pointer border-0 border-b-2 px-3 py-3.5 text-sm ${tab === id ? "border-[#D61F55] bg-white font-semibold text-ink" : "border-transparent bg-transparent font-medium text-muted"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="p-[22px]">
+        {tab === "words" ? <FindYourWords {...props} /> : <OwnAi {...props} />}
+      </div>
+    </aside>
+  );
+}
+
+async function post<T>(body: unknown): Promise<T & { error?: string }> {
+  const res = await fetch("/api/words", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return res.json();
+}
+
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, onApply }: Parameters<typeof WritingHelp>[0]) {
+  const hasDraft = draft.trim().length > 40 && draft !== campaignLetter;
+  const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
+  const [vent, setVent] = useState("");
+  const [questions, setQuestions] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<string[]>([]);
+  const [text, setText] = useState("");
+  const [edits, setEdits] = useState<Array<Edit & { state: "open" | "accepted" | "rejected" }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function askQuestions() {
+    setBusy(true);
+    setError(null);
+    const r = await post<{ questions: string[] }>({ step: "questions", vent, recipients }).catch(() => null);
+    setBusy(false);
+    if (!r || r.error) return setError(r?.error ?? "Something went wrong. Try again.");
+    setQuestions(r.questions);
+    setAnswers(r.questions.map(() => ""));
+    setStage("questions");
+  }
+
+  async function tighten(fromDraft: boolean) {
+    setBusy(true);
+    setError(null);
+    const r = await post<{ draft: string; edits: Edit[]; aiOff?: boolean }>({
+      step: "tighten",
+      draft: fromDraft ? draft : "",
+      vent,
+      answers: questions.map((q, i) => ({ question: q, answer: answers[i] ?? "" })),
+      recipients,
+      maxLength,
+    }).catch(() => null);
+    setBusy(false);
+    if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
+    setText(r.draft);
+    setEdits(r.edits.map((e) => ({ ...e, state: "open" as const })));
+    if (r.error) setError(r.error);
+    else if (r.aiOff) setError("Suggestions are off on this server. Your words are below.");
+    else if (!r.edits.length) setError("No changes to suggest. It reads well as it is.");
+    setStage("edits");
+  }
+
+  function decide(i: number, accept: boolean) {
+    const e = edits[i];
+    if (accept) setText((t) => t.replace(e.original, e.replacement));
+    setEdits((all) => all.map((x, j) => (j === i ? { ...x, state: accept ? "accepted" : "rejected" } : x)));
+  }
+
+  if (stage === "edits") {
+    return (
+      <div className="flex flex-col gap-3.5">
+        <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>
+        {error && <p role="status" className="text-sm text-muted">{error}</p>}
+        <ul className="flex flex-col gap-2.5" aria-live="polite">
+          {edits.map((e, i) => (
+            <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.state !== "open" ? "opacity-60" : ""}`}>
+              <p>
+                <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span> <ins className="text-[#1F6B3A] no-underline">{e.replacement}</ins>
+              </p>
+              {e.reason && <p className="mt-1 text-[13px] text-muted">{e.reason}</p>}
+              {e.state === "open" ? (
+                <div className="mt-2 flex gap-2">
+                  <button type="button" onClick={() => decide(i, true)} className={buttonDark + " !px-3 !py-1.5 !text-sm"}>Accept</button>
+                  <button type="button" onClick={() => decide(i, false)} className={buttonOutline + " !px-3 !py-1.5 !text-sm"}>Skip</button>
+                </div>
+              ) : (
+                <p className="mt-1 text-[13px] font-medium">{e.state === "accepted" ? "Accepted" : "Skipped"}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+        <label className="flex flex-col gap-1.5 text-sm font-semibold">
+          Your message so far
+          <textarea value={text} onChange={(ev) => setText(ev.target.value)} rows={8} className="rounded-lg border border-field bg-white p-3 text-[15px] leading-normal font-normal" />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={buttonDark} onClick={() => onApply(text)}>Use this as my message</button>
+          <button type="button" className={buttonOutline} onClick={() => setStage("vent")}>Start over</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === "questions") {
+    return (
+      <div className="flex flex-col gap-3.5">
+        <p className="text-[15px] font-semibold">A few questions</p>
+        <p className="text-sm text-muted">Answer what you can, in a sentence or two. Skip any.</p>
+        {questions.map((q, i) => (
+          <label key={i} className="flex flex-col gap-1.5 text-sm text-body">
+            {q}
+            <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-[15px]" />
+          </label>
+        ))}
+        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me tighten my words"}</button>
+        <p className="text-[13px] leading-normal text-muted">Suggestions show as edits you accept or reject. Your notes aren't stored.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <p className="text-[15px] leading-normal text-body">
+        Not sure what to say? Start messy. We'll ask a few questions and help you tighten <em>your</em> words. We won't write it for you.
+      </p>
+      {hasDraft && (
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-white p-3">
+          <p className="text-sm">Already have a draft?</p>
+          <button type="button" className={buttonOutline} disabled={busy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Suggest edits to my message"}</button>
+        </div>
+      )}
+      <label htmlFor="vent" className="text-sm font-semibold">What's on your mind?</label>
+      <div className="flex items-start gap-2">
+        <textarea id="vent" rows={4} value={vent} onChange={(e) => setVent(e.target.value)} placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything" className="min-w-0 flex-1 rounded-lg border border-field bg-white p-3 text-[15px] leading-normal" />
+        <VoiceNote onText={(t) => setVent((v) => (v ? `${v} ${t}` : t))} />
+      </div>
+      {facts.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[13px] text-muted">From your saved info (tap to add):</p>
+          <div className="flex flex-wrap gap-2">
+            {facts.map((f) => (
+              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="cursor-pointer rounded-full border border-[#F3C9B9] bg-tint px-3 py-1.5 text-sm text-[#8F2A0E]">
+                + {f}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+      <button type="button" className={buttonDark} disabled={busy || vent.trim().length < 10} onClick={askQuestions}>{busy ? "Thinking…" : "Next: a few questions"}</button>
+      <p className="text-[13px] leading-normal text-muted">Your notes and voice notes aren't stored.</p>
+    </div>
+  );
+}
+
+/** Dictation with the browser's own speech recognition. Audio never reaches our servers. */
+function VoiceNote({ onText }: { onText: (t: string) => void }) {
+  const [supported, setSupported] = useState(false);
+  const [on, setOn] = useState(false);
+  const rec = useRef<{ start(): void; stop(): void } | null>(null);
+  useEffect(() => {
+    const W = window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any };
+    const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+    if (!Ctor) return;
+    const r = new Ctor();
+    r.lang = "en-US";
+    r.continuous = true;
+    r.interimResults = false;
+    r.onresult = (e: any) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) onText(e.results[i][0].transcript.trim());
+    };
+    r.onend = () => setOn(false);
+    rec.current = r;
+    setSupported(true);
+    return () => r.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!supported) return null;
+  return (
+    <button
+      type="button"
+      aria-label={on ? "Stop voice note" : "Record a voice note"}
+      aria-pressed={on}
+      onClick={() => {
+        if (on) rec.current?.stop();
+        else rec.current?.start();
+        setOn(!on);
+      }}
+      className={`inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border ${on ? "border-[#D61F55] bg-tint" : "border-field bg-white"}`}
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={on ? "#D61F55" : "#15171C"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+      </svg>
+    </button>
+  );
+}
+
+function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof WritingHelp>[0]) {
+  const [copied, setCopied] = useState(false);
+  const prompt = promptForOwnAi({ recipients, subject, maxLength, draft });
+  return (
+    <div className="flex flex-col gap-3.5">
+      <p className="text-[15px] leading-normal text-body">Prefer ChatGPT, Claude or another assistant? Take everything it needs with you.</p>
+      <button
+        type="button"
+        className={buttonDark}
+        onClick={async () => {
+          await navigator.clipboard.writeText(prompt).catch(() => {});
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2500);
+        }}
+      >
+        {copied ? "Copied. Paste it into your AI." : "Copy a prompt for my AI"}
+      </button>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted">See the prompt</summary>
+        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-white p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
+      </details>
+      <p className="text-[13px] leading-normal text-muted">
+        It says who you're writing to, the topic and the length limit, and asks your AI to interview you rather than write for you. Paste the result back into Message.
+      </p>
+      <p className="mt-2 text-sm font-semibold">Connect your assistant (MCP)</p>
+      <p className="text-sm leading-normal text-body">
+        Add democracy.io to Claude or another MCP client to find legislators and prepare messages. You confirm every send with one click from an email we send you.
+      </p>
+      <Link to="/assistants" className="text-sm">Setup instructions</Link>
+    </div>
+  );
 }

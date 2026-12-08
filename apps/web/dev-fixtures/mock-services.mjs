@@ -89,5 +89,27 @@ createServer(async (req, res) => {
       ? json(res, 200, { status: "success" })
       : json(res, 200, { status: "captcha_needed", url: `http://localhost:${port}/captcha.svg`, uid: "uid-" + Date.now() });
   }
+  if (p === "/chat/completions") {
+    // Canned AI answers, picked by what the system prompt asks for.
+    const req = JSON.parse(body);
+    const system = req.messages[0].content;
+    const user = JSON.parse(req.messages[1].content);
+    let content;
+    if (system.includes("ask 2 or 3")) {
+      content = { questions: ["How does this affect you or your family?", "What exactly do you want them to do?", "What compromise could you accept?"] };
+    } else if (system.includes("tighten")) {
+      const first = String(user.message).split(/(?<=[.!?])\s/)[0];
+      content = { edits: [{ original: first, replacement: first.replace(/really |very /gi, ""), reason: "Shorter and more direct" }] };
+    } else if (system.includes("moderate")) {
+      content = /block-me/i.test(user.text) ? { verdict: "block", categories: ["spam"], reason: "This looks like spam." } : { verdict: "approve", categories: [], reason: "" };
+    } else if (system.includes("classify")) {
+      content = { topics: (user.offices ?? []).map((o) => ({ bioguideId: o.bioguideId, option: o.allowedOptions.find((x) => x === "Education") ?? o.allowedOptions[0] })), policyArea: "Education" };
+    } else if (system.includes("specific issue")) {
+      content = { name: "School counselor funding", policyArea: "Education" };
+    } else {
+      content = {};
+    }
+    return json(res, 200, { choices: [{ message: { content: JSON.stringify(content) } }] });
+  }
   json(res, 404, { error: "not_found" });
 }).listen(port, () => console.log(`mock services on :${port}`));

@@ -4,7 +4,9 @@
 // Privacy: the search only ever sees the topic's name ("School counselor funding"),
 // never anything a person typed. Briefs are shared by everyone writing on the topic.
 import type { LlmConfig } from "./openrouter.server";
-import { LlmUnavailableError } from "./openrouter.server";
+import { arr, LlmUnavailableError, obj, str } from "./openrouter.server";
+
+const BRIEF_SCHEMA = obj({ summary: str, sources: arr(obj({ title: str, url: str })) });
 
 export interface Source {
   title: string;
@@ -84,7 +86,7 @@ export async function researchTopic(
     "If there is no recent federal news on this topic, return an empty summary.",
     'Return only JSON {"summary":string,"sources":[{"title":string,"url":string}]}.',
   ].join(" ");
-  const res = await fetchImpl(`${(cfg.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/$/, "")}/responses`, {
+  const request = (strict: boolean) => fetchImpl(`${(cfg.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/$/, "")}/responses`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -99,13 +101,18 @@ export async function researchTopic(
       tools: [{ type: "openrouter:web_search", parameters: { engine: "exa", max_results: 6, search_context_size: "low" } }],
       max_tool_calls: 2,
       reasoning: { effort: "medium" },
-      max_output_tokens: 1500,
-      provider: { data_collection: "deny" },
+      max_output_tokens: 3000,
+      // Structured output where a provider supports it; otherwise plain text that we parse.
+      ...(strict ? { text: { format: { type: "json_schema", name: "brief", strict: true, schema: BRIEF_SCHEMA } } } : {}),
+      plugins: [{ id: "response-healing" }],
+      provider: { data_collection: "deny", ...(strict ? { require_parameters: true } : {}) },
     }),
     signal: AbortSignal.timeout(90_000),
   }).catch((e: Error) => {
     throw new LlmUnavailableError(`Research request failed: ${e.name}`);
   });
+  let res = await request(true);
+  if (res.status === 404 || res.status === 400) res = await request(false);
   if (!res.ok) throw new LlmUnavailableError(`Research returned ${res.status}`);
   const data = (await res.json()) as Parameters<typeof outputText>[0];
   const text = outputText(data).trim();

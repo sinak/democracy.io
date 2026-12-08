@@ -1,7 +1,9 @@
 // Picks each office's required topic option for a message, and a policy area for
 // our own topic tracking. AI first; a keyword match is the fallback so sending
 // never depends on the AI being up.
-import { chatJson, type LlmConfig } from "./openrouter.server";
+import { arr, chatJson, obj, str, type LlmConfig } from "./openrouter.server";
+
+const TOPICS_SCHEMA = { name: "topics", schema: obj({ topics: arr(obj({ bioguideId: str, option: str })), policyArea: str }) };
 
 export interface TopicRequest {
   bioguideId: string;
@@ -61,7 +63,7 @@ export async function suggestTopics(
         "Base choices only on the message. No extra keys.",
       ].join(" "),
       { message, offices: offices.map((o) => ({ bioguideId: o.bioguideId, allowedOptions: o.options.map((x) => x.label) })), policyAreas },
-      { maxTokens: 400, temperature: 0, fetchImpl },
+      { maxTokens: 400, temperature: 0, fetchImpl, schema: TOPICS_SCHEMA },
     );
     const fb = fallback();
     const perOffice: Record<string, string> = { ...fb.perOffice };

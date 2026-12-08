@@ -2,7 +2,9 @@
 // in Iran"). The AI suggests specific issues from recent messages in the
 // background; an admin approves, renames, merges or rejects them. Until an issue
 // is approved its messages count toward its policy area.
-import { chatJson, type LlmConfig } from "./openrouter.server";
+import { chatJson, nullable, obj, str, type LlmConfig } from "./openrouter.server";
+
+const ISSUE_SCHEMA = { name: "issue", schema: obj({ name: nullable(str) }) };
 import { slugBase } from "./campaigns.server";
 
 import { MIN_PUBLIC_COUNT } from "./constants";
@@ -206,7 +208,7 @@ export async function tagSpecificIssues(db: D1Database, llm: LlmConfig, { limit 
         llm,
         TAG_SYSTEM,
         { policyArea: m.area, existingIssues: existing, subject: m.subject, message: m.body.slice(0, 2000) },
-        { maxTokens: 60, temperature: 0, fetchImpl },
+        { maxTokens: 60, temperature: 0, fetchImpl, schema: ISSUE_SCHEMA },
       );
       const name = cleanIssueName(out.name);
       if (name) issueId = await findOrSuggestIssue(db, m.area_id, name);

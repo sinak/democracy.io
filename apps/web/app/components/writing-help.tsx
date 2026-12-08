@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { dictationErrorMessage, newWords } from "~/lib/dictation";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 
@@ -210,7 +211,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         </div>
       )}
       <label htmlFor="vent" className="text-sm font-semibold">What's on your mind?</label>
-      <div className="flex items-start gap-2">
+      <div className="flex flex-wrap items-start gap-2">
         <textarea id="vent" rows={4} value={vent} onChange={(e) => setVent(e.target.value)} placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything" className="min-w-0 flex-1 rounded-lg border border-field bg-white p-3 text-[15px] leading-normal" />
         <VoiceNote onText={(t) => setVent((v) => (v ? `${v} ${t}` : t))} />
       </div>
@@ -233,11 +234,19 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   );
 }
 
-/** Dictation with the browser's own speech recognition. Audio never reaches our servers. */
+/**
+ * Dictation with the browser's own speech recognition. The audio goes to the browser's
+ * speech service (Google for Chrome, Apple for Safari), never to our servers.
+ */
 function VoiceNote({ onText }: { onText: (t: string) => void }) {
   const [supported, setSupported] = useState(false);
   const [on, setOn] = useState(false);
-  const rec = useRef<{ start(): void; stop(): void } | null>(null);
+  const [heard, setHeard] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const rec = useRef<{ start(): void; stop(): void; abort(): void } | null>(null);
+  const lastFinal = useRef("");
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
   useEffect(() => {
     const W = window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any };
     const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
@@ -245,34 +254,81 @@ function VoiceNote({ onText }: { onText: (t: string) => void }) {
     const r = new Ctor();
     r.lang = "en-US";
     r.continuous = true;
-    r.interimResults = false;
-    r.onresult = (e: any) => {
-      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) onText(e.results[i][0].transcript.trim());
+    // Interim results let us show words as they're heard, so people know it's working.
+    r.interimResults = true;
+    r.onstart = () => {
+      lastFinal.current = "";
+      setProblem(null);
+      setHeard("");
+      setOn(true);
     };
-    r.onend = () => setOn(false);
+    r.onresult = (e: any) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const text: string = e.results[i][0].transcript;
+        if (e.results[i].isFinal) {
+          const added = newWords(lastFinal.current, text);
+          lastFinal.current = text.trim();
+          if (added) onTextRef.current(added);
+        } else interim += text;
+      }
+      setHeard(interim.trim());
+    };
+    r.onerror = (e: any) => {
+      const msg = dictationErrorMessage(String(e.error ?? ""));
+      if (msg) setProblem(msg);
+    };
+    r.onend = () => {
+      setOn(false);
+      setHeard("");
+    };
     rec.current = r;
     setSupported(true);
-    return () => r.stop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      r.onstart = r.onresult = r.onerror = r.onend = null;
+      r.abort();
+    };
   }, []);
   if (!supported) return null;
   return (
-    <button
-      type="button"
-      aria-label={on ? "Stop voice note" : "Record a voice note"}
-      aria-pressed={on}
-      onClick={() => {
-        if (on) rec.current?.stop();
-        else rec.current?.start();
-        setOn(!on);
-      }}
-      className={`inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border ${on ? "border-[#D61F55] bg-tint" : "border-field bg-white"}`}
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={on ? "#D61F55" : "#15171C"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="9" y="3" width="6" height="11" rx="3" />
-        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-      </svg>
-    </button>
+    <>
+      <button
+        type="button"
+        aria-label={on ? "Stop voice note" : "Record a voice note"}
+        aria-pressed={on}
+        onClick={() => {
+          setProblem(null);
+          if (on) {
+            rec.current?.stop();
+            return;
+          }
+          try {
+            rec.current?.start();
+          } catch {
+            // start() throws if recognition is already running (a fast double tap). Stop it so the next tap works.
+            rec.current?.abort();
+          }
+        }}
+        className={`inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border ${on ? "border-[#D61F55] bg-tint" : "border-field bg-white"}`}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={on ? "#D61F55" : "#15171C"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+        </svg>
+      </button>
+      <VoiceStatus on={on} heard={heard} problem={problem} />
+    </>
+  );
+}
+
+function VoiceStatus({ on, heard, problem }: { on: boolean; heard: string; problem: string | null }) {
+  // basis-full puts this on its own line under the notes box (the parent row wraps).
+  if (problem) return <p role="alert" className="basis-full text-[13px] leading-snug text-[#A3201A]">{problem}</p>;
+  if (!on) return null;
+  return (
+    <p aria-live="polite" className="basis-full text-[13px] leading-snug text-muted">
+      {heard ? <span className="italic">{heard}…</span> : "Listening. Tap again to stop."}
+    </p>
   );
 }
 

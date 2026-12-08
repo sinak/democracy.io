@@ -87,7 +87,10 @@ async function chatJsonRequest<T>(
       // doesn't use up the token budget (a cut-off answer is invalid JSON) or add seconds.
       reasoning: { effort: "low" },
       max_tokens: maxTokens + 1000,
-      temperature,
+      // With require_parameters, sending temperature filters out every endpoint of
+      // models that don't take it (GPT-6 Luna, Haiku 5.5), which would cost us
+      // structured outputs. The schema already pins the shape, so drop it when strict.
+      ...(strict ? {} : { temperature }),
       // Only route to providers that don't store or train on prompts (privacy policy promise).
       provider: { data_collection: "deny", ...(strict ? { require_parameters: true } : {}) },
     }),

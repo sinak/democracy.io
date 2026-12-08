@@ -71,7 +71,8 @@ async function run(model: string, task: string, fn: (llm: { apiKey: string; mode
   const t = Date.now();
   try {
     const output = await fn({ apiKey, model, baseUrl } as { apiKey: string; model: string }, f);
-    rows.push({ model, task, ms: Date.now() - t, cost, ok: !err, output, error: err });
+    // A non-OK response the app recovered from (such as a strict 404 then json_object) is a note, not a failure.
+    rows.push({ model, task, ms: Date.now() - t, cost, ok: true, output, ...(err ? { error: `recovered from ${err}` } : {}) });
   } catch (e) {
     rows.push({ model, task, ms: Date.now() - t, cost, ok: false, output: null, error: err ?? String(e) });
   }

@@ -45,7 +45,7 @@ export function pageTitle(l: Legislator): string {
 
 export function metaDescription(l: Legislator): string {
   const who = `${honorific(l)} ${displayName(l)}`;
-  return `Write to ${who} (${seatLabel(l)}) in two minutes. democracy.io fills in the official contact form for you. Free, nonpartisan, no mailing lists. Office addresses and phone numbers included.`;
+  return `Write to ${who} (${seatLabel(l)}) in two minutes. democracy.io fills in the official contact form for you. Free and nonpartisan, and we never sell your information. Office addresses and phone numbers included.`;
 }
 
 export function roleLine(l: Legislator): string {
@@ -93,7 +93,7 @@ export function faqFor(l: Legislator): Faq[] {
   }
   faq.push({
     q: "Is democracy.io free?",
-    a: "Yes. It's free and nonpartisan, and we never sell your information or add you to mailing lists.",
+    a: "Yes. It's free and nonpartisan. We never sell your information or add you to a mailing list unless you ask for updates. Your message and contact details go to the office you write to, which may reply or add you to its own newsletter.",
   });
   return faq;
 }

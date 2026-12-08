@@ -11,7 +11,7 @@ import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
 
 export function meta({}: Route.MetaArgs) {
-  const description = "Write to your representative and senators in two minutes. Free, nonpartisan, no mailing lists.";
+  const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
   return [
     { title: "democracy.io: write to Congress in two minutes" },
     { name: "description", content: description },
@@ -81,7 +81,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       <section className="bg-sand">
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-12 px-6 pt-16 pb-14 md:pt-[72px] md:pb-16">
           <div className="min-w-0 flex-[1_1_480px]">
-            <p className="mb-3.5 text-sm font-semibold tracking-[0.06em] text-link uppercase">Free · nonpartisan · no mailing lists</p>
+            <p className="mb-3.5 text-sm font-semibold tracking-[0.06em] text-link uppercase">Free · nonpartisan · we never sell your data</p>
             <h1 className="font-display text-[clamp(2.5rem,6vw,3.75rem)] leading-[1.04] font-bold tracking-[-0.02em]">
               Write to Congress in <span className="text-grad">two minutes.</span>
             </h1>

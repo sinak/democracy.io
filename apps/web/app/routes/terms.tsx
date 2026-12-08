@@ -1,0 +1,29 @@
+import { ProsePage } from "~/components/prose";
+
+export function meta() {
+  return [{ title: "Terms of use · democracy.io" }];
+}
+
+export default function Terms() {
+  return (
+    <ProsePage title="Terms of use" updated="December 8, 2026">
+      <p>democracy.io is a free, nonpartisan tool for writing to the U.S. Congress. By using it you agree to these terms.</p>
+      <h2>Use it honestly</h2>
+      <ul>
+        <li>Send messages only in your own name, from your own address, about things you mean.</li>
+        <li>Don't use democracy.io to threaten, harass or impersonate anyone, or to send spam or scams.</li>
+        <li>Don't automate sending. AI assistants can prepare messages, but every send needs you to confirm it.</li>
+      </ul>
+      <h2>Campaigns and public content</h2>
+      <ul>
+        <li>You're responsible for campaigns, letters and profile text you publish. You keep ownership, and you let us show it on democracy.io.</li>
+        <li>Published content is reviewed automatically against our content policy. It may be limited (kept out of Trending) or hidden. You can appeal a decision from the item's page.</li>
+        <li>Anyone can report content that breaks the policy.</li>
+      </ul>
+      <h2>No guarantees</h2>
+      <p>We deliver messages to each office's contact form, but offices sometimes change or break their forms, and we can't guarantee a response. The service is provided as is.</p>
+      <h2>Changes</h2>
+      <p>We may update these terms. The date above shows the latest version.</p>
+    </ProsePage>
+  );
+}

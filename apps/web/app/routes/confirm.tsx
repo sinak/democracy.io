@@ -1,0 +1,201 @@
+import { data, Form, Link, redirect, useNavigation } from "react-router";
+import type { Route } from "./+types/confirm";
+import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { env } from "~/lib/config.server";
+import { getUser, normalizeEmail } from "~/lib/auth.server";
+import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
+import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
+import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
+import { officeErrors, prefixOptions } from "~/lib/potc.server";
+import { hit } from "~/lib/rate-limit.server";
+
+export function meta() {
+  return [{ title: "Review and send your message · democracy.io" }, { name: "robots", content: "noindex" }];
+}
+
+export function headers() {
+  return { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+}
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const token = new URL(request.url).searchParams.get("t");
+  const state = await readPendingSend(env.DB, token);
+  if (state.status !== "ready") return { state: state.status, token: null, review: null };
+  const p = state.payload;
+  const mine = await legislatorsFor(p.address);
+  const recipients = mine.filter((l) => p.bioguideIds.includes(l.bioguideId));
+  const { forms } = await formsFor(recipients.map((l) => l.bioguideId));
+  const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
+  return {
+    state: "ready" as const,
+    token,
+    review: {
+      to: recipients.map(recipientName),
+      from: `${p.sender.firstName} ${p.sender.lastName}`,
+      address: p.address.address,
+      subject: p.subject,
+      message: p.message,
+      campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
+      prefix: p.sender.namePrefix ?? "",
+      prefixes: prefixOptions(forms),
+      expiresAt: state.expiresAt,
+    },
+  };
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const form = await request.formData();
+  const token = String(form.get("t") ?? "");
+  if (form.get("intent") === "cancel") {
+    await cancelPendingSend(env.DB, token);
+    return { cancelled: true as const };
+  }
+  if (form.get("intent") !== "send") return data({ errors: ["Press Send to send your message."] }, { status: 400 });
+  const prefix = String(form.get("prefix") ?? "").trim();
+  const peek = await readPendingSend(env.DB, token);
+  if (peek.status !== "ready") return data({ errors: ["This link was already used or has expired."] }, { status: 410 });
+  const pending = peek.payload;
+  const joined = pending.campaignSlug ? await loadCampaign(pending.campaignSlug) : null;
+  if (pending.campaignSlug && !joined) {
+    return data({ errors: ["This campaign closed or was taken down after your assistant prepared the message, so it can't be sent."] }, { status: 410 });
+  }
+  if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
+    return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
+  }
+  const picked = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
+  const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
+  const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
+  if (errors.length) return data({ errors }, { status: 400 });
+
+  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+  const ek = await sha256Hex(`email:${pending.sender.email.toLowerCase()}`);
+  const limits = await Promise.all([
+    ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
+    hit(env.DB, `send:${ek}`, { limit: 10, windowSeconds: 3600 }),
+  ]);
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
+
+  const claimed = await claimPendingSend(env.DB, token);
+  if (!claimed) return data({ errors: ["This message was already sent from another tab."] }, { status: 409 });
+  // Only add it to an account's history if that account owns the email the link went to.
+  const user = await getUser(env.DB, request);
+  const owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
+  let outcomes;
+  try {
+    outcomes = await deliver({
+      address: pending.address,
+      picked,
+      sender,
+      subject: pending.subject,
+      message: pending.message,
+      joined,
+      userId: owner?.id ?? null,
+      endpoint: "/mcp",
+      ipHash: ip,
+    });
+  } catch {
+    await releasePendingSend(env.DB, claimed.id);
+    return data({ errors: ["Something went wrong before your message was sent. Nothing went out: please try again."] }, { status: 500 });
+  }
+  await finishPendingSend(env.DB, claimed.id);
+  const p = pending;
+  const result = await signValue(
+    sessionSecret(),
+    {
+      outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
+      campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
+      subject: p.subject,
+      signedIn: Boolean(owner),
+      email: owner ? null : p.sender.email,
+    },
+    6 * 3600,
+  );
+  throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+}
+
+export default function Confirm({ loaderData, actionData }: Route.ComponentProps) {
+  const nav = useNavigation();
+  const busy = nav.state !== "idle";
+  if (actionData && "cancelled" in actionData) {
+    return (
+      <Shell title="Not sent">
+        <p className="text-lg text-body">We deleted the message. Nothing was sent, and the link no longer works.</p>
+      </Shell>
+    );
+  }
+  if (loaderData.state !== "ready" || !loaderData.review) {
+    const text =
+      loaderData.state === "used"
+        ? "This message was already sent or cancelled. Each link works once."
+        : loaderData.state === "expired"
+          ? "This link has expired. Ask your assistant to prepare the message again, or write it yourself."
+          : "We couldn't find this message. The link may be incomplete: try copying the whole link from the email.";
+    return (
+      <Shell title={loaderData.state === "used" ? "Already used" : "Link not valid"}>
+        <p className="text-lg text-body">{text}</p>
+        <Link to="/" className={buttonOutline + " mt-6"}>Write a message yourself</Link>
+      </Shell>
+    );
+  }
+  const r = loaderData.review;
+  return (
+    <Shell title="Review and send your message">
+      <p className="text-[17px] text-body">
+        An AI assistant prepared this message for you. <strong className="text-ink">Nothing has been sent yet.</strong> Read it
+        through: it goes out under your name.
+      </p>
+      <ErrorList errors={actionData && "errors" in actionData ? actionData.errors : null} />
+      <dl className="mt-6 grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-[15px]">
+        <dt className="text-muted">To</dt>
+        <dd>{r.to.join(", ")}</dd>
+        <dt className="text-muted">From</dt>
+        <dd>{r.from}, {r.address}</dd>
+        {r.campaign && (
+          <>
+            <dt className="text-muted">Campaign</dt>
+            <dd><Link to={`/c/${r.campaign.slug}`}>{r.campaign.title}</Link></dd>
+          </>
+        )}
+      </dl>
+      <article className="mt-6 rounded-[14px] border border-line bg-sand p-5">
+        <h2 className="font-semibold text-ink">{r.subject}</h2>
+        <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-body">{r.message}</div>
+      </article>
+      <Form method="post" className="mt-6 flex flex-col gap-4">
+        <input type="hidden" name="t" value={loaderData.token ?? ""} />
+        {r.prefixes.length > 0 && (
+          <label className={labelClass + " max-w-[220px]"}>
+            Prefix (offices require one)
+            <select name="prefix" defaultValue={r.prefixes.includes(r.prefix) ? r.prefix : ""} required className={inputClass}>
+              <option value="" disabled>Choose…</option>
+              {r.prefixes.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </label>
+        )}
+        <div className="flex flex-wrap gap-3">
+          <button name="intent" value="send" className={buttonPrimary} disabled={busy}>
+            {busy && nav.formData?.get("intent") === "send" ? "Sending…" : `Send to ${r.to.length === 1 ? r.to[0] : `${r.to.length} offices`}`}
+          </button>
+          <button name="intent" value="cancel" formNoValidate className={buttonOutline} disabled={busy}>Don't send</button>
+        </div>
+        <p className="text-sm text-muted">
+          Want to change something? Ask your assistant to prepare it again, or <Link to="/">write it here yourself</Link>.
+        </p>
+      </Form>
+    </Shell>
+  );
+}
+
+function Shell({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <Page>
+      <main className="mx-auto max-w-[720px] px-6 pt-10 pb-20">
+        <h1 className="mb-4 font-display text-[clamp(1.75rem,4vw,2.25rem)] leading-tight font-bold">{title}</h1>
+        {children}
+      </main>
+    </Page>
+  );
+}

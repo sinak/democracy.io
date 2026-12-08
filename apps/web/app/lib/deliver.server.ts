@@ -1,0 +1,103 @@
+// The last step of sending, shared by the write page and by assistant (MCP) sends
+// confirmed from an emailed link: pick each office's topic, attach the campaign,
+// deliver, and follow the campaign if asked.
+import type { Legislator, MessageSender } from "@dio/core";
+import type { VerifiedAddress } from "./address.server";
+import { env } from "./config.server";
+import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "./campaigns.server";
+import { formsFor, greetingFor, recipientName } from "./flow.server";
+import { countyChoice, topicOptions } from "./potc.server";
+import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
+import { suggestTopics } from "./topics.server";
+
+export async function loadCampaign(slug: string | null | undefined) {
+  if (!slug) return null;
+  const c = await getCampaignBySlug(env.DB, slug);
+  if (!c || !isJoinable(c)) return null;
+  const v = await currentVersion(env.DB, c);
+  if (!v) return null;
+  return { campaign: c, version: v };
+}
+
+/** Whether a campaign's recipients setting includes this legislator. */
+export function campaignAllows(joined: JoinedCampaign | null, l: Legislator): boolean {
+  if (!joined) return true;
+  const r = joined.campaign.recipients;
+  return r === "all" || (r === "senate" ? l.chamber === "senate" : l.chamber === "house");
+}
+
+export type JoinedCampaign = NonNullable<Awaited<ReturnType<typeof loadCampaign>>>;
+
+export interface DeliverInput {
+  address: VerifiedAddress;
+  picked: Legislator[];
+  sender: MessageSender;
+  subject: string;
+  message: string;
+  joined: JoinedCampaign | null;
+  /** Topic option values the person chose, by bioguide id; empty means "suggest one". */
+  chosenTopics?: Record<string, string>;
+  userId: string | null;
+  wantsPublic?: boolean;
+  followUpdates?: boolean;
+  endpoint: string;
+  ipHash: string | null;
+}
+
+export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
+  const { forms } = await formsFor(i.picked.map((l) => l.bioguideId));
+  const areas = (await env.DB.prepare("SELECT id, name FROM issues WHERE kind = 'policy_area'").all<{ id: string; name: string }>()).results;
+  const campaignArea = i.joined?.campaign.issue_id ? areas.find((a) => a.id === i.joined!.campaign.issue_id)?.name : undefined;
+  const suggestion = await suggestTopics(
+    { baseUrl: env.OPENROUTER_BASE_URL, apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL },
+    `${campaignArea ? `${campaignArea}\n` : ""}${i.subject}\n\n${i.message}`,
+    forms.map((f) => ({ bioguideId: f.bioguideId, options: topicOptions(f) })),
+    areas.map((a) => a.name),
+  );
+  const issueId = i.joined?.campaign.issue_id ?? areas.find((a) => a.name === suggestion.policyArea)?.id ?? null;
+
+  const campaignRef: CampaignRef | null = i.joined
+    ? {
+        campaignId: i.joined.campaign.id,
+        letterVersionId: i.joined.version.id,
+        cwcCampaignUuid: i.joined.version.cwc_campaign_uuid,
+        tag: `democracy.io-c-${i.joined.campaign.slug}`.slice(0, 64),
+        orgName: i.joined.campaign.organization_name ?? undefined,
+        orgUrl: i.joined.campaign.organization_url ?? undefined,
+      }
+    : null;
+
+  const isPublic = Boolean(i.joined?.campaign.show_public_letters) && Boolean(i.wantsPublic);
+  const outcomes = await sendMessages(
+    {
+      address: i.address,
+      sender: { ...i.sender, county: countyChoice(forms, i.sender.county ?? i.address.county) },
+      subject: i.subject,
+      message: i.message,
+      recipients: i.picked.map((l) => {
+        const chosen = i.chosenTopics?.[l.bioguideId];
+        const opts = topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!);
+        const topic = chosen && opts.some((o) => o.value === chosen) ? chosen : suggestion.perOffice[l.bioguideId];
+        return { bioguideId: l.bioguideId, recipientName: recipientName(l), greeting: greetingFor(l), topic };
+      }),
+      campaign: campaignRef,
+      userId: i.userId,
+      issueId,
+      isPublic,
+      publicSignature: isPublic ? `${i.sender.firstName}, ${i.address.components.stateName ?? i.address.state}` : null,
+      endpoint: i.endpoint,
+      requestIpHash: i.ipHash,
+    },
+    {
+      db: env.DB,
+      relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
+      queue: env.DELIVERY_QUEUE as never,
+      defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
+    },
+  );
+
+  if (i.joined && i.joined.campaign.ask_for_updates && i.followUpdates) {
+    await followCampaign(env.DB, i.joined.campaign.id, i.sender.email);
+  }
+  return outcomes;
+}

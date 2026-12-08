@@ -1,0 +1,289 @@
+import { data, Form, Link, redirect, useNavigation } from "react-router";
+import type { Route } from "./+types/account";
+import { ErrorList, Page, buttonDark, buttonOutline, inputClass, labelClass } from "~/components/site";
+import { env } from "~/lib/config.server";
+import { deleteAccount, requireUser, sessionCookie, signOut } from "~/lib/auth.server";
+import { llmFromEnv, moderate } from "~/lib/moderation.server";
+import { VISIBILITY_OPTIONS } from "~/lib/visibility";
+
+export function meta() {
+  return [{ title: "Your account · democracy.io" }, { name: "robots", content: "noindex" }];
+}
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const user = await requireUser(env.DB, request);
+  const [profile, saved, facts, messages, campaigns] = await Promise.all([
+    env.DB.prepare("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters, moderation_status FROM profiles WHERE user_id = ?")
+      .bind(user.id)
+      .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>(),
+    env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
+    env.DB.prepare("SELECT id, text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ id: string; text: string }>(),
+    env.DB.prepare(
+      `SELECT batch_id, max(submitted_at) AS at, subject, group_concat(recipient_name, ', ') AS recipients,
+              max(is_public) AS is_public, min(delivery_status) AS status
+       FROM message_submissions WHERE user_id = ? GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
+    )
+      .bind(user.id)
+      .all<{ batch_id: string; at: string; subject: string; recipients: string; is_public: number; status: string }>(),
+    env.DB.prepare("SELECT slug, title, status, moderation_status FROM campaigns WHERE organizer_user_id = ? ORDER BY created_at DESC").bind(user.id).all<{
+      slug: string; title: string; status: string; moderation_status: string;
+    }>(),
+  ]);
+  if (!profile?.visibility) throw redirect("/welcome?next=/account");
+  return { email: user.email, profile, saved, facts: facts.results, messages: messages.results, campaigns: campaigns.results };
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const user = await requireUser(env.DB, request);
+  const form = await request.formData();
+  const intent = String(form.get("intent"));
+  const s = (k: string) => String(form.get(k) ?? "").trim();
+
+  if (intent === "signout") {
+    throw redirect("/", { headers: { "Set-Cookie": await signOut(env.DB, request) } });
+  }
+  if (intent === "delete") {
+    if (s("confirm").toLowerCase() !== "delete") return data({ intent, errors: ['Type "delete" to confirm.'] }, { status: 400 });
+    await deleteAccount(env.DB, user.id);
+    throw redirect("/?deleted=1", { headers: { "Set-Cookie": await sessionCookie.serialize("", { maxAge: 0 }) } });
+  }
+  if (intent === "profile") {
+    const visibility = s("visibility");
+    const handle = s("handle").toLowerCase() || null;
+    const displayName = s("displayName") || null;
+    const bio = s("bio") || null;
+    const errors: string[] = [];
+    if (!["private", "selective", "public"].includes(visibility)) errors.push("Choose who can see your profile.");
+    if (handle && !/^[a-z0-9-]{3,30}$/.test(handle)) errors.push("Profile address: 3 to 30 lowercase letters, numbers or dashes.");
+    if (displayName && displayName.length > 60) errors.push("Keep your display name under 60 characters.");
+    if (bio && bio.length > 500) errors.push("Keep your bio under 500 characters.");
+    if (visibility !== "private" && !handle) errors.push("Pick a profile address so your public page has a link.");
+    if (handle) {
+      const taken = await env.DB.prepare("SELECT 1 FROM profiles WHERE handle = ? AND user_id <> ?").bind(handle, user.id).first();
+      if (taken) errors.push("That profile address is taken.");
+    }
+    if (errors.length) return data({ intent, errors }, { status: 400 });
+    await env.DB.prepare(
+      `UPDATE profiles SET visibility = ?, handle = ?, display_name = ?, bio = ?, show_topics = ?, show_campaigns = ?, show_letters = ?,
+         moderation_status = 'pending', updated_at = ? WHERE user_id = ?`,
+    )
+      .bind(visibility, handle, displayName, bio, +(form.get("showTopics") === "on"), +(form.get("showCampaigns") === "on"), +(form.get("showLetters") === "on"), new Date().toISOString(), user.id)
+      .run();
+    if (visibility !== "private" && (displayName || bio)) {
+      await moderate(env.DB, llmFromEnv(env), { type: "profile", id: user.id, text: `Name: ${displayName ?? ""}\nHandle: ${handle}\nBio: ${bio ?? ""}` }, "edit");
+    }
+    return { intent, saved: true, errors: null };
+  }
+  if (intent === "details") {
+    await env.DB.prepare(
+      `INSERT INTO saved_details (user_id, name_prefix, first_name, last_name, phone, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET name_prefix = excluded.name_prefix, first_name = excluded.first_name, last_name = excluded.last_name,
+         phone = excluded.phone, updated_at = excluded.updated_at`,
+    )
+      .bind(user.id, s("prefix") || null, s("firstName").slice(0, 60) || null, s("lastName").slice(0, 60) || null, s("phone").slice(0, 30) || null, new Date().toISOString())
+      .run();
+    return { intent, saved: true, errors: null };
+  }
+  if (intent === "add-fact") {
+    const text = s("fact");
+    if (!text || text.length > 200) return data({ intent, errors: ["Facts are short: up to 200 characters."] }, { status: 400 });
+    const n = await env.DB.prepare("SELECT count(*) AS n FROM about_facts WHERE user_id = ?").bind(user.id).first<{ n: number }>();
+    if ((n?.n ?? 0) >= 20) return data({ intent, errors: ["You can save up to 20 facts."] }, { status: 400 });
+    await env.DB.prepare("INSERT INTO about_facts (id, user_id, text) VALUES (?, ?, ?)").bind(crypto.randomUUID(), user.id, text).run();
+    return { intent, saved: true, errors: null };
+  }
+  if (intent === "remove-fact") {
+    await env.DB.prepare("DELETE FROM about_facts WHERE id = ? AND user_id = ?").bind(s("id"), user.id).run();
+    return { intent, saved: true, errors: null };
+  }
+  return data({ intent, errors: ["Unknown action."] }, { status: 400 });
+}
+
+function Section({ id, title, children, intro }: { id: string; title: string; children: React.ReactNode; intro?: string }) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-4 border-t border-line pt-8">
+      <div>
+        <h2 id={id} className="font-display text-2xl font-semibold">{title}</h2>
+        {intro && <p className="mt-1 text-[15px] text-muted">{intro}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export default function Account({ loaderData: d, actionData }: Route.ComponentProps) {
+  const nav = useNavigation();
+  const busy = nav.state === "submitting";
+  const flash = (intent: string) =>
+    actionData?.intent === intent ? (
+      actionData.errors ? <ErrorList errors={actionData.errors} /> : <p role="status" className="text-sm font-medium text-[#1F6B3A]">Saved.</p>
+    ) : null;
+  return (
+    <Page>
+      <main className="mx-auto flex max-w-[820px] flex-col gap-8 px-6 pt-12 pb-20">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="font-display text-4xl font-bold">Your account</h1>
+            <p className="mt-2 text-[15px] text-muted">Signed in as {d.email}</p>
+          </div>
+          <Form method="post">
+            <button name="intent" value="signout" className={buttonOutline}>Sign out</button>
+          </Form>
+        </div>
+
+        <Section id="msgs-h" title="Messages you've sent">
+          {d.messages.length === 0 ? (
+            <p className="text-body">Nothing yet. <Link to="/">Write to your legislators</Link>.</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
+              {d.messages.map((m) => (
+                <li key={m.batch_id} className="flex flex-col gap-1 p-4">
+                  <span className="font-semibold">{m.subject}</span>
+                  <span className="text-sm text-muted">
+                    {new Date(m.at).toLocaleDateString("en-US", { dateStyle: "medium" })} · to {m.recipients}
+                    {m.is_public ? " · public letter" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section id="camps-h" title="Your campaigns">
+          {d.campaigns.length === 0 ? (
+            <p className="text-body"><Link to="/campaigns/new">Start a campaign</Link>: write the letter once and share it.</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-line rounded-xl border border-line">
+              {d.campaigns.map((c) => (
+                <li key={c.slug} className="flex flex-wrap items-center justify-between gap-2 p-4">
+                  <Link to={`/c/${c.slug}`} className="font-semibold">{c.title}</Link>
+                  <span className="flex items-center gap-3 text-sm text-muted">
+                    {c.status}
+                    {c.moderation_status === "blocked" ? " · blocked" : ""}
+                    <Link to={`/c/${c.slug}/edit`}>Edit</Link>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Section>
+
+        <Section id="details-h" title="Saved details" intro="Private. Used to fill in the message form; never shown to anyone.">
+          <Form method="post" className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+            <input type="hidden" name="intent" value="details" />
+            <label className={labelClass}>
+              Prefix
+              <select name="prefix" defaultValue={d.saved?.name_prefix ?? ""} className={inputClass}>
+                <option value="">—</option>
+                {["Mr.", "Ms.", "Mrs.", "Mx.", "Dr."].map((p) => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+            <label className={labelClass}>First name<input name="firstName" defaultValue={d.saved?.first_name ?? ""} className={inputClass} /></label>
+            <label className={labelClass}>Last name<input name="lastName" defaultValue={d.saved?.last_name ?? ""} className={inputClass} /></label>
+            <label className={labelClass}>Phone<input name="phone" type="tel" defaultValue={d.saved?.phone ?? ""} className={inputClass} /></label>
+            <div className="col-span-full flex items-center gap-3">
+              <button className={buttonDark} disabled={busy}>Save details</button>
+              {flash("details")}
+            </div>
+          </Form>
+        </Section>
+
+        <Section id="facts-h" title="About you" intro='Short facts you can add to a message with one tap, like "Public school teacher, 12 years" or "Parent of two". Private.'>
+          {d.facts.length > 0 && (
+            <ul className="flex flex-wrap gap-2">
+              {d.facts.map((f) => (
+                <li key={f.id}>
+                  <Form method="post" className="inline-flex items-center gap-1 rounded-full border border-[#F3C9B9] bg-tint py-1.5 pr-1.5 pl-3 text-sm text-[#8F2A0E]">
+                    <input type="hidden" name="intent" value="remove-fact" />
+                    <input type="hidden" name="id" value={f.id} />
+                    {f.text}
+                    <button aria-label={`Remove "${f.text}"`} className="cursor-pointer rounded-full border-0 bg-transparent px-1.5 text-base leading-none text-[#8F2A0E] hover:bg-white">×</button>
+                  </Form>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Form key={d.facts.length} method="post" className="flex flex-wrap gap-2">
+            <input type="hidden" name="intent" value="add-fact" />
+            <label className="sr-only" htmlFor="fact">New fact</label>
+            <input id="fact" name="fact" maxLength={200} placeholder="e.g. Navy veteran" className={`${inputClass} max-w-[360px] flex-1`} />
+            <button className={buttonOutline} disabled={busy}>Add</button>
+          </Form>
+          {flash("add-fact")}
+        </Section>
+
+        <Section id="profile-h" title="Profile" intro="Never shows your address, email or phone.">
+          <Form method="post" className="flex flex-col gap-4">
+            <input type="hidden" name="intent" value="profile" />
+            <fieldset className="flex flex-col gap-2.5">
+              <legend className="mb-2 text-[15px] font-semibold">Who can see your profile</legend>
+              {VISIBILITY_OPTIONS.map((o) => (
+                <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-3.5 has-[:checked]:border-ink has-[:checked]:bg-sand">
+                  <input type="radio" name="visibility" value={o.value} defaultChecked={d.profile.visibility === o.value} className="mt-1 size-4 accent-[#D23C17]" />
+                  <span>
+                    <span className="block font-semibold">{o.title}</span>
+                    <span className="block text-sm text-body">{o.body}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+              <label className={labelClass}>
+                Profile address
+                <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
+                  democracy.io/u/
+                  <input name="handle" defaultValue={d.profile.handle ?? ""} pattern="[a-z0-9-]{3,30}" className={inputClass} />
+                </span>
+              </label>
+              <label className={labelClass}>Display name<input name="displayName" maxLength={60} defaultValue={d.profile.display_name ?? ""} className={inputClass} /></label>
+            </div>
+            <label className={labelClass}>Bio<textarea name="bio" rows={3} maxLength={500} defaultValue={d.profile.bio ?? ""} className={inputClass} /></label>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-[15px] font-semibold">With "Public with what I choose", show:</legend>
+              {[
+                ["showTopics", "Topics I write about", d.profile.show_topics],
+                ["showCampaigns", "Campaigns I started", d.profile.show_campaigns],
+                ["showLetters", "Letters I marked public", d.profile.show_letters],
+              ].map(([name, label, on]) => (
+                <label key={name as string} className="flex items-center gap-2.5 text-[15px]">
+                  <input type="checkbox" name={name as string} defaultChecked={Boolean(on)} className="size-4 accent-[#D23C17]" />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            <div className="flex flex-wrap items-center gap-3">
+              <button className={buttonDark} disabled={busy}>Save profile</button>
+              {d.profile.handle && d.profile.visibility !== "private" && <Link to={`/u/${d.profile.handle}`}>View your profile</Link>}
+              {flash("profile")}
+            </div>
+            {d.profile.moderation_status === "blocked" && (
+              <p className="text-sm text-[#A3201A]">Your profile text was hidden by our automated review. Edit it and save again for a new review.</p>
+            )}
+          </Form>
+        </Section>
+
+        <Section id="data-h" title="Your data">
+          <p className="text-[15px] text-body">
+            Download everything we hold about you as a JSON file: <a href="/account/export" download>Export my data</a>.
+          </p>
+          <details className="rounded-xl border border-[#E9A08A] p-4">
+            <summary className="cursor-pointer font-semibold text-[#A3201A]">Delete my account</summary>
+            <Form method="post" className="mt-3 flex flex-col gap-3">
+              <input type="hidden" name="intent" value="delete" />
+              <p className="text-[15px] text-body">
+                This deletes your account, saved details, facts and profile, and archives your campaigns. Messages already delivered to Congress
+                can't be recalled; we keep them only as anonymous records with your name on them removed from public view.
+              </p>
+              {flash("delete")}
+              <label className={labelClass}>
+                Type "delete" to confirm
+                <input name="confirm" autoComplete="off" className={`${inputClass} max-w-[240px]`} />
+              </label>
+              <button className="self-start cursor-pointer rounded-lg border-0 bg-[#A3201A] px-4 py-2.5 font-semibold text-white">Delete my account</button>
+            </Form>
+          </details>
+        </Section>
+      </main>
+    </Page>
+  );
+}

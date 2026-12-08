@@ -1,0 +1,25 @@
+[
+ {
+  "id": {
+   "bioguide": "S001150"
+  },
+  "offices": [
+   {
+    "city": "Los Angeles",
+    "state": "CA",
+    "address": "11000 Wilshire Blvd",
+    "suite": "Suite 1410",
+    "zip": "90024",
+    "phone": "310-914-7300"
+   },
+   {
+    "city": "San Francisco",
+    "state": "CA",
+    "address": "333 Bush St",
+    "suite": "Suite 3225",
+    "zip": "94104",
+    "phone": "415-981-9369"
+   }
+  ]
+ }
+]

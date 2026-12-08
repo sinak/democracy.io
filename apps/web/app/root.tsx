@@ -8,7 +8,16 @@ import {
 } from "react-router";
 
 import type { Route } from "./+types/root";
+import { Page } from "~/components/site";
 import "./app.css";
+import { env } from "~/lib/config.server";
+import { getUser } from "~/lib/auth.server";
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const user = await getUser(env.DB, request).catch(() => null);
+  // Only whether someone is signed in reaches every page; never the email.
+  return { user: user ? { signedIn: true } : null };
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -19,16 +28,17 @@ export const links: Route.LinksFunction = () => [
   },
   {
     rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap",
+    href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap",
   },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="scroll-smooth">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#ffffff" />
         <Meta />
         <Links />
       </head>
@@ -46,15 +56,15 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  let message = "Oops!";
+  let message = "Something went wrong";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
 
   if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? "404" : "Error";
+    message = error.status === 404 ? "Page not found" : "Error";
     details =
       error.status === 404
-        ? "The requested page could not be found."
+        ? "We couldn't find that page. It may have moved, or the legislator may no longer be in office."
         : error.statusText || details;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
@@ -62,14 +72,21 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <main className="pt-16 p-4 container mx-auto">
-      <h1>{message}</h1>
-      <p>{details}</p>
-      {stack && (
-        <pre className="w-full p-4 overflow-x-auto">
-          <code>{stack}</code>
-        </pre>
-      )}
-    </main>
+    <Page>
+      <main className="mx-auto max-w-2xl px-6 pt-12 pb-20">
+        <h1 className="font-display text-4xl font-bold">{message}</h1>
+        <p className="mt-4 text-lg text-body">{details}</p>
+        <p className="mt-6 flex flex-wrap gap-x-5 gap-y-2">
+          <a href="/">Write to Congress</a>
+          <a href="/legislators">Find your legislators</a>
+          <a href="/campaigns">Browse campaigns</a>
+        </p>
+        {stack && (
+          <pre className="w-full overflow-x-auto p-4">
+            <code>{stack}</code>
+          </pre>
+        )}
+      </main>
+    </Page>
   );
 }

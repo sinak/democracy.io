@@ -1,0 +1,164 @@
+[
+ {
+  "id": {
+   "bioguide": "S001150"
+  },
+  "name": {
+   "first": "Adam",
+   "last": "Schiff",
+   "official_full": "Adam B. Schiff"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2024-12-09",
+    "end": "2031-01-03",
+    "state": "CA",
+    "party": "Democrat",
+    "phone": "202-224-3841",
+    "url": "https://www.schiff.senate.gov",
+    "address": "112 Hart Senate Office Building Washington DC 20510"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "P000145"
+  },
+  "name": {
+   "first": "Alex",
+   "last": "Padilla",
+   "official_full": "Alex Padilla"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2021-01-20",
+    "end": "2023-01-03",
+    "state": "CA",
+    "party": "Democrat"
+   },
+   {
+    "type": "sen",
+    "start": "2023-01-03",
+    "end": "2029-01-03",
+    "state": "CA",
+    "party": "Democrat",
+    "phone": "202-224-3553",
+    "url": "https://www.padilla.senate.gov",
+    "address": "331 Hart Senate Office Building Washington DC 20510"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "K000397"
+  },
+  "name": {
+   "first": "Young",
+   "last": "Kim",
+   "official_full": "Young Kim"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "CA",
+    "party": "Republican",
+    "district": 40,
+    "phone": "202-225-4111",
+    "url": "https://youngkim.house.gov",
+    "address": "1306 Longworth House Office Building Washington DC 20515"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "C001098"
+  },
+  "name": {
+   "first": "Ted",
+   "last": "Cruz",
+   "official_full": "Ted Cruz"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2025-01-03",
+    "end": "2031-01-03",
+    "state": "TX",
+    "party": "Republican",
+    "phone": "202-224-5922",
+    "url": "https://www.cruz.senate.gov",
+    "address": "167 Russell Senate Office Building Washington DC 20510"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "O000172"
+  },
+  "name": {
+   "first": "Alexandria",
+   "last": "Ocasio-Cortez",
+   "official_full": "Alexandria Ocasio-Cortez"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "NY",
+    "party": "Democrat",
+    "district": 14,
+    "phone": "202-225-3965",
+    "url": "https://ocasio-cortez.house.gov"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "N000147"
+  },
+  "name": {
+   "first": "Eleanor",
+   "last": "Norton",
+   "official_full": "Eleanor Holmes Norton"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "DC",
+    "party": "Democrat",
+    "district": 0,
+    "phone": "202-225-8050",
+    "url": "https://norton.house.gov"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "H001096"
+  },
+  "name": {
+   "first": "Harriet",
+   "last": "Hageman",
+   "official_full": "Harriet M. Hageman"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "WY",
+    "party": "Republican",
+    "district": 0,
+    "phone": "202-225-2311",
+    "url": "https://hageman.house.gov"
+   }
+  ]
+ }
+]

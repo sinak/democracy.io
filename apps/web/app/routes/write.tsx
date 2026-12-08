@@ -1,0 +1,536 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { data, Form, Link, redirect, useFetcher, useNavigation } from "react-router";
+import type { Route } from "./+types/write";
+import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { WritingHelp } from "~/components/writing-help";
+import { env } from "~/lib/config.server";
+import { getUser } from "~/lib/auth.server";
+import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
+import {
+  clientIp,
+  districtLabel,
+  formsFor,
+  legislatorsFor,
+  readAddress,
+  greetingFor,
+  recipientName,
+  sessionSecret,
+} from "~/lib/flow.server";
+import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
+import { formatPhone, validateSend } from "~/lib/send.server";
+import { MAX_MESSAGE } from "~/lib/constants";
+import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { getIssueBySlug } from "~/lib/issues.server";
+import { hit } from "~/lib/rate-limit.server";
+import { sendEmail, simpleHtml } from "~/lib/email.server";
+import { honorific } from "~/lib/legislator-page";
+
+export function meta() {
+  return [{ title: "Write your message · democracy.io" }, { name: "robots", content: "noindex" }];
+}
+
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const url = new URL(request.url);
+  let token = url.searchParams.get("a");
+
+  const address = await readAddress(token);
+  if (!address) {
+    const c = url.searchParams.get("c");
+    throw redirect(c ? `/c/${encodeURIComponent(c)}#join` : "/");
+  }
+
+  const joined = await loadCampaign(url.searchParams.get("c"));
+  let legislators = await legislatorsFor(address);
+  if (joined?.campaign.recipients === "senate") legislators = legislators.filter((l) => l.chamber === "senate");
+  if (joined?.campaign.recipients === "house") legislators = legislators.filter((l) => l.chamber === "house");
+
+  const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
+  const to = url.searchParams.get("to");
+  // Arrived from a legislator's page, but that legislator doesn't represent this address.
+  const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
+  const topicSlug = url.searchParams.get("topic");
+  const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug) : null;
+  const user = await getUser(env.DB, request);
+  const saved = user
+    ? await env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{
+        name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null;
+      }>()
+    : null;
+  const facts = user
+    ? (await env.DB.prepare("SELECT text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ text: string }>()).results.map((f) => f.text)
+    : [];
+
+  return {
+    token: token!,
+    address: { label: address.address, state: address.state },
+    offices: legislators.map((l) => {
+      const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
+      return {
+        bioguideId: l.bioguideId,
+        name: recipientName(l),
+        label: `${recipientName(l)} (${districtLabel(l)})`,
+        honorific: `${honorific(l)} ${l.lastName}`,
+        supported: form.supported,
+        contactUrl: form.contactUrl ?? l.contactUrl,
+        checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
+        topics: topicOptions(form),
+        maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
+        greetingLength: greetingFor(l).length + 2,
+      };
+    }),
+    relayDown,
+    prefixes: prefixOptions(forms),
+    phoneRequired: phoneRequired(forms),
+    toMissing: toMissing ? recipientName(toMissing) : null,
+    topicName: topic?.status === "active" ? topic.name : null,
+    restrictedTo: joined && joined.campaign.recipients !== "all" ? joined.campaign.recipients : null,
+    signedIn: Boolean(user),
+    userEmail: user?.email ?? null,
+    saved,
+    facts,
+    campaign: joined
+      ? {
+          slug: joined.campaign.slug,
+          title: joined.campaign.title,
+          versionId: joined.version.id,
+          subject: joined.version.subject,
+          letter: joined.version.letter_text,
+          allowStories: Boolean(joined.campaign.allow_stories),
+          showPublicLetters: Boolean(joined.campaign.show_public_letters),
+          askForUpdates: Boolean(joined.campaign.ask_for_updates),
+        }
+      : null,
+    mode: url.searchParams.get("mode") === "own" ? "own" : "as-written",
+  };
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const form = await request.formData();
+  const s = (k: string) => String(form.get(k) ?? "");
+  const address = await readAddress(s("a"));
+  if (!address) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
+
+  const joined = await loadCampaign(s("c") || null);
+  const legislators = await legislatorsFor(address);
+  const chosen = new Set(form.getAll("to").map(String));
+  const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
+
+  // A campaign letter is the campaign's text plus, optionally, the person's own story.
+  let message = s("message").replace(/\r\n/g, "\n");
+  let subject = s("subject").trim();
+  if (joined && s("mode") !== "own") {
+    message = joined.version.letter_text;
+    subject = joined.version.subject;
+  }
+
+  if (joined && s("v") && s("v") !== joined.version.id) {
+    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."] }, { status: 409 });
+  }
+  if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
+
+  const phone = formatPhone(s("phone"));
+  const sender = {
+    namePrefix: s("prefix") || undefined,
+    firstName: s("firstName").trim(),
+    lastName: s("lastName").trim(),
+    email: s("email").trim(),
+    ...phone,
+    county: s("county") || undefined,
+  };
+  const errors = validateSend({ subject, message, recipients: picked, sender });
+  if (s("phone").trim() && !phone.phone) errors.push("Check your phone number: it needs 10 digits.");
+  if (!errors.length) {
+    const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
+  }
+  if (errors.length) return data({ errors }, { status: 400 });
+
+  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+  const emailKey = await sha256Hex(`email:${sender.email.toLowerCase()}`);
+  const limits = await Promise.all([
+    ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
+    hit(env.DB, `send:${emailKey}`, { limit: 10, windowSeconds: 3600 }),
+  ]);
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
+
+  const user = await getUser(env.DB, request);
+  const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
+  const outcomes = await deliver({
+    address,
+    picked,
+    sender,
+    subject,
+    message,
+    joined,
+    chosenTopics,
+    userId: user?.id ?? null,
+    wantsPublic: form.get("public") === "on",
+    followUpdates: form.get("followUpdates") === "on",
+    endpoint: joined ? "/write?c" : "/write",
+    ipHash: ip,
+  });
+
+  if (user && form.get("saveDetails") === "on") {
+    await env.DB.prepare(
+      `INSERT INTO saved_details (user_id, name_prefix, first_name, last_name, phone, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET name_prefix = excluded.name_prefix, first_name = excluded.first_name,
+         last_name = excluded.last_name, phone = excluded.phone, updated_at = excluded.updated_at`,
+    )
+      .bind(user.id, sender.namePrefix ?? null, sender.firstName, sender.lastName, sender.phone ?? null, new Date().toISOString())
+      .run();
+  }
+
+  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").map((o) => o.recipientName);
+  if (form.get("copy") === "on" && delivered.length) {
+    await sendEmail({
+      to: sender.email,
+      subject: `Your message to Congress: ${subject}`,
+      text: `Here is a copy of the message you sent to ${delivered.join(", ")} through democracy.io.\n\nSubject: ${subject}\n\n${message}\n\n— democracy.io`,
+      html: simpleHtml([`Here is a copy of the message you sent to ${delivered.join(", ")} through democracy.io.`, `Subject: ${subject}`, ...message.split(/\n{2,}/)]),
+    }).catch(() => {});
+  }
+
+  const result = await signValue(
+    sessionSecret(),
+    {
+      outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
+      campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
+      subject,
+      signedIn: Boolean(user),
+      email: user ? null : sender.email,
+    },
+    6 * 3600,
+  );
+  throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+}
+
+type Office = Route.ComponentProps["loaderData"]["offices"][number];
+
+function TopicPicker({ office, value, suggested, onChange }: { office: Office; value: string; suggested: boolean; onChange: (v: string) => void }) {
+  if (!office.topics.length) return null;
+  const label = office.topics.find((t) => t.value === value)?.label;
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="min-w-[140px] font-medium">{office.name}</span>
+      <select
+        name={`topic_${office.bioguideId}`}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="max-w-full min-w-0 flex-1 rounded-lg border border-field bg-white px-2.5 py-2 text-[15px]"
+      >
+        <option value="">Pick for me when I send</option>
+        {office.topics.map((t) => (
+          <option key={t.value} value={t.value}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+      {suggested && label && <span className="text-xs text-muted">suggested</span>}
+    </label>
+  );
+}
+
+export default function Write({ loaderData, actionData }: Route.ComponentProps) {
+  const d = loaderData;
+  const nav = useNavigation();
+  const sending = nav.state === "submitting";
+  const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
+  // What the person typed. In "Send as written" mode the campaign's own text is shown (and sent) instead.
+  const [customSubject, setSubject] = useState(d.campaign?.subject ?? d.topicName ?? "");
+  const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
+  const [applied, setApplied] = useState(false);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const [topics, setTopics] = useState<Record<string, string>>({});
+  const [suggested, setSuggested] = useState<Record<string, boolean>>({});
+  const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const count = Object.values(checked).filter(Boolean).length;
+  const editable = !d.campaign || mode === "own";
+  const subject = editable ? customSubject : d.campaign!.subject;
+  const message = editable ? customMessage : d.campaign!.letter;
+  // Each office has its own limit, and we add a greeting ("Dear Senator …,") to the text.
+  const maxLength = Math.min(
+    MAX_MESSAGE,
+    ...d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.maxLength - o.greetingLength),
+  );
+  const over = message.length > maxLength;
+
+  // Suggest each office's topic as the person writes (debounced).
+  useEffect(() => {
+    clearTimeout(timer.current);
+    const text = `${subject}\n\n${message}`;
+    if (text.trim().split(/\s+/).length < 7) return;
+    timer.current = setTimeout(() => {
+      topicFetcher.submit(
+        { message: text, offices: d.offices.filter((o) => o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
+        { method: "post", action: "/api/topics", encType: "application/json" },
+      );
+    }, 1200);
+    return () => clearTimeout(timer.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subject, message]);
+
+  useEffect(() => {
+    const per = topicFetcher.data?.perOffice;
+    if (!per) return;
+    setTopics((prev) => {
+      const next = { ...prev };
+      const marks: Record<string, boolean> = {};
+      for (const [id, v] of Object.entries(per)) {
+        if (!prev[id] || suggested[id]) {
+          next[id] = v;
+          marks[id] = true;
+        }
+      }
+      setSuggested((s) => ({ ...s, ...marks }));
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topicFetcher.data]);
+
+  const recipientsForHelp = useMemo(() => d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.honorific), [d.offices, checked]);
+
+  return (
+    <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>
+      <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-8 px-6 pt-9 pb-18">
+        <Form method="post" className="flex min-w-0 flex-[999_1_600px] flex-col gap-[22px]" aria-labelledby="write-h">
+          <input type="hidden" name="a" value={d.token} />
+          {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
+          {d.campaign && <input type="hidden" name="mode" value={mode} />}
+          {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
+          <div>
+            {d.campaign && (
+              <p className="mb-2 text-sm font-semibold text-link">
+                Campaign: <Link to={`/c/${d.campaign.slug}`}>{d.campaign.title}</Link>
+              </p>
+            )}
+            <h1 id="write-h" className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">
+              {d.campaign ? "Review and send" : "Write your message"}
+            </h1>
+            <p className="mt-2 text-[15px] text-muted">
+              From {d.address.label} · <Link to="/">change address</Link>
+            </p>
+          </div>
+
+          <ErrorList errors={actionData?.errors} />
+          {d.toMissing && (
+            <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
+              {d.toMissing} doesn't represent this address, so we've picked the legislators who do.
+            </p>
+          )}
+          {d.offices.length === 0 && (
+            <p role="alert" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
+              {d.restrictedTo === "senate"
+                ? "This campaign only goes to senators, and this address has no senators in Congress."
+                : "We couldn't find anyone in Congress for this address."}{" "}
+              <Link to="/">Try another address</Link>.
+            </p>
+          )}
+          {d.relayDown && (
+            <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
+              The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
+            </p>
+          )}
+
+          <fieldset className="flex flex-col gap-2.5">
+            <legend className="mb-2.5 text-[15px] font-semibold">To</legend>
+            <div className="flex flex-wrap gap-2.5">
+              {d.offices.map((o) =>
+                o.supported ? (
+                  <label key={o.bioguideId} className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-field px-3.5 py-2 text-[15px] has-[:checked]:border-ink has-[:checked]:bg-sand">
+                    <input
+                      type="checkbox"
+                      name="to"
+                      value={o.bioguideId}
+                      checked={checked[o.bioguideId]}
+                      onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
+                      className="size-4 accent-[#D23C17]"
+                    />
+                    {o.label}
+                  </label>
+                ) : (
+                  <span key={o.bioguideId} className="inline-flex items-center gap-2 rounded-full border border-dashed border-field px-3.5 py-2 text-[15px] text-muted">
+                    {o.label}: {o.contactUrl ? <a href={o.contactUrl} rel="noopener">use their own form</a> : "not available yet"}
+                  </span>
+                ),
+              )}
+            </div>
+          </fieldset>
+
+          {d.campaign && (
+            <div className="flex gap-1.5 rounded-[10px] bg-[#F4F1EC] p-1" role="radiogroup" aria-label="How to send">
+              {(["as-written", "own"] as const).map((m) =>
+                m === "own" && !d.campaign!.allowStories ? null : (
+                  <button
+                    key={m}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`flex-1 cursor-pointer rounded-lg border-0 px-3 py-2.5 text-sm ${mode === m ? "bg-white font-semibold text-ink shadow-sm" : "bg-transparent font-medium text-muted"}`}
+                  >
+                    {m === "as-written" ? "Send as written" : "Make it my own"}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
+
+          <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+            Subject
+            <input name="subject" required maxLength={200} value={subject} readOnly={!editable} onChange={(e) => setSubject(e.target.value)} className={`${inputClass} ${editable ? "" : "bg-sand"}`} />
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
+            Message
+            <span className="text-[13px] font-normal text-muted">
+              We add "Dear Senator …," for each office, so start with what you want to say.
+              {editable && (
+                <>
+                  {" "}
+                  <a href="#writing-help" className="lg:hidden">Need help finding your words?</a>
+                </>
+              )}
+            </span>
+            <textarea
+              ref={messageRef}
+              name="message"
+              required
+              rows={12}
+              value={message}
+              readOnly={!editable}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                setApplied(false);
+              }}
+              aria-describedby="msg-count"
+              aria-invalid={over || undefined}
+              className={`${inputClass} leading-relaxed ${editable ? "" : "bg-sand"}`}
+            />
+            {applied && <span role="status" className="text-[13px] font-normal text-[#1F6B3A]">Added to your message. Read it through and edit anything.</span>}
+            <span id="msg-count" className={`text-[13px] font-normal ${over ? "text-[#A3201A]" : "text-muted"}`}>
+              {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
+              {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
+              {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
+            </span>
+          </label>
+
+          {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
+            <details className="rounded-xl border border-line p-4">
+              <summary className="cursor-pointer text-[15px] font-semibold">
+                Topic for each office <span className="font-normal text-muted">(filled in for you)</span>
+              </summary>
+              <p className="mt-2 text-sm text-muted">
+                Each office asks which topic your message is about. As you write, an AI model reads your message to suggest one; you can change it.
+                Your name and address aren't sent to it.
+              </p>
+              <div className="mt-3 flex flex-col gap-2.5">
+                {d.offices
+                  .filter((o) => checked[o.bioguideId])
+                  .map((o) => (
+                    <TopicPicker
+                      key={o.bioguideId}
+                      office={o}
+                      value={topics[o.bioguideId] ?? ""}
+                      suggested={Boolean(suggested[o.bioguideId])}
+                      onChange={(v) => {
+                        setTopics((t) => ({ ...t, [o.bioguideId]: v }));
+                        setSuggested((s) => ({ ...s, [o.bioguideId]: false }));
+                      }}
+                    />
+                  ))}
+              </div>
+            </details>
+          )}
+
+          <section className="flex flex-col gap-3.5 rounded-xl border border-line p-[22px]" aria-labelledby="details-h">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 id="details-h" className="font-display text-xl font-semibold">Your details</h2>
+              <span className="rounded-full bg-[#F4F1EC] px-2.5 py-1 text-sm text-body">
+                {d.signedIn ? "Signed in" : "Sending as a guest · no account needed"}
+              </span>
+            </div>
+            <p className="text-sm text-muted">Congressional offices require these to accept a message. We never make them public.</p>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+              <label className={labelClass}>
+                Prefix
+                <select name="prefix" defaultValue={d.saved?.name_prefix ?? ""} required className={inputClass}>
+                  <option value="" disabled>Choose…</option>
+                  {d.prefixes.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={labelClass}>
+                First name
+                <input name="firstName" required autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} className={inputClass} />
+              </label>
+              <label className={labelClass}>
+                Last name
+                <input name="lastName" required autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} className={inputClass} />
+              </label>
+              <label className={labelClass}>
+                Email
+                <input name="email" type="email" required autoComplete="email" defaultValue={d.userEmail ?? ""} className={inputClass} />
+              </label>
+              <label className={labelClass}>
+                Phone
+                <input name="phone" type="tel" autoComplete="tel" placeholder={d.phoneRequired ? "Required by one of your offices" : "Optional"} required={d.phoneRequired} defaultValue={d.saved?.phone ?? ""} className={inputClass} />
+              </label>
+            </div>
+            {d.signedIn ? (
+              <Check name="saveDetails" defaultChecked>Save these details to my account for next time</Check>
+            ) : (
+              <p className="text-sm text-muted">
+                Want us to remember these next time? You can create a free account after sending.
+              </p>
+            )}
+            <Check name="copy">Email me a copy of my message</Check>
+            {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
+            {d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
+          </section>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" className={buttonPrimary} disabled={sending || count === 0 || over}>
+              {sending ? "Sending…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
+            </button>
+            <Link to={d.campaign ? `/c/${d.campaign.slug}` : "/"} className="text-[15px]">Back</Link>
+          </div>
+          <p className="text-[13px] text-muted">
+            By sending you agree to our <Link to="/terms">terms</Link>. Your message goes to each office's official contact form. See our <Link to="/privacy">privacy policy</Link>.
+          </p>
+        </Form>
+
+        {editable && (
+          <WritingHelp
+            recipients={recipientsForHelp}
+            maxLength={maxLength}
+            draft={message}
+            subject={subject}
+            facts={d.facts}
+            campaignLetter={d.campaign?.letter ?? null}
+            onApply={(text) => {
+              // On a campaign, the person's story goes above the campaign letter rather than replacing it.
+              setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
+              setApplied(true);
+              messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              messageRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+      </div>
+    </Page>
+  );
+}
+
+function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
+  return (
+    <label className="flex items-start gap-2.5 text-sm leading-snug">
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C17]" />
+      <span>{children}</span>
+    </label>
+  );
+}

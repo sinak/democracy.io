@@ -3,4 +3,39 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/home.tsx"),
   route("health", "routes/health.ts"),
+  // Send flow
+  route("write", "routes/write.tsx"),
+  route("sent", "routes/sent.tsx"),
+  route("api/topics", "routes/api.topics.ts"),
+  route("api/words", "routes/api.words.ts"),
+  // Campaigns
+  route("campaigns", "routes/campaigns-index.tsx"),
+  route("campaigns/new", "routes/campaigns-new.tsx"),
+  route("c/:slug", "routes/campaign.tsx"),
+  route("c/:slug/edit", "routes/campaign-edit.tsx"),
+  // Assistants (MCP)
+  route("mcp", "routes/mcp.ts"),
+  route("confirm", "routes/confirm.tsx"),
+  route("assistants", "routes/assistants.tsx"),
+  // Topics
+  route("topics", "routes/topics-index.tsx"),
+  route("topics/:slug", "routes/topic.tsx"),
+  route("admin/issues", "routes/admin.issues.tsx"),
+  // Accounts and profiles
+  route("sign-in", "routes/sign-in.tsx"),
+  route("auth/verify", "routes/auth.verify.tsx"),
+  route("welcome", "routes/welcome.tsx"),
+  route("account", "routes/account.tsx"),
+  route("account/export", "routes/account.export.ts"),
+  route("u/:handle", "routes/profile.tsx"),
+  route("privacy", "routes/privacy.tsx"),
+  route("terms", "routes/terms.tsx"),
+  // SEO pages
+  route("legislators", "routes/legislators-index.tsx"),
+  route("legislators/:state", "routes/legislators-state.tsx"),
+  route("senator/:slug", "routes/legislator.tsx", { id: "senator" }),
+  route("representative/:slug", "routes/legislator.tsx", { id: "representative" }),
+  route("l/:bioguideId", "routes/legislator-by-id.ts"),
+  route("sitemap.xml", "routes/sitemap.ts"),
+  route("robots.txt", "routes/robots.ts"),
 ] satisfies RouteConfig;

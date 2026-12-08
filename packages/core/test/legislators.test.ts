@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LegislatorIndex, mapLegislator, slugify } from '../src/legislators.ts';
+import { LegislatorIndex, legislatorPath, mapLegislator, officesFor, slugify } from '../src/legislators.ts';
+import { stateByCode, stateBySlug } from '../src/states.ts';
 
 const NOW = new Date('2026-12-04T12:00:00Z');
 
@@ -80,5 +81,65 @@ describe('slugify', () => {
   it('strips accents and punctuation', () => {
     expect(slugify('Nydia M. Velázquez')).toBe('nydia-m-velazquez');
     expect(slugify("Beto O'Rourke")).toBe('beto-o-rourke');
+  });
+});
+
+describe('public pages', () => {
+  const index = LegislatorIndex.fromRaw(raw, NOW);
+
+  it('builds chamber-specific paths', () => {
+    expect(legislatorPath(index.byBioguideId('S001150')!)).toBe('/senator/adam-schiff');
+    expect(legislatorPath(index.byBioguideId('K000397')!)).toBe('/representative/young-kim');
+  });
+
+  it('gives a second member with the same name a state-suffixed slug everywhere', () => {
+    const twins = LegislatorIndex.fromRaw(
+      [
+        { id: { bioguide: 'T1' }, name: { first: 'Pat', last: 'Smith' }, terms: [{ type: 'rep' as const, start: '2025-01-03', end: '2027-01-03', state: 'OH', district: 1 }] },
+        { id: { bioguide: 'T2' }, name: { first: 'Pat', last: 'Smith' }, terms: [{ type: 'rep' as const, start: '2025-01-03', end: '2027-01-03', state: 'TX', district: 2 }] },
+      ],
+      NOW,
+    );
+    expect(twins.byBioguideId('T2')?.slug).toBe('pat-smith-tx');
+    expect(twins.inState('TX')[0].slug).toBe('pat-smith-tx');
+    expect(twins.all.map((l) => l.slug)).toEqual(['pat-smith', 'pat-smith-tx']);
+    expect(twins.bySlugPath('pat-smith')?.bioguideId).toBe('T1');
+  });
+
+  it('counts service from the start of an unbroken run in the same chamber', () => {
+    const l = mapLegislator(
+      {
+        id: { bioguide: 'L1' },
+        name: { first: 'Long', last: 'Server' },
+        terms: [
+          { type: 'rep' as const, start: '2013-01-03', end: '2015-01-03', state: 'NY', district: 3 },
+          { type: 'rep' as const, start: '2019-01-03', end: '2021-01-03', state: 'NY', district: 3 },
+          { type: 'rep' as const, start: '2021-01-03', end: '2023-01-03', state: 'NY', district: 3 },
+          { type: 'rep' as const, start: '2023-01-03', end: '2027-01-03', state: 'NY', district: 3 },
+        ],
+      },
+      NOW,
+    )!;
+    expect(l.servingSince).toBe('2019-01-03');
+    // Schiff's earlier House terms don't count toward his Senate service.
+    expect(mapLegislator(raw[0], NOW)!.servingSince).toBe('2024-12-09');
+  });
+
+  it('lists the Washington office first, then district offices', () => {
+    const schiff = index.byBioguideId('S001150')!;
+    const offices = officesFor(
+      { ...schiff, officeAddress: '437 Russell Senate Office Building Washington DC 20510' },
+      { id: { bioguide: 'S001150' }, offices: [{ city: 'Los Angeles', state: 'CA', address: '11111 Santa Monica Blvd', suite: 'Suite 915', zip: '90025', phone: '310-914-7300' }, { city: 'Nowhere' }] },
+    );
+    expect(offices.map((o) => o.city)).toEqual(['Washington, DC', 'Los Angeles']);
+    expect(offices[1].address).toBe('11111 Santa Monica Blvd, Suite 915, Los Angeles, CA 90025');
+  });
+});
+
+describe('states', () => {
+  it('maps codes and slugs both ways', () => {
+    expect(stateByCode('ny')?.slug).toBe('new-york');
+    expect(stateBySlug('district-of-columbia')?.delegateOnly).toBe(true);
+    expect(stateBySlug('narnia')).toBeUndefined();
   });
 });

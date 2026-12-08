@@ -3,9 +3,20 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/home.tsx"),
   route("health", "routes/health.ts"),
+  // Send flow
   route("write", "routes/write.tsx"),
   route("sent", "routes/sent.tsx"),
   route("api/topics", "routes/api.topics.ts"),
+  // Accounts and profiles
+  route("sign-in", "routes/sign-in.tsx"),
+  route("auth/verify", "routes/auth.verify.tsx"),
+  route("welcome", "routes/welcome.tsx"),
+  route("account", "routes/account.tsx"),
+  route("account/export", "routes/account.export.ts"),
+  route("u/:handle", "routes/profile.tsx"),
+  route("privacy", "routes/privacy.tsx"),
+  route("terms", "routes/terms.tsx"),
+  // SEO pages
   route("legislators", "routes/legislators-index.tsx"),
   route("legislators/:state", "routes/legislators-state.tsx"),
   route("senator/:slug", "routes/legislator.tsx", { id: "senator" }),

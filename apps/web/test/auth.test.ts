@@ -1,0 +1,57 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { consumeSignInToken, createSignInToken, deleteAccount, safeRedirect, userFromSessionToken } from "../app/lib/auth.server";
+import { freshDb, insertSubmission } from "./helpers/d1";
+
+let db: D1Database;
+let dispose: () => Promise<void>;
+beforeAll(async () => ({ db, dispose } = await freshDb()));
+afterAll(() => dispose());
+
+describe("email sign-in", () => {
+  it("creates the user on first use, works once, and starts a session", async () => {
+    const token = await createSignInToken(db, "Jo@Example.com", "/write?a=1");
+    const stored = await db.prepare("SELECT token_hash FROM sign_in_tokens").first<{ token_hash: string }>();
+    expect(stored?.token_hash).not.toBe(token); // only the hash is stored
+    const r = await consumeSignInToken(db, token);
+    expect(r?.isNew).toBe(true);
+    expect(r?.user.email).toBe("jo@example.com");
+    expect(r?.redirectTo).toBe("/write?a=1");
+    expect(await consumeSignInToken(db, token)).toBeNull();
+    expect((await userFromSessionToken(db, r!.sessionToken))?.id).toBe(r!.user.id);
+    expect(await userFromSessionToken(db, "nope")).toBeNull();
+
+    const again = await consumeSignInToken(db, await createSignInToken(db, "jo@example.com", null));
+    expect(again?.isNew).toBe(false);
+    expect(again?.user.id).toBe(r!.user.id);
+  });
+
+  it("rejects expired links and expired sessions", async () => {
+    const t0 = Date.now();
+    const token = await createSignInToken(db, "late@example.com", null, t0);
+    expect(await consumeSignInToken(db, token, t0 + 31 * 60_000)).toBeNull();
+    const ok = await consumeSignInToken(db, await createSignInToken(db, "late@example.com", null, t0), t0);
+    expect(await userFromSessionToken(db, ok!.sessionToken, t0 + 31 * 86400_000)).toBeNull();
+  });
+
+  it("only redirects within the site", () => {
+    expect(safeRedirect("https://evil.example")).toBe("/account");
+    expect(safeRedirect("//evil.example")).toBe("/account");
+    expect(safeRedirect("/\\evil.example")).toBe("/account");
+    expect(safeRedirect("/c/thing")).toBe("/c/thing");
+  });
+
+  it("deletes an account and everything personal tied to it", async () => {
+    const r = await consumeSignInToken(db, await createSignInToken(db, "gone@example.com", null));
+    const uid = r!.user.id;
+    await db.prepare("INSERT INTO about_facts (id, user_id, text) VALUES ('f1', ?, 'Teacher')").bind(uid).run();
+    await db.prepare("INSERT INTO saved_details (user_id, first_name) VALUES (?, 'Gone')").bind(uid).run();
+    const msg = await insertSubmission(db, { user_id: uid, is_public: 1, public_signature: "Gone, Ohio" });
+    await deleteAccount(db, uid);
+    for (const t of ["users WHERE id", "profiles WHERE user_id", "sessions WHERE user_id", "about_facts WHERE user_id", "saved_details WHERE user_id"]) {
+      const row = await db.prepare(`SELECT count(*) AS n FROM ${t} = ?`).bind(uid).first<{ n: number }>();
+      expect(row?.n, t).toBe(0);
+    }
+    const m = await db.prepare("SELECT user_id, is_public, public_signature FROM message_submissions WHERE id = ?").bind(msg).first();
+    expect(m).toEqual({ user_id: null, is_public: 0, public_signature: null });
+  });
+});

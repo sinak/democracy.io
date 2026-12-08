@@ -4,7 +4,8 @@
 import { createCookie, redirect } from "react-router";
 import { randomToken, sha256Hex } from "./crypto.server";
 
-export const SIGN_IN_TTL_MINUTES = 30;
+export { SIGN_IN_TTL_MINUTES } from "./constants";
+import { SIGN_IN_TTL_MINUTES } from "./constants";
 export const SESSION_DAYS = 30;
 
 export interface User {

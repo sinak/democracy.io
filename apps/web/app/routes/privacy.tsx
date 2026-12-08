@@ -1,0 +1,48 @@
+import { Link } from "react-router";
+import { ProsePage } from "~/components/prose";
+
+export function meta() {
+  return [{ title: "Privacy policy · democracy.io" }, { name: "description", content: "What democracy.io collects, why, and how to export or delete it." }];
+}
+
+export default function Privacy() {
+  return (
+    <ProsePage title="Privacy policy" updated="December 8, 2026">
+      <p>democracy.io helps you write to your members of Congress. We keep as little about you as we can, and we never sell or share it.</p>
+
+      <h2>What happens when you send a message</h2>
+      <ul>
+        <li>Your address is checked with Smarty, an address verification service, to find your congressional district.</li>
+        <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>
+        <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
+        <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
+      </ul>
+
+      <h2>AI features</h2>
+      <p>
+        Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. Notes and voice notes you type into
+        "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
+      </p>
+
+      <h2>Accounts (optional)</h2>
+      <ul>
+        <li>An account stores your email, and, if you choose, your name, phone and short "about you" facts. These are private.</li>
+        <li>Your profile is private unless you choose otherwise. A public profile never shows your address, email or phone.</li>
+        <li>Public letters show only your first name and state, and only when you tick the box for that letter.</li>
+      </ul>
+
+      <h2>Campaigns</h2>
+      <p>Organizers never see supporters' names, addresses or emails, unless a supporter ticks the box to receive the organizer's updates, in which case the organizer can email them through democracy.io.</p>
+
+      <h2>Logs</h2>
+      <p>Our server logs don't contain names, emails, phone numbers, street addresses or message text.</p>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li>Download everything tied to your account from <Link to="/account">your account</Link> (Export my data).</li>
+        <li>Delete your account from the same page. Messages already delivered to Congress can't be recalled, but we remove your name from them in our records and take down any public letters.</li>
+        <li>Questions: <a href="mailto:privacy@democracy.io">privacy@democracy.io</a>.</li>
+      </ul>
+    </ProsePage>
+  );
+}

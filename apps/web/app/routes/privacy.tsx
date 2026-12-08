@@ -29,6 +29,10 @@ export default function Privacy() {
         "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
       </p>
       <p>
+        Voice notes use your browser's built-in speech recognition. Your browser may send the audio to its maker's speech service (Google
+        for Chrome, Apple for Safari) to turn it into text. The audio never reaches our servers; only the resulting text does, as above.
+      </p>
+      <p>
         To show what's happening in Congress on a topic, we research recent news with an AI model and a web search provider (Exa, through
         OpenRouter). These searches use only a topic's name, such as "School counselor funding". Nothing you write is ever sent to a search
         provider. The summaries are shared by everyone writing about that topic.

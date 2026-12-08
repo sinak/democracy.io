@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [revamp, master]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # D1 tests run against Wrangler's local D1 (same SQLite engine as production); no database service needed.
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  preview:
+    # Deploys a preview of the web app for each pull request, once a Cloudflare
+    # API token is configured as a repository secret.
+    needs: check
+    if: github.event_name == 'pull_request' && vars.ENABLE_PREVIEW_DEPLOYS == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace apps/web
+      - name: Upload preview version
+        working-directory: apps/web
+        run: npx wrangler versions upload --env staging --preview-alias pr-${{ github.event.number }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

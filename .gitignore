@@ -5,3 +5,13 @@ coverage/
 frontend/dist/
 backend/dist/
 node_modules/
+
+# Workers / React Router
+.wrangler/
+.react-router/
+apps/*/build/
+apps/*/dist/
+.dev.vars*
+
+# Legacy local config holds credentials
+config/local-*.json

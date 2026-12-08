@@ -1,5 +1,6 @@
 import { data, Link } from "react-router";
-import { legislatorPath, legislatorPhotoUrl, stateBySlug, type Legislator } from "@dio/core";
+import { legislatorPath, stateBySlug, type Legislator } from "@dio/core";
+import { LegislatorPhoto } from "~/components/legislator-photo";
 import type { Route } from "./+types/legislators-state";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -44,14 +45,7 @@ function MemberCard({ m }: { m: Legislator }) {
         to={legislatorPath(m)}
         className="flex items-center gap-4 rounded-xl border border-line p-3 text-ink no-underline hover:border-field hover:bg-sand"
       >
-        <img
-          src={legislatorPhotoUrl(m.bioguideId)}
-          alt=""
-          width={48}
-          height={58}
-          loading="lazy"
-          className="h-[58px] w-12 shrink-0 rounded-md bg-sand-2 object-cover"
-        />
+        <LegislatorPhoto bioguideId={m.bioguideId} name={m.fullName} width={48} height={58} className="h-[58px] w-12 shrink-0 rounded-md bg-sand-2 object-cover" />
         <span className="flex min-w-0 flex-col">
           <span className="font-semibold">
             {honorific(m)} {displayName(m)}

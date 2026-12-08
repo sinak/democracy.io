@@ -6,7 +6,9 @@
 //            second review by a stronger model
 // Reports trigger a re-review. Nobody has to work through a queue: Sina gets a
 // weekly digest instead.
-import { chatJson, LlmUnavailableError, type LlmConfig } from "./openrouter.server";
+import { arr, chatJson, LlmUnavailableError, obj, str, type LlmConfig } from "./openrouter.server";
+
+const VERDICT_SCHEMA = { name: "moderation", schema: obj({ verdict: { type: "string", enum: ["approve", "limit", "block"] }, categories: arr(str), reason: str }) };
 
 export type ItemType = "campaign" | "letter" | "profile" | "issue";
 export type Verdict = "approve" | "limit" | "block";
@@ -67,7 +69,7 @@ export async function classify(
       strong ? "This is an appeal of an earlier block. Review carefully and only uphold the block if the policy clearly requires it." : "",
     ].join("\n"),
     { type: item.type, text: item.text.slice(0, 12_000), ...(context ? { context } : {}) },
-    { maxTokens: 300, temperature: 0, model: model || undefined, fetchImpl },
+    { maxTokens: 300, temperature: 0, model: model || undefined, fetchImpl, schema: VERDICT_SCHEMA },
   );
   const verdict = (["approve", "limit", "block"] as const).find((v) => v === out.verdict);
   if (!verdict) throw new LlmUnavailableError("Moderation returned no verdict.");

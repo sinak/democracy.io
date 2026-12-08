@@ -3,7 +3,12 @@
 // them up (docs/feedback-loop.md). Nothing personal reaches GitHub: feedback is
 // scrubbed before the AI sees it, rewritten by AI without personal details,
 // and scrubbed again; reply emails never leave D1.
-import { chatJson, LlmUnavailableError, type LlmConfig } from "./openrouter.server";
+import { chatJson, LlmUnavailableError, nullable, obj, str, type LlmConfig } from "./openrouter.server";
+
+const TRIAGE_SCHEMA = {
+  name: "triage",
+  schema: obj({ category: { type: "string", enum: ["bug", "idea", "question", "praise", "spam"] }, title: str, summary: str, duplicate_of: nullable({ type: "integer" }) }),
+};
 import { scrub } from "./feedback.server";
 import { commentOnIssue, createIssue, getIssue, githubConfigured, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
 
@@ -100,7 +105,7 @@ export async function triageFeedback(db: D1Database, llm: LlmConfig, gh: TriageT
         TRIAGE_PROMPT,
         // The model gets the text with emails, phones and addresses already removed.
         { feedback: { kind: row.kind, page: row.page, message: scrub(row.message).slice(0, 4000) }, existing_issues: existing },
-        { maxTokens: 500, temperature: 0, fetchImpl },
+        { maxTokens: 500, temperature: 0, fetchImpl, schema: TRIAGE_SCHEMA },
       );
     } catch (err) {
       if (err instanceof LlmUnavailableError && /invalid JSON/.test(err.message)) out = {};

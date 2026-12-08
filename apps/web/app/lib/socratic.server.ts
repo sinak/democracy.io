@@ -1,7 +1,10 @@
 // "Find your words": a Socratic helper, not a ghostwriter. It asks grounding
 // questions, then proposes small edits to the person's own text, each of which
 // they accept or reject. Nothing here is stored or logged.
-import { chatJson, type LlmConfig } from "./openrouter.server";
+import { arr, chatJson, nullable, obj, str, type LlmConfig } from "./openrouter.server";
+
+const QUESTIONS_SCHEMA = { name: "questions", schema: obj({ questions: arr(str), topicId: nullable(str) }) };
+const EDITS_SCHEMA = { name: "edits", schema: obj({ edits: arr(obj({ original: str, replacement: str, reason: str })) }) };
 
 export const DEFAULT_QUESTIONS = [
   "How does this affect you, your family or your work here?",
@@ -50,7 +53,7 @@ export async function groundingQuestions(
         'Return JSON {"questions":[string],"topicId":string|null}.',
       ].join(" "),
       { notes: input.vent.slice(0, 4000), writingTo: input.recipients, ...(news.length ? { news, topicHint: input.topicId ?? undefined } : {}) },
-      { maxTokens: 400, temperature: 0.3, fetchImpl },
+      { maxTokens: 400, temperature: 0.3, fetchImpl, schema: QUESTIONS_SCHEMA },
     );
     const qs = Array.isArray(out.questions) ? out.questions.map(String).filter((q) => q.length > 5 && q.length < 200).slice(0, 3) : [];
     const picked = typeof out.topicId === "string" && news.some((n) => n.id === out.topicId) ? out.topicId : (input.topicId ?? null);
@@ -109,7 +112,7 @@ export async function tightenSuggestions(
       'Return JSON {"edits":[{"original":string,"replacement":string,"reason":string}]}. reason: under 12 words.',
     ].join(" "),
     { message: input.draft.slice(0, 10_000), writingTo: input.recipients, ...(input.news ? { news: input.news.summary } : {}) },
-    { maxTokens: 900, temperature: 0.2, fetchImpl },
+    { maxTokens: 900, temperature: 0.2, fetchImpl, schema: EDITS_SCHEMA },
   );
   return validEdits(input.draft, out.edits);
 }

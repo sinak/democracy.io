@@ -8,7 +8,24 @@ export interface LlmConfig {
 
 export class LlmUnavailableError extends Error {}
 
-type ChatOptions = { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch };
+/** A JSON Schema for the answer, in OpenAI strict mode: every property required, no extras. */
+export interface JsonSchema {
+  name: string;
+  schema: Record<string, unknown>;
+}
+
+type ChatOptions = { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch; schema?: JsonSchema };
+
+// Helpers for strict-mode schemas.
+export const str = { type: "string" };
+export const nullable = (t: Record<string, unknown>) => ({ anyOf: [t, { type: "null" }] });
+export const arr = (items: Record<string, unknown>) => ({ type: "array", items });
+export const obj = (properties: Record<string, Record<string, unknown>>) => ({
+  type: "object",
+  properties,
+  required: Object.keys(properties),
+  additionalProperties: false,
+});
 
 /**
  * Asks for a JSON answer. A malformed or cut-off answer is retried once, since
@@ -25,11 +42,25 @@ export async function chatJson<T>(cfg: LlmConfig, system: string, user: unknown,
 
 class InvalidJsonError extends LlmUnavailableError {}
 
-async function chatJsonOnce<T>(
+async function chatJsonOnce<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions): Promise<T> {
+  if (!opts.schema) return chatJsonRequest<T>(cfg, system, user, opts, false);
+  try {
+    return await chatJsonRequest<T>(cfg, system, user, opts, true);
+  } catch (e) {
+    // No provider for this model enforces schemas: fall back to plain JSON mode.
+    if (e instanceof NoStructuredOutputsError) return chatJsonRequest<T>(cfg, system, user, opts, false);
+    throw e;
+  }
+}
+
+class NoStructuredOutputsError extends LlmUnavailableError {}
+
+async function chatJsonRequest<T>(
   cfg: LlmConfig,
   system: string,
   user: unknown,
-  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch }: ChatOptions,
+  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch, schema }: ChatOptions,
+  strict: boolean,
 ): Promise<T> {
   if (!cfg.apiKey) throw new LlmUnavailableError("AI is not configured.");
   const res = await fetchImpl(`${(cfg.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
@@ -46,19 +77,25 @@ async function chatJsonOnce<T>(
         { role: "system", content: system },
         { role: "user", content: typeof user === "string" ? user : JSON.stringify(user) },
       ],
-      response_format: { type: "json_object" },
+      // Structured outputs: the provider constrains the answer to our schema, and
+      // require_parameters routes only to providers that can. Response healing
+      // repairs small defects (a missing bracket, text around the JSON).
+      response_format:
+        strict && schema ? { type: "json_schema", json_schema: { name: schema.name, strict: true, schema: schema.schema } } : { type: "json_object" },
+      plugins: [{ id: "response-healing" }],
       // Interactive tasks are short: keep a reasoning model's hidden thinking small so it
       // doesn't use up the token budget (a cut-off answer is invalid JSON) or add seconds.
       reasoning: { effort: "low" },
       max_tokens: maxTokens + 1000,
       temperature,
       // Only route to providers that don't store or train on prompts (privacy policy promise).
-      provider: { data_collection: "deny" },
+      provider: { data_collection: "deny", ...(strict ? { require_parameters: true } : {}) },
     }),
     signal: AbortSignal.timeout(30_000),
   }).catch((e: Error) => {
     throw new LlmUnavailableError(`AI request failed: ${e.name}`);
   });
+  if (strict && res.status === 404) throw new NoStructuredOutputsError("No provider supports structured outputs for this model.");
   if (!res.ok) throw new LlmUnavailableError(`AI returned ${res.status}`);
   const data = (await res.json()) as { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }> };
   const content = data.choices?.[0]?.message?.content;

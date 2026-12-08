@@ -15,3 +15,8 @@ apps/*/dist/
 
 # Legacy local config holds credentials
 config/local-*.json
+
+# Relay secrets on the droplet (see apps/relay/deploy/relay.env.example)
+apps/relay/deploy/relay.env
+# Legacy data exports for scripts/import-legacy.ts
+apps/web/legacy*.csv

@@ -1,0 +1,157 @@
+name: Deploy production
+
+# Deploys the revamp to the PRODUCTION Worker (democracy-io), production D1 and the
+# production delivery queue. Manual only: Actions tab → "Deploy production" → Run workflow.
+#
+# Deploying does not move democracy.io: until the custom domain is attached to the
+# Worker, it is only reachable at its workers.dev address. See docs/production.md.
+#
+# Manually started workflows only run from the default branch (master), so this file
+# lives there too and checks out the app from the `ref` input (revamp until cutover).
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to deploy
+        default: revamp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Production is wrangler.jsonc's top level, so CLOUDFLARE_ENV is deliberately NOT set
+      # here (the staging jobs set it to "staging").
+      QUEUE: democracy-io-delivery
+      DLQ: democracy-io-delivery-dlq
+    steps:
+      - name: Check for Cloudflare credentials
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=Production deploy misconfigured::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must both be set. See docs/staging.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Refuse to deploy the legacy app
+        run: |
+          if [ ! -f apps/web/wrangler.jsonc ]; then
+            echo "::error::${{ inputs.ref }} has no apps/web/wrangler.jsonc. Deploy the revamp branch (or a commit on it)."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      # Same gate as CI, so a broken commit can't reach production even when started by hand.
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Make sure the production queues exist
+        working-directory: apps/web
+        run: |
+          for q in "$DLQ" "$QUEUE"; do
+            if npx wrangler queues info "$q" > /dev/null 2>&1; then
+              echo "Queue $q exists."
+            else
+              npx wrangler queues create "$q"
+            fi
+          done
+
+      # Runs before the build, while wrangler still reads wrangler.jsonc directly.
+      - name: Apply D1 migrations to production
+        working-directory: apps/web
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - run: npm run build --workspace apps/web
+
+      - name: Prepare Worker secrets
+        working-directory: apps/web
+        env:
+          SECRETS_FILE: ${{ runner.temp }}/production-secrets.json
+          SMARTY_AUTH_ID: ${{ secrets.SMARTY_AUTH_ID }}
+          SMARTY_AUTH_TOKEN: ${{ secrets.SMARTY_AUTH_TOKEN }}
+          # A separate production key (own spending cap) when set, otherwise the shared one.
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY_PRODUCTION || secrets.OPENROUTER_API_KEY }}
+          # Must equal the production relay's RELAY_SECRET. Without it the Worker gets a random
+          # one, the relay rejects it, and sends wait in the queue (nothing reaches Congress).
+          RELAY_SECRET: ${{ secrets.RELAY_SECRET_PRODUCTION }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          TRIAGE_GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
+          TRIAGE_REPO: ${{ vars.TRIAGE_REPO }}
+        run: |
+          existing=$(npx wrangler secret list --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null || true)
+          json='{}'
+          add() { json=$(jq -c --arg k "$1" --arg v "$2" '. + {($k): $v}' <<<"$json"); }
+
+          # Generated once, then kept so sessions survive redeploys.
+          for name in SESSION_SECRET IP_SALT; do
+            if ! grep -qx "$name" <<<"$existing"; then
+              value=$(openssl rand -hex 32)
+              echo "::add-mask::$value"
+              add "$name" "$value"
+              echo "Generating $name"
+            fi
+          done
+
+          if [ -n "$RELAY_SECRET" ]; then
+            add RELAY_SECRET "$RELAY_SECRET"
+            echo "Syncing RELAY_SECRET from RELAY_SECRET_PRODUCTION"
+          elif ! grep -qx RELAY_SECRET <<<"$existing"; then
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            add RELAY_SECRET "$value"
+            echo "::warning title=No relay secret::RELAY_SECRET_PRODUCTION is not set, so production can't deliver yet. See docs/production.md."
+          fi
+
+          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
+            if [ -n "${!name}" ]; then
+              add "$name" "${!name}"
+              echo "Syncing $name"
+            else
+              echo "::warning::$name is not set; the feature that needs it stays off."
+            fi
+          done
+
+          echo "$json" > "$SECRETS_FILE"
+
+      - name: Deploy to production
+        id: deploy
+        working-directory: apps/web
+        env:
+          SECRETS_FILE: ${{ runner.temp }}/production-secrets.json
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          npx wrangler deploy --secrets-file "$SECRETS_FILE" --message "production @ $sha"
+          rm -f "$SECRETS_FILE"
+          url=$(jq -r 'select(.type == "deploy") | .targets[]? // empty' "$WRANGLER_OUTPUT_FILE_PATH" | grep -m1 'workers.dev' || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Production deployed"
+            echo "Commit $sha"
+            [ -n "$url" ] && echo "$url"
+            echo
+            echo "Roll back: \`npx wrangler rollback\` in apps/web (no CLOUDFLARE_ENV), or redeploy an older commit."
+          } >> "$GITHUB_STEP_SUMMARY"

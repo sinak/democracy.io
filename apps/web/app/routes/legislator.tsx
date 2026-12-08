@@ -1,3 +1,4 @@
+import { LegislatorPhoto } from "~/components/legislator-photo";
 import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
 import { legislatorPath, legislatorPhotoUrl, officesFor, stateByCode } from "@dio/core";
@@ -24,7 +25,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   // /senator/young-kim → /representative/young-kim, and normalize letter case.
   const canonicalPath = legislatorPath(legislator);
-  if (new URL(request.url).pathname !== canonicalPath) throw redirect(canonicalPath, 301);
+  // Client-side navigations load data from "<path>.data", so compare without that suffix;
+  // otherwise every in-app link to this page redirects to itself and goes nowhere.
+  const requested = new URL(request.url).pathname.replace(/\.data$/, "");
+  if (requested !== canonicalPath) throw redirect(canonicalPath, 301);
 
   const [topics, campaigns] = await Promise.all([
     topTopicsFor(env.DB, legislator.bioguideId).catch(() => []),
@@ -114,12 +118,13 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-10 px-6 pt-10 pb-18">
         <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-7">
           <div className="flex flex-wrap items-center gap-5">
-            <img
-              src={legislatorPhotoUrl(l.bioguideId)}
+            <LegislatorPhoto
+              bioguideId={l.bioguideId}
+              name={l.fullName}
               alt={`Official portrait of ${l.fullName}`}
               width={88}
               height={107}
-              className="h-[107px] w-[88px] overflow-hidden rounded-xl bg-sand-2 object-cover text-[0px]"
+              className="h-[107px] w-[88px] shrink-0 rounded-xl bg-sand-2 object-cover"
               loading="eager"
             />
             <div className="min-w-0 flex-[1_1_300px]">

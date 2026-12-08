@@ -130,6 +130,11 @@ export function legislatorPhotoUrl(bioguideId: string): string {
   return `https://unitedstates.github.io/images/congress/225x275/${bioguideId}.jpg`;
 }
 
+/** Congress's own Bioguide portrait: used when unitedstates/images has no photo yet (new members). */
+export function legislatorPhotoFallbackUrl(bioguideId: string): string {
+  return `https://bioguide.congress.gov/photo/${bioguideId}.jpg`;
+}
+
 
 export class LegislatorIndex {
   private readonly byState = new Map<string, Legislator[]>();

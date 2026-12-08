@@ -24,7 +24,10 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   await requireUser(env.DB, request);
-  return { issues: await issueOptions(env.DB) };
+  const issues = await issueOptions(env.DB);
+  const topic = new URL(request.url).searchParams.get("topic");
+  const preset = topic ? issues.find((i) => i.id === topic)?.id : undefined;
+  return { issues, preset };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -54,7 +57,7 @@ export default function NewCampaign({ loaderData, actionData }: Route.ComponentP
         <p className="mt-2.5 mb-8 max-w-2xl text-[17px] leading-relaxed text-body">
           Write the letter once. Everyone who joins sends it to their own legislators, and can add their own story.
         </p>
-        <CampaignForm values={actionData?.values ?? EMPTY_CAMPAIGN} issues={loaderData.issues} errors={actionData?.errors} busy={nav.state === "submitting"} mode="create" />
+        <CampaignForm values={actionData?.values ?? { ...EMPTY_CAMPAIGN, issueId: loaderData.preset ?? EMPTY_CAMPAIGN.issueId }} issues={loaderData.issues} errors={actionData?.errors} busy={nav.state === "submitting"} mode="create" />
       </main>
     </Page>
   );

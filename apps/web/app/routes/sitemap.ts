@@ -16,11 +16,18 @@ export async function loader() {
     .then((r) => r.results)
     .catch(() => []);
 
+  const topics = await env.DB.prepare("SELECT slug FROM issues WHERE status = 'active' ORDER BY kind DESC, name")
+    .all<{ slug: string }>()
+    .then((r) => r.results)
+    .catch(() => []);
+
   const urls: Array<{ loc: string; lastmod?: string }> = [
     { loc: `${SITE_URL}/` },
     { loc: `${SITE_URL}/legislators` },
     ...US_STATES.map((s) => ({ loc: `${SITE_URL}/legislators/${s.slug}` })),
     ...index.all.map((l) => ({ loc: SITE_URL + legislatorPath(l) })),
+    { loc: `${SITE_URL}/topics` },
+    ...topics.map((t) => ({ loc: `${SITE_URL}/topics/${t.slug}` })),
     ...campaigns.map((c) => ({ loc: `${SITE_URL}/c/${c.slug}`, lastmod: c.updated_at.slice(0, 10) })),
   ];
   const body =

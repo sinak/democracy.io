@@ -23,7 +23,7 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
     <header className="border-b border-line">
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-6 gap-y-3 px-6 py-[18px]">
         <Logo />
-        <div className="min-w-0 flex-1 text-sm text-muted">
+        <div className="order-last w-full min-w-0 text-sm text-muted md:order-none md:w-auto md:flex-1">
           {children ?? (
             <nav aria-label="Main" className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
               <Link to="/campaigns" className="text-body no-underline hover:text-ink">Campaigns</Link>
@@ -33,13 +33,15 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
           )}
         </div>
         {!minimal && (
-          <div className="flex items-center gap-4 text-[15px]">
+          <div className="ml-auto flex items-center gap-4 text-[15px]">
             {signedIn ? (
               <Link to="/account" className="text-body no-underline hover:text-ink">Your account</Link>
             ) : (
               <Link to="/sign-in" className="text-body no-underline hover:text-ink">Sign in</Link>
             )}
-            <Link to="/campaigns/new" className={buttonDark}>Start a campaign</Link>
+            <span className="hidden sm:block">
+              <Link to="/campaigns/new" className={buttonDark}>Start a campaign</Link>
+            </span>
           </div>
         )}
       </div>

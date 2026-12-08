@@ -13,6 +13,10 @@ export default [
   route("campaigns/new", "routes/campaigns-new.tsx"),
   route("c/:slug", "routes/campaign.tsx"),
   route("c/:slug/edit", "routes/campaign-edit.tsx"),
+  // Topics
+  route("topics", "routes/topics-index.tsx"),
+  route("topics/:slug", "routes/topic.tsx"),
+  route("admin/issues", "routes/admin.issues.tsx"),
   // Accounts and profiles
   route("sign-in", "routes/sign-in.tsx"),
   route("auth/verify", "routes/auth.verify.tsx"),

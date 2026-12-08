@@ -1,0 +1,86 @@
+import { Link } from "react-router";
+import type { Route } from "./+types/topics-index";
+import { Page, SITE_URL } from "~/components/site";
+import { env } from "~/lib/config.server";
+import { topicDirectory } from "~/lib/issues.server";
+import { trendingTopics } from "~/lib/trending.server";
+
+export function meta() {
+  const description = "What people are writing to Congress about this week, and every policy area Congress works on.";
+  return [
+    { title: "Topics: what people are writing to Congress about · democracy.io" },
+    { name: "description", content: description },
+    { tagName: "link", rel: "canonical", href: `${SITE_URL}/topics` },
+  ];
+}
+
+export async function loader() {
+  const [trending, directory] = await Promise.all([trendingTopics(env.DB, { limit: 12 }), topicDirectory(env.DB)]);
+  return { trending, directory };
+}
+
+export function headers() {
+  return { "Cache-Control": "public, max-age=300, s-maxage=900" };
+}
+
+export default function Topics({ loaderData }: Route.ComponentProps) {
+  const { trending, directory } = loaderData;
+  return (
+    <Page>
+      <main className="mx-auto max-w-[1180px] px-6 pt-12 pb-20">
+        <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] font-bold">Topics</h1>
+        <p className="mt-2 max-w-2xl text-lg text-body">
+          What people are writing to Congress about. Counts only appear once at least five people have written, and never
+          show who wrote.
+        </p>
+
+        <section className="mt-10" aria-labelledby="trending">
+          <h2 id="trending" className="font-display text-2xl font-semibold">Trending this week</h2>
+          {trending.length === 0 ? (
+            <p className="mt-3 text-body">Nothing is trending yet. Topics show up here once enough people write about them in a week.</p>
+          ) : (
+            <ol className="mt-4 flex flex-wrap gap-3">
+              {trending.map((t) => (
+                <li key={t.slug}>
+                  <Link
+                    to={`/topics/${t.slug}`}
+                    className="inline-flex items-center gap-2 rounded-full border border-line bg-sand px-4 py-2.5 text-[15px] font-medium text-ink no-underline hover:border-field"
+                  >
+                    {t.name}
+                    <span className="text-muted">{t.count.toLocaleString()}</span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+
+        <section className="mt-12" aria-labelledby="all">
+          <h2 id="all" className="font-display text-2xl font-semibold">All policy areas</h2>
+          <p className="mt-1 text-[15px] text-muted">People writing in the last 30 days.</p>
+          <ul className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-8 gap-y-5">
+            {directory.map((a) => (
+              <li key={a.slug}>
+                <Link to={`/topics/${a.slug}`} className="text-[17px] font-medium">{a.name}</Link>
+                {a.people > 0 && <span className="ml-2 text-sm text-muted">{a.people.toLocaleString()}</span>}
+                {a.issues.length > 0 && (
+                  <ul className="mt-1.5 flex flex-col gap-1 border-l border-line pl-3 text-[15px]">
+                    {a.issues.slice(0, 5).map((i) => (
+                      <li key={i.slug}>
+                        <Link to={`/topics/${i.slug}`} className="text-body">{i.name}</Link>
+                        {i.people > 0 && <span className="ml-2 text-sm text-muted">{i.people.toLocaleString()}</span>}
+                      </li>
+                    ))}
+                    {a.issues.length > 5 && (
+                      <li><Link to={`/topics/${a.slug}`} className="text-sm">{a.issues.length - 5} more</Link></li>
+                    )}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      </main>
+    </Page>
+  );
+}

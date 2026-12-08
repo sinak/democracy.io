@@ -1,4 +1,4 @@
-// Trending = most messages in the last 7 days, above a minimum count, and only
+// Trending = most people writing in the last 7 days, above a minimum count, and only
 // items the AI moderator approved (campaigns) or active topics.
 
 export const TRENDING_DAYS = 7;
@@ -17,12 +17,11 @@ export async function trendingTopics(
   const since = new Date(now.getTime() - TRENDING_DAYS * 86400_000).toISOString();
   const { results } = await db
     .prepare(
-      `SELECT i.slug AS slug, i.name AS name, count(ms.id) AS count
-       FROM message_submissions ms
-       JOIN issues i ON i.id = coalesce((SELECT merged_into FROM issues WHERE id = ms.issue_id AND status = 'merged'), ms.issue_id)
-       WHERE ms.submitted_at >= ? AND i.status = 'active' AND lower(ms.delivery_status) <> 'error'
+      `SELECT i.slug AS slug, i.name AS name, count(DISTINCT mt.batch_id) AS count
+       FROM message_topics mt JOIN issues i ON i.id = mt.issue_id
+       WHERE mt.submitted_at >= ? AND i.status = 'active'
        GROUP BY i.id
-       HAVING count(ms.id) >= ?
+       HAVING count >= ?
        ORDER BY count DESC, i.name
        LIMIT ?`,
     )

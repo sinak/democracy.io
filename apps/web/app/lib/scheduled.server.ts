@@ -1,6 +1,8 @@
-// Cron jobs: hourly cleanup, hourly moderation of pending public letters, and
+// Cron jobs: hourly cleanup, moderation of pending public letters, tagging
+// messages with specific issues, and
 // the weekly moderation digest (Mondays 14:00 UTC).
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
+import { tagSpecificIssues } from "./issues.server";
 
 interface CronEnv {
   DB: D1Database;
@@ -21,6 +23,7 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     env.DB.prepare("DELETE FROM pending_sends WHERE expires_at < ? OR confirmed_at IS NOT NULL").bind(now),
   ]);
   await moderatePendingLetters(env);
+  await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }
 

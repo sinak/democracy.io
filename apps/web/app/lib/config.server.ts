@@ -23,6 +23,8 @@ export interface AppEnv {
   /** Set to "log" locally to print emails to the console instead of sending them. */
   EMAIL_MODE?: string;
   LEGISLATOR_DATA_BASE?: string;
+  /** Comma-separated emails that can use /admin pages and get the weekly digest. */
+  ADMIN_EMAIL?: string;
 }
 
 export const env = rawEnv as unknown as AppEnv;

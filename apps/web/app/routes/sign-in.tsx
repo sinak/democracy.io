@@ -71,7 +71,7 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
                 No password. We'll email you a link. An account is optional: it saves your details and keeps a history of what you've sent.
               </p>
             </div>
-            <Form method="post" className="flex flex-col gap-3.5">
+            <Form method="post" action="/sign-in" className="flex flex-col gap-3.5">
               <input type="hidden" name="next" value={loaderData.next} />
               <ErrorList errors={actionData?.errors} />
               <label className={labelClass}>

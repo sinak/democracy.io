@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+// Files the form check's results as GitHub issues in the private triage repo:
+// one "Broken form" issue per office (label broken-form), updated only when its
+// problems change, and closed when the form passes again.
+// Env: TRIAGE_GITHUB_TOKEN, TRIAGE_REPO ("owner/name"), RUN_URL (optional link to the run).
+// Usage: node src/file-issues.mjs report.json
+import { readFile, appendFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { problemSignature } from "./steps.mjs";
+
+export const LABEL = "broken-form";
+export const marker = (id) => `<!-- dio-form:${id} -->`;
+const sigMarker = (sig) => `<!-- form-check-sig:${sig} -->`;
+export const signatureOf = (problems) => createHash("sha1").update(problemSignature(problems)).digest("hex").slice(0, 12);
+
+export function describe(result, runUrl) {
+  const broken = result.problems.filter((p) => p.severity === "broken");
+  const warnings = result.problems.filter((p) => p.severity === "warning");
+  const lines = [
+    `The daily form check found ${broken.length} problem(s) with \`members/${result.bioguide}.yaml\`${result.url ? ` on ${result.url}` : ""}:`,
+    "",
+    ...broken.map((p) => {
+      const extra = [p.missing?.length ? `  - No longer on the form: ${p.missing.map((m) => `\`${m}\``).join(", ")}` : null, p.added?.length ? `  - New on the form: ${p.added.map((m) => `\`${m}\``).join(", ")}` : null].filter(Boolean);
+      return [`- ${p.detail}`, ...extra].join("\n");
+    }),
+  ];
+  if (warnings.length) lines.push("", "Also:", ...warnings.map((p) => `- ${p.detail}`));
+  if (result.notes?.length) lines.push("", ...result.notes.map((n) => `_${n}_`));
+  if (runUrl) lines.push("", `Screenshot and the form's HTML: artifacts of [this run](${runUrl}) (\`form-check-artifacts/${result.bioguide}/\`).`);
+  return lines.join("\n");
+}
+
+export function createClient({ token, repo, fetchImpl = fetch }) {
+  const api = async (method, path, body) => {
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}${path}`, {
+      method,
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28", "user-agent": "democracy.io-form-check", ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) throw new Error(`GitHub ${method} ${path.split("?")[0]} returned ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return res.status === 204 ? null : res.json();
+  };
+  return {
+    async openIssues() {
+      const out = [];
+      for (let page = 1; page <= 5; page++) {
+        const batch = await api("GET", `/issues?state=open&labels=${LABEL}&per_page=100&page=${page}`);
+        out.push(...batch.filter((i) => !i.pull_request));
+        if (batch.length < 100) break;
+      }
+      return out;
+    },
+    comments: (n) => api("GET", `/issues/${n}/comments?per_page=100`),
+    create: (issue) => api("POST", "/issues", issue),
+    comment: (n, body) => api("POST", `/issues/${n}/comments`, { body }),
+    close: (n) => api("PATCH", `/issues/${n}`, { state: "closed", state_reason: "completed" }),
+  };
+}
+
+/** Applies a report to GitHub. Returns what it did, for the job summary. */
+export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
+  const open = await client.openIssues();
+  const done = { created: [], updated: [], closed: [], unchanged: [] };
+  for (const r of report.results) {
+    const issue = open.find((i) => i.body?.includes(marker(r.bioguide)));
+    if (r.status === "broken") {
+      const sig = signatureOf(r.problems);
+      if (!issue) {
+        const name = names[r.bioguide] ? `${names[r.bioguide]} (${r.bioguide})` : r.bioguide;
+        await client.create({ title: `Broken form: ${name}`, body: `${describe(r, runUrl)}\n\n${marker(r.bioguide)}\n${sigMarker(sig)}`, labels: [LABEL] });
+        done.created.push(r.bioguide);
+        continue;
+      }
+      const comments = await client.comments(issue.number);
+      const lastSig = [issue.body ?? "", ...comments.map((c) => c.body ?? "")].map((b) => b.match(/form-check-sig:([0-9a-f]+)/)?.[1]).filter(Boolean).at(-1);
+      if (lastSig === sig) {
+        done.unchanged.push(r.bioguide);
+        continue;
+      }
+      await client.comment(issue.number, `${lastSig ? "The problems changed." : "The daily form check confirms this."}\n\n${describe(r, runUrl)}\n\n${sigMarker(sig)}`);
+      done.updated.push(r.bioguide);
+    } else if ((r.status === "ok" || r.status === "warning") && issue) {
+      // Issues the site opened from failed deliveries stay open: the form looking right doesn't prove messages get through.
+      if (/messages failed in the last/.test(issue.body ?? "")) {
+        const comments = await client.comments(issue.number);
+        if (!comments.some((c) => c.body?.includes("form-check-pass"))) {
+          await client.comment(issue.number, `The daily form check now passes${runUrl ? ` ([run](${runUrl}))` : ""}, but this issue came from failed deliveries, so it stays open until messages get through. <!-- form-check-pass -->`);
+        }
+        done.unchanged.push(r.bioguide);
+        continue;
+      }
+      await client.comment(issue.number, `The daily form check passes again${runUrl ? ` ([run](${runUrl}))` : ""}. Closing; it will reopen as a new issue if the form breaks again.`);
+      await client.close(issue.number);
+      done.closed.push(r.bioguide);
+    }
+  }
+  return done;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const report = JSON.parse(await readFile(process.argv[2], "utf8"));
+  const { TRIAGE_GITHUB_TOKEN: token, TRIAGE_REPO: repo, RUN_URL: runUrl, GITHUB_STEP_SUMMARY } = process.env;
+  const names = {};
+  try {
+    const list = await (await fetch("https://unitedstates.github.io/congress-legislators/legislators-current.json")).json();
+    for (const l of list) names[l.id.bioguide] = `${l.terms.at(-1).type === "sen" ? "Sen." : "Rep."} ${l.name.official_full ?? `${l.name.first} ${l.name.last}`}`;
+  } catch {
+    /* names are a nicety */
+  }
+  const summary = [
+    "### Form check",
+    "",
+    `${report.results.length} forms: ${Object.entries(report.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`,
+    "",
+    "| Office | Status | Problems |",
+    "|---|---|---|",
+    ...report.results.filter((r) => r.status !== "ok").map((r) => `| ${names[r.bioguide] ?? r.bioguide} (${r.bioguide}) | ${r.status} | ${r.problems.filter((p) => p.severity === "broken").map((p) => p.detail.replace(/\|/g, "\\|")).join("<br>") || r.notes.join(" ")} |`),
+  ];
+  if (!token || !repo) {
+    summary.push("", "_TRIAGE_GITHUB_TOKEN or TRIAGE_REPO isn't set, so no issues were filed._");
+  } else {
+    const done = await fileIssues(report, createClient({ token, repo }), { runUrl, names });
+    summary.push("", `Issues: ${done.created.length} opened, ${done.updated.length} updated, ${done.closed.length} closed, ${done.unchanged.length} unchanged.`);
+    console.log(JSON.stringify(done));
+  }
+  if (GITHUB_STEP_SUMMARY) await appendFile(GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");
+  else console.log(summary.join("\n"));
+}

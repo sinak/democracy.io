@@ -53,7 +53,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     env.DB.prepare("SELECT fingerprint, source, name, message, route, count, last_seen, status, github_issue FROM error_groups WHERE status != 'ignored' ORDER BY last_seen DESC LIMIT 100").all<ErrorRow>(),
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
   ]);
-  const repo = env.GITHUB_TRIAGE_REPO && env.GITHUB_TRIAGE_TOKEN ? env.GITHUB_TRIAGE_REPO : null;
+  const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
   return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo };
 }
 
@@ -95,7 +95,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
           </p>
           {!repo && (
             <p role="alert" className="mt-3 rounded-lg bg-tint px-4 py-3 text-ink">
-              GitHub filing is off: set GITHUB_TRIAGE_REPO and GITHUB_TRIAGE_TOKEN (see docs/feedback-loop.md).
+              GitHub filing is off: set TRIAGE_REPO and TRIAGE_GITHUB_TOKEN (see docs/feedback-loop.md).
             </p>
           )}
           {actionData && "ok" in actionData && <p role="status" className="mt-4 rounded-lg bg-tint px-4 py-3 text-ink">{actionData.ok}</p>}

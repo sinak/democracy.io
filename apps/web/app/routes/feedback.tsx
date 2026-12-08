@@ -85,14 +85,14 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
             <h1 className="font-display text-4xl font-bold">Thank you.</h1>
             <p className="text-lg text-body">
               {actionData.kind === "problem"
-                ? "We'll look into it. Most problems are fixed within a few days."
+                ? "Thanks for telling us. We'll look into it."
                 : actionData.kind === "idea"
                   ? "Every idea gets read. Small improvements are often built within a few days; bigger ones are weighed against what's already planned."
                   : "Every message gets read."}
             </p>
           </div>
           <p className="flex flex-wrap gap-x-5 gap-y-2">
-            {loaderData.from && <Link to={loaderData.from}>Back to where you were</Link>}
+            {loaderData.from && loaderData.from !== "/sent" && <Link to={loaderData.from}>Back to where you were</Link>}
             <Link to="/">Write to Congress</Link>
           </p>
         </main>

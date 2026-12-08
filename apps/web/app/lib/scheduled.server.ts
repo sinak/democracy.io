@@ -16,8 +16,8 @@ interface CronEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
   OPENROUTER_STRONG_MODEL?: string;
-  GITHUB_TRIAGE_TOKEN?: string;
-  GITHUB_TRIAGE_REPO?: string;
+  TRIAGE_GITHUB_TOKEN?: string;
+  TRIAGE_REPO?: string;
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -59,7 +59,7 @@ function daysAgo(n: number) {
 
 /** Feedback, errors and failing forms go to GitHub issues for the AI fixer. Each step fails on its own. */
 export async function runTriage(env: CronEnv) {
-  const gh = { token: env.GITHUB_TRIAGE_TOKEN, repo: env.GITHUB_TRIAGE_REPO };
+  const gh = { token: env.TRIAGE_GITHUB_TOKEN, repo: env.TRIAGE_REPO };
   const steps: Array<[string, () => Promise<unknown>]> = [
     ["triageFeedback", () => triageFeedback(env.DB, llmFromEnv(env), gh)],
     ["fileErrors", () => fileErrors(env.DB, gh)],

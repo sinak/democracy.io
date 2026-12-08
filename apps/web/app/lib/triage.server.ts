@@ -283,7 +283,7 @@ export async function checkFormHealth(
           body: [
             stats,
             "",
-            `The office's contact form probably changed. Fix \`members/${s.bioguide_id}.yaml\` in unitedstates/contact-congress and check it with \`npm run form-check -- ${s.bioguide_id}\`. See docs/feedback-loop.md.`,
+            `The office's contact form probably changed. Fix \`members/${s.bioguide_id}.yaml\` in unitedstates/contact-congress and verify it with the Form check workflow. See docs/feedback-loop.md.`,
             "",
             marker,
           ].join("\n"),

@@ -149,7 +149,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <p className="text-sm text-body">
                   The office's form didn't accept it. <OfficeFallback office={loaderData.offices[o.bioguideId]} />{" "}
                   We track these failures and fix broken forms; you can also{" "}
-                  <Link to={`/feedback?kind=problem&from=/sent&offices=${o.bioguideId}`}>tell us what happened</Link>.
+                  <Link to={`/feedback?kind=problem&from=%2Fsent&offices=${o.bioguideId}`}>tell us what happened</Link>.
                 </p>
               )}
             </li>

@@ -1,6 +1,6 @@
 // A small GitHub Issues client for the triage job. Issues go to a private repo
-// (GITHUB_TRIAGE_REPO) using a fine-grained token that can only read and write
-// issues there (GITHUB_TRIAGE_TOKEN).
+// (TRIAGE_REPO) using a fine-grained token that can only read and write
+// issues there (TRIAGE_GITHUB_TOKEN).
 export interface GitHubConfig {
   token?: string;
   /** "owner/name" */

@@ -25,10 +25,10 @@ export interface AppEnv {
   LEGISLATOR_DATA_BASE?: string;
   /** Comma-separated emails that can use /admin pages and get the weekly digest. */
   ADMIN_EMAIL?: string;
-  /** Fine-grained token with Issues read/write on GITHUB_TRIAGE_REPO only. */
-  GITHUB_TRIAGE_TOKEN?: string;
+  /** Fine-grained token with Issues read/write on TRIAGE_REPO only. */
+  TRIAGE_GITHUB_TOKEN?: string;
   /** "owner/name" of the private repo that feedback, errors and broken forms are filed in. */
-  GITHUB_TRIAGE_REPO?: string;
+  TRIAGE_REPO?: string;
 }
 
 export const env = rawEnv as unknown as AppEnv;

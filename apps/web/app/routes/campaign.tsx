@@ -163,6 +163,9 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a {d.c.goal!.toLocaleString()} letter goal</p>
             </div>
           )}
+          {d.joinable && (
+            <a href="#join" className={buttonPrimary + " self-start lg:hidden"}>Add your voice</a>
+          )}
           {d.c.body && (
             <section className="flex flex-col gap-3.5 rounded-[14px] border border-line p-7">
               <h2 className="text-[13px] font-semibold tracking-[0.06em] text-muted uppercase">Why this matters (from the organizer)</h2>

@@ -29,7 +29,7 @@ export default function LegislatorsIndex() {
           Pick your state to see your senators and representatives, or <Link to="/">enter your address</Link> to find exactly who
           represents you.
         </p>
-        <ul className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-x-6 gap-y-2 text-[17px]">
+        <ul className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-6 gap-y-2 text-[17px]">
           {US_STATES.map((s) => (
             <li key={s.code}>
               <Link to={`/legislators/${s.slug}`}>{s.name}</Link>

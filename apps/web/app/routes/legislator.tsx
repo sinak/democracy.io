@@ -119,7 +119,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               alt={`Official portrait of ${l.fullName}`}
               width={88}
               height={107}
-              className="h-[107px] w-[88px] rounded-xl bg-sand-2 object-cover"
+              className="h-[107px] w-[88px] overflow-hidden rounded-xl bg-sand-2 object-cover text-[0px]"
               loading="eager"
             />
             <div className="min-w-0 flex-[1_1_300px]">

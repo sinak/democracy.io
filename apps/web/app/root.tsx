@@ -8,6 +8,7 @@ import {
 } from "react-router";
 
 import type { Route } from "./+types/root";
+import { Page } from "~/components/site";
 import "./app.css";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
@@ -71,15 +72,21 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="font-display text-4xl font-bold">{message}</h1>
-      <p className="mt-4 text-lg text-body">{details}</p>
-      <p className="mt-6"><a href="/">Go to the homepage</a></p>
-      {stack && (
-        <pre className="w-full p-4 overflow-x-auto">
-          <code>{stack}</code>
-        </pre>
-      )}
-    </main>
+    <Page>
+      <main className="mx-auto max-w-2xl px-6 pt-12 pb-20">
+        <h1 className="font-display text-4xl font-bold">{message}</h1>
+        <p className="mt-4 text-lg text-body">{details}</p>
+        <p className="mt-6 flex flex-wrap gap-x-5 gap-y-2">
+          <a href="/">Write to Congress</a>
+          <a href="/legislators">Find your legislators</a>
+          <a href="/campaigns">Browse campaigns</a>
+        </p>
+        {stack && (
+          <pre className="w-full overflow-x-auto p-4">
+            <code>{stack}</code>
+          </pre>
+        )}
+      </main>
+    </Page>
   );
 }

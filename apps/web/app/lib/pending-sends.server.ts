@@ -12,6 +12,8 @@ export interface PendingPayload {
   subject: string;
   message: string;
   campaignSlug: string | null;
+  /** The letter version the person will review; sending is refused if the organizer changes it. */
+  campaignVersionId?: string | null;
   sender: { namePrefix?: string; firstName: string; lastName: string; email: string; phone?: string };
   /** The assistant's self-reported name, shown on the confirmation page. */
   client: string | null;
@@ -47,16 +49,30 @@ export async function readPendingSend(db: D1Database, token: string | null, now 
   return { status: "ready", id: row.id, payload: JSON.parse(row.payload) as PendingPayload, expiresAt: row.expires_at };
 }
 
-/** Atomically marks the send as used and returns its payload, or null if it was already used or expired. */
-export async function claimPendingSend(db: D1Database, token: string, now = Date.now()): Promise<PendingPayload | null> {
+/**
+ * Atomically marks the send as in use and returns it, or null if it was already
+ * used, cancelled or expired. Call finishPendingSend once delivery is recorded,
+ * or releasePendingSend if delivery failed before anything was sent.
+ */
+export async function claimPendingSend(db: D1Database, token: string, now = Date.now()): Promise<{ id: string; payload: PendingPayload } | null> {
   const state = await readPendingSend(db, token, now);
   if (state.status !== "ready") return null;
   // Only one request can flip confirmed_at; a double click or replay gets nothing.
   const r = await db
-    .prepare("UPDATE pending_sends SET confirmed_at = ?, payload = '{}' WHERE id = ? AND confirmed_at IS NULL")
+    .prepare("UPDATE pending_sends SET confirmed_at = ? WHERE id = ? AND confirmed_at IS NULL")
     .bind(new Date(now).toISOString(), state.id)
     .run();
-  return r.meta.changes === 1 ? state.payload : null;
+  return r.meta.changes === 1 ? { id: state.id, payload: state.payload } : null;
+}
+
+/** Delivery is recorded in message_submissions: drop the personal details. */
+export async function finishPendingSend(db: D1Database, id: string) {
+  await db.prepare("UPDATE pending_sends SET payload = '{}' WHERE id = ?").bind(id).run();
+}
+
+/** Nothing was sent: make the link usable again. */
+export async function releasePendingSend(db: D1Database, id: string) {
+  await db.prepare("UPDATE pending_sends SET confirmed_at = NULL WHERE id = ?").bind(id).run();
 }
 
 /** Cancelling keeps the row (without its payload) so the link then says "already used"; the hourly cleanup deletes it. */

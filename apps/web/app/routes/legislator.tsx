@@ -148,8 +148,13 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               </h2>
               <ul className="flex flex-wrap gap-2.5">
                 {topics.map((t) => (
-                  <li key={t.topic} className="rounded-full border border-line bg-sand px-[15px] py-[9px] text-[15px] font-medium">
-                    {t.topic}
+                  <li key={t.slug}>
+                    <Link
+                      to={`/topics/${t.slug}`}
+                      className="block rounded-full border border-line bg-sand px-[15px] py-[9px] text-[15px] font-medium text-ink hover:border-ink"
+                    >
+                      {t.topic}
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -208,8 +213,8 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               ? `Senators only accept messages from their own state, so we check your address first.`
               : `Representatives only accept messages from their own district, so we check your address first.`}
           </p>
-          <Form method="get" action="/write" className="flex flex-col gap-3.5">
-            <input type="hidden" name="to" value={l.bioguideId} />
+          <Form method="post" action="/?index" className="flex flex-col gap-3.5">
+            <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
             <label className="flex flex-col gap-1.5 text-sm font-medium">
               Street address
               <input name="street" required autoComplete="street-address" placeholder="123 Main St" className={inputClass} />

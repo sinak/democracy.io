@@ -32,12 +32,16 @@ export async function moderatePendingLetters(env: CronEnv, limit = 25) {
   const llm = llmFromEnv(env);
   if (!llm.apiKey) return;
   const pending = await env.DB.prepare(
-    `SELECT batch_id, max(message_body) AS body FROM message_submissions
+    `SELECT batch_id, max(subject) AS subject, max(message_body) AS body, max(public_signature) AS signature FROM message_submissions
      WHERE is_public = 1 AND moderation_status = 'pending' GROUP BY batch_id LIMIT ?`,
   )
     .bind(limit)
-    .all<{ batch_id: string; body: string }>();
-  for (const l of pending.results) await moderate(env.DB, llm, { type: "letter", id: l.batch_id, text: l.body }, "publish");
+    .all<{ batch_id: string; subject: string | null; body: string; signature: string | null }>();
+  // Everything shown publicly is reviewed: the subject and the signature as well as the letter.
+  for (const l of pending.results) {
+    const text = `Subject: ${l.subject ?? ""}\nSigned: ${l.signature ?? ""}\n\n${l.body}`;
+    await moderate(env.DB, llm, { type: "letter", id: l.batch_id, text }, "publish");
+  }
 }
 
 export async function sendWeeklyDigest(env: CronEnv) {

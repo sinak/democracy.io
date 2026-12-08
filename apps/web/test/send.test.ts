@@ -100,6 +100,11 @@ describe("sendMessages", () => {
     expect(await processQueuedDelivery({ db, relay, fetchImpl: up }, queued[0], 2)).toBe("done");
     const p = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(queued[0].submissionId).first<{ delivery_status: string }>();
     expect(p?.delivery_status).toBe("success");
+    // Queue messages can arrive twice; a delivered message is never sent again.
+    const mustNotCall = (() => {
+      throw new Error("relay called twice");
+    }) as unknown as typeof fetch;
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: mustNotCall }, queued[0], 3)).toBe("done");
   });
 
   it("gives up after the last queue attempt and records an error", async () => {

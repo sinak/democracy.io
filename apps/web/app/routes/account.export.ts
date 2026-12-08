@@ -6,7 +6,7 @@ import { requireUser } from "~/lib/auth.server";
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(env.DB, request);
   const q = (sql: string) => env.DB.prepare(sql).bind(user.id).all().then((r) => r.results);
-  const [account, profile, saved, facts, messages, campaigns] = await Promise.all([
+  const [account, profile, saved, facts, messages, campaigns, following] = await Promise.all([
     q("SELECT id, email, created_at, last_sign_in_at FROM users WHERE id = ?"),
     q("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters FROM profiles WHERE user_id = ?"),
     q("SELECT name_prefix, first_name, last_name, phone, updated_at FROM saved_details WHERE user_id = ?"),
@@ -17,8 +17,14 @@ export async function loader({ request }: Route.LoaderArgs) {
          (SELECT json_group_array(json_object('version', v.version_number, 'subject', v.subject, 'letter', v.letter_text, 'created_at', v.created_at))
           FROM campaign_letter_versions v WHERE v.campaign_id = c.id) AS versions
        FROM campaigns c WHERE c.organizer_user_id = ?`),
+    env.DB.prepare(
+      `SELECT c.slug, c.title, f.created_at FROM campaign_followers f JOIN campaigns c ON c.id = f.campaign_id WHERE lower(f.email) = lower(?)`,
+    )
+      .bind(user.email)
+      .all()
+      .then((r) => r.results),
   ]);
-  const body = JSON.stringify({ exported_at: new Date().toISOString(), account: account[0], profile: profile[0], saved_details: saved[0] ?? null, about_facts: facts, messages, campaigns }, null, 2);
+  const body = JSON.stringify({ exported_at: new Date().toISOString(), account: account[0], profile: profile[0], saved_details: saved[0] ?? null, about_facts: facts, messages, campaigns, campaign_updates_subscribed: following }, null, 2);
   return new Response(body, {
     headers: {
       "Content-Type": "application/json; charset=utf-8",

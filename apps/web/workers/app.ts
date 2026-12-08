@@ -2,6 +2,7 @@ import { createRequestHandler } from "react-router";
 import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.server";
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
+import { crossSiteBlocked } from "../app/lib/cross-site.server";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -19,9 +20,18 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 export default {
   async fetch(request) {
+    if (crossSiteBlocked(request)) {
+      return new Response("Cross-site form submissions aren't accepted.", { status: 403, headers: { "Content-Type": "text/plain" } });
+    }
     const res = await requestHandler(request);
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
+    // The header shows whether you're signed in, so pages rendered for a
+    // signed-in visitor must never be stored by a shared cache.
+    if (/(?:^|;\s*)dio_session=/.test(request.headers.get("Cookie") ?? "")) {
+      out.headers.set("Cache-Control", "private, no-store");
+    }
+    out.headers.append("Vary", "Cookie");
     return out;
   },
 

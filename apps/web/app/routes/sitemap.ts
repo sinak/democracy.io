@@ -10,7 +10,7 @@ function escapeXml(s: string) {
 export async function loader() {
   const { index } = await getLegislatorData();
   const campaigns = await env.DB.prepare(
-    "SELECT slug, updated_at FROM campaigns WHERE status = 'published' ORDER BY updated_at DESC LIMIT 5000",
+    "SELECT slug, updated_at FROM campaigns WHERE status = 'published' AND moderation_status = 'approved' ORDER BY updated_at DESC LIMIT 5000",
   )
     .all<{ slug: string; updated_at: string }>()
     .then((r) => r.results)
@@ -27,6 +27,8 @@ export async function loader() {
     ...US_STATES.map((s) => ({ loc: `${SITE_URL}/legislators/${s.slug}` })),
     ...index.all.map((l) => ({ loc: SITE_URL + legislatorPath(l) })),
     { loc: `${SITE_URL}/topics` },
+    { loc: `${SITE_URL}/campaigns` },
+    { loc: `${SITE_URL}/assistants` },
     ...topics.map((t) => ({ loc: `${SITE_URL}/topics/${t.slug}` })),
     ...campaigns.map((c) => ({ loc: `${SITE_URL}/c/${c.slug}`, lastmod: c.updated_at.slice(0, 10) })),
   ];

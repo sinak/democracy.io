@@ -37,15 +37,19 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const token = await createSignInToken(env.DB, email, next);
   const link = `${siteUrl()}/auth/verify?token=${token}`;
-  await sendEmail({
-    to: email,
-    subject: "Your democracy.io sign-in link",
-    text: `Click to sign in to democracy.io:\n\n${link}\n\nThe link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
-    html: simpleHtml(
-      [`Click the button to sign in to democracy.io. The link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes.`, "If you didn't ask for it, you can ignore this email."],
-      { label: "Sign in", url: link },
-    ),
-  });
+  try {
+    await sendEmail({
+      to: email,
+      subject: "Your democracy.io sign-in link",
+      text: `Click to sign in to democracy.io:\n\n${link}\n\nThe link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
+      html: simpleHtml(
+        [`Click the button to sign in to democracy.io. The link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes.`, "If you didn't ask for it, you can ignore this email."],
+        { label: "Sign in", url: link },
+      ),
+    });
+  } catch {
+    return data({ sent: false, errors: ["We couldn't send the email just now. Please try again in a few minutes."], email }, { status: 503 });
+  }
   // Same answer whether or not the account exists, so emails can't be probed.
   return { sent: true, errors: null, email };
 }
@@ -71,7 +75,7 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
                 No password. We'll email you a link. An account is optional: it saves your details and keeps a history of what you've sent.
               </p>
             </div>
-            <Form method="post" action="/sign-in" className="flex flex-col gap-3.5">
+            <Form method="post" action={`/sign-in?next=${encodeURIComponent(loaderData.next)}`} className="flex flex-col gap-3.5">
               <input type="hidden" name="next" value={loaderData.next} />
               <ErrorList errors={actionData?.errors} />
               <label className={labelClass}>

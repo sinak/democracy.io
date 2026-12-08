@@ -133,7 +133,7 @@ export function CampaignForm({
           <Check name="showPublicLetters" defaultChecked={values.showPublicLetters}>Show supporters' public letters on the campaign page (they opt in per letter)</Check>
           <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>
           <label className="flex flex-wrap items-center gap-2.5 text-[15px]">
-            Letter goal
+            Goal (people who write)
             <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field px-2.5 py-2" />
           </label>
           <label className="flex items-center gap-2.5 text-[15px]">

@@ -19,7 +19,19 @@ export async function signAddress(a: VerifiedAddress) {
 }
 
 export async function readAddress(token: string | null): Promise<VerifiedAddress | null> {
-  return verifyValue<VerifiedAddress>(sessionSecret(), token);
+  const v = await verifyValue<VerifiedAddress & { mcp?: unknown }>(sessionSecret(), token);
+  // Tokens handed to assistants are wrapped ({ mcp: address }) and never work here.
+  return v && typeof v.state === "string" && !("mcp" in v) ? v : null;
+}
+
+/** Address tokens for assistants: only prepare_message accepts them, never the web send flow. */
+export async function signMcpAddress(a: VerifiedAddress) {
+  return signValue(sessionSecret(), { mcp: a }, ADDRESS_TTL);
+}
+
+export async function readMcpAddress(token: string | null): Promise<VerifiedAddress | null> {
+  const v = await verifyValue<{ mcp?: VerifiedAddress }>(sessionSecret(), token);
+  return v?.mcp && typeof v.mcp.state === "string" ? v.mcp : null;
 }
 
 export function lookupAddress(input: { street: string; city?: string; zip: string }) {

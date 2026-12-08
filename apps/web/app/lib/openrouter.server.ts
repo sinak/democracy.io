@@ -32,6 +32,8 @@ export async function chatJson<T>(
       response_format: { type: "json_object" },
       max_tokens: maxTokens,
       temperature,
+      // Only route to providers that don't store or train on prompts (privacy policy promise).
+      provider: { data_collection: "deny" },
     }),
     signal: AbortSignal.timeout(30_000),
   }).catch((e: Error) => {

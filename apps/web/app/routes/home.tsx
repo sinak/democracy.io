@@ -7,6 +7,7 @@ import { lookupAddress, signAddress, clientIp } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
 import { hashIp } from "~/lib/crypto.server";
 import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
+import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
 
 export function meta({}: Route.MetaArgs) {
@@ -20,12 +21,20 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
-export async function loader() {
+export async function loader({ request }: Route.LoaderArgs) {
+  const url = new URL(request.url);
+  const topicSlug = url.searchParams.get("topic");
+  const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug).catch(() => null) : null;
   const [topics, campaigns] = await Promise.all([
     trendingTopics(env.DB, { limit: 8 }).catch(() => []),
     trendingCampaigns(env.DB, { limit: 3 }).catch(() => []),
   ]);
-  return { topics, campaigns };
+  return {
+    topics,
+    campaigns,
+    topic: topic && topic.status === "active" ? { slug: topic.slug, name: topic.name } : null,
+    deleted: url.searchParams.get("deleted") === "1",
+  };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -33,32 +42,34 @@ export async function action({ request }: Route.ActionArgs) {
   const street = String(form.get("street") ?? "").trim();
   const city = String(form.get("city") ?? "").trim();
   const zip = String(form.get("zip") ?? "").trim();
-  const next = String(form.get("next") ?? "");
+  // Only pass through the parameters /write understands.
+  const passed = new URLSearchParams(String(form.get("next") ?? ""));
+  const next = new URLSearchParams([...passed].filter(([k, v]) => ["c", "to", "mode", "topic"].includes(k) && /^[\w-]{1,80}$/.test(v))).toString();
   const values = { street, city, zip };
   if (!street || !/^\d{5}(-\d{4})?$/.test(zip)) {
-    return data({ errors: ["Enter your street address and a 5-digit ZIP code."], values, choices: null }, { status: 400 });
+    return data({ errors: ["Enter your street address and a 5-digit ZIP code."], values, choices: null, next }, { status: 400 });
   }
   const ipKey = await hashIp(env.IP_SALT ?? "", clientIp(request));
   if (ipKey && !(await hit(env.DB, `addr:${ipKey}`, { limit: 30, windowSeconds: 3600 })).ok) {
-    return data({ errors: ["Too many lookups from your connection. Please try again in an hour."], values, choices: null }, { status: 429 });
+    return data({ errors: ["Too many lookups from your connection. Please try again in an hour."], values, choices: null, next }, { status: 429 });
   }
   let found;
   try {
     found = await lookupAddress({ street, city, zip });
   } catch (err) {
     const msg = err instanceof AddressError ? "We couldn't check that address right now. Please try again in a minute." : "Something went wrong.";
-    return data({ errors: [msg], values, choices: null }, { status: 502 });
+    return data({ errors: [msg], values, choices: null, next }, { status: 502 });
   }
   if (found.length === 0) {
     return data(
-      { errors: ["We couldn't find that address. Check the street number and ZIP, and include an apartment number if you have one."], values, choices: null },
+      { errors: ["We couldn't find that address. Check the street number and ZIP, and include an apartment number if you have one."], values, choices: null, next },
       { status: 400 },
     );
   }
   const tokens = await Promise.all(found.map((a) => signAddress(a)));
   const target = (t: string) => `/write?a=${encodeURIComponent(t)}${next ? `&${next}` : ""}`;
   if (found.length === 1) throw redirect(target(tokens[0]));
-  return { errors: null, values, choices: found.map((a, i) => ({ label: a.address, href: target(tokens[i]) })) };
+  return { errors: null, values, next, choices: found.map((a, i) => ({ label: a.address, href: target(tokens[i]) })) };
 }
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {
@@ -79,8 +90,15 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
               official inboxes.
             </p>
           </div>
-          <Form method="post" className="flex min-w-0 flex-[1_1_420px] flex-col gap-3.5 rounded-[14px] border border-line bg-white p-7 shadow-sm" aria-labelledby="who-h">
+          <Form method="post" action="/?index" className="flex min-w-0 flex-[1_1_420px] flex-col gap-3.5 rounded-[14px] border border-line bg-white p-7 shadow-sm" aria-labelledby="who-h">
             <h2 id="who-h" className="font-display text-xl font-semibold">Who represents you?</h2>
+            {loaderData.deleted && <p role="status" className="rounded-lg bg-tint px-3 py-2 text-[15px] text-ink">Your account and its data have been deleted.</p>}
+            {loaderData.topic && (
+              <p className="text-[15px] text-body">
+                Writing about <strong className="text-ink">{loaderData.topic.name}</strong>. Enter your address to start.
+              </p>
+            )}
+            <input type="hidden" name="next" value={actionData?.next ?? (loaderData.topic ? `topic=${loaderData.topic.slug}` : "")} />
             <ErrorList errors={actionData?.errors} />
             {actionData?.choices && (
               <div className="flex flex-col gap-2" role="status">
@@ -94,7 +112,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
             )}
             <label className={labelClass}>
               Street address
-              <input name="street" required autoComplete="street-address" placeholder="1600 Pennsylvania Ave" defaultValue={values?.street} className={inputClass} />
+              <input id="street" name="street" required autoComplete="street-address" placeholder="1600 Pennsylvania Ave" defaultValue={values?.street} className={inputClass} />
             </label>
             <div className="flex flex-wrap gap-3">
               <label className={`${labelClass} flex-[2_1_160px]`}>
@@ -109,9 +127,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
             <button type="submit" className={buttonPrimary} disabled={busy}>
               {busy ? "Finding your legislators…" : "Find my legislators"}
             </button>
-            <p className="text-sm text-muted">
-              No account needed. Have one? <Link to="/sign-in">Sign in</Link> and we'll fill this in.
-            </p>
+            <p className="text-sm text-muted">No account needed.</p>
           </Form>
         </div>
       </section>
@@ -119,7 +135,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       <section className="mx-auto max-w-[1180px] px-6 pt-14 pb-2">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
           {[
-            { to: "#who-h", title: "Send one message", body: "Write about anything. Not sure what to say? We'll ask a few questions to help you find your words." },
+            { to: "#street", title: "Send one message", body: "Write about anything. Not sure what to say? We'll ask a few questions to help you find your words." },
             { to: "/campaigns", title: "Join a campaign", body: "Start from a letter someone else wrote, then add why it matters to you." },
             { to: "/campaigns/new", title: "Start a campaign", body: "Write the letter once, share the link, and watch others add their voices." },
           ].map((c) => (

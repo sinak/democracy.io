@@ -2,12 +2,12 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/confirm";
 import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
-import { getUser } from "~/lib/auth.server";
+import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
-import { deliver, loadCampaign } from "~/lib/deliver.server";
-import { clientIp, formsFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
-import { cancelPendingSend, claimPendingSend, readPendingSend } from "~/lib/pending-sends.server";
-import { prefixOptions } from "~/lib/potc.server";
+import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
+import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
+import { officeErrors, prefixOptions } from "~/lib/potc.server";
 import { hit } from "~/lib/rate-limit.server";
 
 export function meta() {
@@ -51,43 +51,65 @@ export async function action({ request }: Route.ActionArgs) {
     await cancelPendingSend(env.DB, token);
     return { cancelled: true as const };
   }
+  if (form.get("intent") !== "send") return data({ errors: ["Press Send to send your message."] }, { status: 400 });
   const prefix = String(form.get("prefix") ?? "").trim();
   const peek = await readPendingSend(env.DB, token);
   if (peek.status !== "ready") return data({ errors: ["This link was already used or has expired."] }, { status: 410 });
-  const { forms } = await formsFor(peek.payload.bioguideIds);
-  const prefixes = prefixOptions(forms);
-  if (prefixes.length && !prefixes.includes(prefix)) return data({ errors: ["Choose a prefix. Congressional offices require one."] }, { status: 400 });
+  const pending = peek.payload;
+  const joined = pending.campaignSlug ? await loadCampaign(pending.campaignSlug) : null;
+  if (pending.campaignSlug && !joined) {
+    return data({ errors: ["This campaign closed or was taken down after your assistant prepared the message, so it can't be sent."] }, { status: 410 });
+  }
+  if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
+    return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
+  }
+  const picked = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
+  const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
+  const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
+  if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  const ek = await sha256Hex(`email:${peek.payload.sender.email.toLowerCase()}`);
-  if (!(await hit(env.DB, `send:${ek}`, { limit: 10, windowSeconds: 3600 })).ok) {
-    return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
-  }
+  const ek = await sha256Hex(`email:${pending.sender.email.toLowerCase()}`);
+  const limits = await Promise.all([
+    ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
+    hit(env.DB, `send:${ek}`, { limit: 10, windowSeconds: 3600 }),
+  ]);
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
 
-  const p = await claimPendingSend(env.DB, token);
-  if (!p) return data({ errors: ["This message was already sent from another tab."] }, { status: 409 });
-  const joined = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
-  const picked = (await legislatorsFor(p.address)).filter((l) => p.bioguideIds.includes(l.bioguideId));
+  const claimed = await claimPendingSend(env.DB, token);
+  if (!claimed) return data({ errors: ["This message was already sent from another tab."] }, { status: 409 });
+  // Only add it to an account's history if that account owns the email the link went to.
   const user = await getUser(env.DB, request);
-  const outcomes = await deliver({
-    address: p.address,
-    picked,
-    sender: { ...p.sender, namePrefix: prefix || p.sender.namePrefix },
-    subject: p.subject,
-    message: p.message,
-    joined,
-    userId: user?.id ?? null,
-    endpoint: "/mcp",
-    ipHash: ip,
-  });
+  const owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
+  let outcomes;
+  try {
+    outcomes = await deliver({
+      address: pending.address,
+      picked,
+      sender,
+      subject: pending.subject,
+      message: pending.message,
+      joined,
+      userId: owner?.id ?? null,
+      endpoint: "/mcp",
+      ipHash: ip,
+    });
+  } catch {
+    await releasePendingSend(env.DB, claimed.id);
+    return data({ errors: ["Something went wrong before your message was sent. Nothing went out: please try again."] }, { status: 500 });
+  }
+  await finishPendingSend(env.DB, claimed.id);
+  const p = pending;
   const result = await signValue(
     sessionSecret(),
     {
       outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
       campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
       subject: p.subject,
-      signedIn: Boolean(user),
-      email: user ? null : p.sender.email,
+      signedIn: Boolean(owner),
+      email: owner ? null : p.sender.email,
     },
     6 * 3600,
   );

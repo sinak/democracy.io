@@ -97,13 +97,56 @@ export function topicOptions(form: LegislatorForm): Array<{ label: string; value
   return Object.entries(el.optionsHash).map(([label, value]) => ({ label, value }));
 }
 
+function officePrefixes(form: LegislatorForm): string[] | null {
+  const el = form.elements.find((e) => e.value === "$NAME_PREFIX");
+  if (!el?.optionsHash) return null;
+  return Array.isArray(el.optionsHash) ? el.optionsHash : Object.keys(el.optionsHash);
+}
+
+/** Titles every selected office accepts (so one choice works for all of them). */
 export function prefixOptions(forms: LegislatorForm[]): string[] {
-  const set = new Set<string>();
-  for (const f of forms) {
-    const el = f.elements.find((e) => e.value === "$NAME_PREFIX");
-    if (el?.optionsHash) for (const o of Array.isArray(el.optionsHash) ? el.optionsHash : Object.keys(el.optionsHash)) set.add(o);
+  const lists = forms.map(officePrefixes).filter((l): l is string[] => Boolean(l));
+  if (!lists.length) return ["Mr.", "Ms.", "Mrs.", "Mx.", "Dr."];
+  const common = lists[0].filter((p) => lists.every((l) => l.includes(p)));
+  return common.length ? common : [...new Set(lists.flat())];
+}
+
+/** Whether any of these offices requires a phone number. */
+export function phoneRequired(forms: LegislatorForm[]): boolean {
+  return forms.some((f) => f.elements.some((e) => e.value === "$PHONE" || e.value === "$PHONE_PARENTHESES"));
+}
+
+/**
+ * Checks a message against each office's own form before anything is sent:
+ * length (including the greeting we add), accepted titles and a required phone.
+ */
+export function officeErrors(
+  forms: LegislatorForm[],
+  offices: Array<{ bioguideId: string; name: string; greeting: string }>,
+  message: string,
+  sender: { namePrefix?: string; phone?: string },
+  { checkPrefix = true }: { checkPrefix?: boolean } = {},
+): string[] {
+  const errors: string[] = [];
+  for (const o of offices) {
+    const form = forms.find((f) => f.bioguideId === o.bioguideId);
+    if (!form) continue;
+    if (!form.supported) {
+      errors.push(`${o.name}'s office can't receive messages through democracy.io yet. Use their own contact form instead.`);
+      continue;
+    }
+    const max = messageMaxLength([form]);
+    const room = max === null ? null : max - o.greeting.length - 2;
+    if (room !== null && message.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${message.length.toLocaleString()}.`);
+    const prefixes = officePrefixes(form);
+    if (checkPrefix && prefixes && (!sender.namePrefix || !prefixes.includes(sender.namePrefix))) {
+      errors.push(`${o.name}'s office needs one of these titles: ${prefixes.join(", ")}.`);
+    }
+    if (!sender.phone && form.elements.some((e) => e.value === "$PHONE" || e.value === "$PHONE_PARENTHESES")) {
+      errors.push(`${o.name}'s office requires a phone number.`);
+    }
   }
-  return set.size ? [...set] : ["Mr.", "Ms.", "Mrs.", "Mx.", "Dr."];
+  return errors;
 }
 
 /** County options from the first office that asks for one, with the best match for the address. */

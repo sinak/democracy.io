@@ -3,7 +3,10 @@ import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
 import { signValue, verifyValue } from "~/lib/crypto.server";
-import { sessionSecret } from "~/lib/flow.server";
+import { clientIp, sessionSecret } from "~/lib/flow.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { hashIp } from "~/lib/crypto.server";
+import { hit } from "~/lib/rate-limit.server";
 import { solveCaptcha } from "~/lib/send.server";
 import { ShareButtons } from "~/components/share";
 
@@ -30,7 +33,15 @@ export async function loader({ request }: Route.LoaderArgs) {
   const r = new URL(request.url).searchParams.get("r");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
   if (!result) throw redirect("/");
-  return { r: r!, result: { ...result, email: null }, hasEmail: Boolean(result.email), site: siteUrl() };
+  const { index } = await getLegislatorData();
+  const offices = Object.fromEntries(
+    result.outcomes.map((o) => {
+      const l = index.byBioguideId(o.bioguideId);
+      return [o.bioguideId, { contactUrl: l?.contactUrl ?? l?.website ?? null, phone: l?.phone ?? null }];
+    }),
+  );
+  const retry = new URL(request.url).searchParams.get("retry");
+  return { r: r!, result: { ...result, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl() };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -43,19 +54,27 @@ export async function action({ request }: Route.ActionArgs) {
   if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
   const answer = String(form.get("answer") ?? "").trim();
   if (!answer) return data({ error: "Type the characters you see in the image.", id }, { status: 400 });
+  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+  if (ip && !(await hit(env.DB, `captcha:${ip}`, { limit: 60, windowSeconds: 3600 })).ok) {
+    return data({ error: "Too many attempts. Please wait a while, or use the office's own contact form.", id }, { status: 429 });
+  }
   const res = await solveCaptcha({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, id, answer);
-  if (res.status === "error") return data({ error: "That didn't go through. Please try again in a moment.", id }, { status: 502 });
+  if (res.status === "error" && res.transient) return data({ error: "That didn't go through. Please try again in a moment.", id }, { status: 502 });
   const next: SentResult = {
     ...result,
     outcomes: result.outcomes.map((o) =>
-      o.id !== id ? o : res.status === "success" ? { ...o, status: "success", captchaUrl: undefined } : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
+      o.id !== id
+        ? o
+        : res.status === "success"
+          ? { ...o, status: "success", captchaUrl: undefined }
+          : res.status === "error"
+            ? { ...o, status: "error", captchaUrl: undefined }
+            : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
     ),
   };
   const token = await signValue(sessionSecret(), next, 6 * 3600);
-  if (res.status === "captcha_needed") {
-    return data({ error: "That wasn't quite right. Here's a new image to try.", id, r: token });
-  }
-  throw redirect(`/sent?r=${encodeURIComponent(token)}`);
+  // Always navigate to the new receipt so the page shows the office's current image.
+  throw redirect(`/sent?r=${encodeURIComponent(token)}${res.status === "captcha_needed" ? `&retry=${encodeURIComponent(id)}` : ""}`);
 }
 
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
@@ -67,7 +86,7 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
 
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const { result, site } = loaderData;
-  const r: string = actionData && "r" in actionData && typeof actionData.r === "string" ? actionData.r : loaderData.r;
+  const r = loaderData.r;
   const nav = useNavigation();
   const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
   const allDone = captchas.length === 0;
@@ -106,21 +125,29 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <Form method="post" className="flex flex-col gap-2.5">
                   <input type="hidden" name="r" value={r} />
                   <input type="hidden" name="id" value={o.id} />
-                  {actionData && "id" in actionData && actionData.id === o.id && <ErrorList errors={[actionData.error]} />}
+                  {actionData && "id" in actionData && actionData.id === o.id ? (
+                    <ErrorList errors={[actionData.error]} />
+                  ) : (
+                    loaderData.retry === o.id && <ErrorList errors={["That wasn't quite right. Here's a new image to try."]} />
+                  )}
                   {o.captchaUrl && (
-                    <img src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line" />
+                    <img key={o.captchaUrl} src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line" />
                   )}
                   <div className="flex flex-wrap gap-2">
                     <label className="sr-only" htmlFor={`ans-${o.id}`}>Characters in the image</label>
-                    <input id={`ans-${o.id}`} name="answer" autoComplete="off" required className={`${inputClass} max-w-[220px]`} placeholder="Type what you see" />
+                    <input key={o.captchaUrl} id={`ans-${o.id}`} name="answer" autoComplete="off" autoCapitalize="off" spellCheck={false} required className={`${inputClass} max-w-[220px]`} placeholder="Type what you see" />
                     <button className={buttonDark} disabled={nav.state === "submitting"}>Submit</button>
                   </div>
-                  <p className="text-[13px] text-muted">This comes from the office's own website. An audio version isn't available, sorry.</p>
+                  <p className="text-[13px] text-muted">
+                    This comes from the office's own website. An audio version isn't available, sorry.
+                    {(loaderData.offices[o.bioguideId]?.contactUrl || loaderData.offices[o.bioguideId]?.phone) && " Can't read it? "}
+                    <OfficeFallback office={loaderData.offices[o.bioguideId]} />
+                  </p>
                 </Form>
               )}
               {o.status === "error" && (
                 <p className="text-sm text-body">
-                  Try again later, or use the office's <Link to={`/l/${o.bioguideId}`}>official contact form</Link>.
+                  The office's form didn't accept it. <OfficeFallback office={loaderData.offices[o.bioguideId]} />
                 </p>
               )}
             </li>
@@ -148,5 +175,21 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
         </div>}
       </main>
     </Page>
+  );
+}
+
+function OfficeFallback({ office }: { office?: { contactUrl: string | null; phone: string | null } }) {
+  if (!office || (!office.contactUrl && !office.phone)) return null;
+  return (
+    <>
+      {office.contactUrl && (
+        <>
+          Use the office's <a href={office.contactUrl} target="_blank" rel="noopener noreferrer">own contact form</a>
+        </>
+      )}
+      {office.contactUrl && office.phone ? " or call " : office.phone ? "Call " : ""}
+      {office.phone && <a href={`tel:${office.phone}`}>{office.phone}</a>}
+      .
+    </>
   );
 }

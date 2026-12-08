@@ -11,15 +11,17 @@ import {
   districtLabel,
   formsFor,
   legislatorsFor,
-  lookupAddress,
   readAddress,
+  greetingFor,
   recipientName,
   sessionSecret,
-  signAddress,
 } from "~/lib/flow.server";
-import { messageMaxLength, prefixOptions, topicOptions } from "~/lib/potc.server";
-import { formatPhone, MAX_MESSAGE, validateSend } from "~/lib/send.server";
+import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
+import { formatPhone, validateSend } from "~/lib/send.server";
+import { MAX_MESSAGE } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { honorific } from "~/lib/legislator-page";
@@ -32,20 +34,6 @@ export function meta() {
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   let token = url.searchParams.get("a");
-
-  // Arriving from a legislator page form: look the address up first.
-  if (!token && url.searchParams.get("street")) {
-    const found = await lookupAddress({
-      street: url.searchParams.get("street") ?? "",
-      city: url.searchParams.get("city") ?? undefined,
-      zip: url.searchParams.get("zip") ?? "",
-    }).catch(() => []);
-    if (found.length === 0) throw redirect("/?notfound=1");
-    const next = new URLSearchParams(url.searchParams);
-    for (const k of ["street", "city", "zip"]) next.delete(k);
-    next.set("a", await signAddress(found[0]));
-    throw redirect(`/write?${next}`);
-  }
 
   const address = await readAddress(token);
   if (!address) {
@@ -60,6 +48,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
   const to = url.searchParams.get("to");
+  // Arrived from a legislator's page, but that legislator doesn't represent this address.
+  const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
+  const topicSlug = url.searchParams.get("topic");
+  const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug) : null;
   const user = await getUser(env.DB, request);
   const saved = user
     ? await env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{
@@ -82,13 +74,18 @@ export async function loader({ request }: Route.LoaderArgs) {
         honorific: `${honorific(l)} ${l.lastName}`,
         supported: form.supported,
         contactUrl: form.contactUrl ?? l.contactUrl,
-        checked: form.supported && (!to || to === l.bioguideId),
+        checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
+        maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
+        greetingLength: greetingFor(l).length + 2,
       };
     }),
     relayDown,
     prefixes: prefixOptions(forms),
-    maxLength: Math.min(messageMaxLength(forms) ?? MAX_MESSAGE, MAX_MESSAGE),
+    phoneRequired: phoneRequired(forms),
+    toMissing: toMissing ? recipientName(toMissing) : null,
+    topicName: topic?.status === "active" ? topic.name : null,
+    restrictedTo: joined && joined.campaign.recipients !== "all" ? joined.campaign.recipients : null,
     signedIn: Boolean(user),
     userEmail: user?.email ?? null,
     saved,
@@ -97,6 +94,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       ? {
           slug: joined.campaign.slug,
           title: joined.campaign.title,
+          versionId: joined.version.id,
           subject: joined.version.subject,
           letter: joined.version.letter_text,
           allowStories: Boolean(joined.campaign.allow_stories),
@@ -127,6 +125,11 @@ export async function action({ request }: Route.ActionArgs) {
     subject = joined.version.subject;
   }
 
+  if (joined && s("v") && s("v") !== joined.version.id) {
+    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."] }, { status: 409 });
+  }
+  if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
+
   const phone = formatPhone(s("phone"));
   const sender = {
     namePrefix: s("prefix") || undefined,
@@ -137,6 +140,11 @@ export async function action({ request }: Route.ActionArgs) {
     county: s("county") || undefined,
   };
   const errors = validateSend({ subject, message, recipients: picked, sender });
+  if (s("phone").trim() && !phone.phone) errors.push("Check your phone number: it needs 10 digits.");
+  if (!errors.length) {
+    const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
+  }
   if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
@@ -174,8 +182,8 @@ export async function action({ request }: Route.ActionArgs) {
       .run();
   }
 
-  if (form.get("copy") === "on") {
-    const delivered = outcomes.filter((o) => o.status !== "error").map((o) => o.recipientName);
+  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").map((o) => o.recipientName);
+  if (form.get("copy") === "on" && delivered.length) {
     await sendEmail({
       to: sender.email,
       subject: `Your message to Congress: ${subject}`,
@@ -230,15 +238,25 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
-  const [subject, setSubject] = useState(d.campaign?.subject ?? "");
-  const [message, setMessage] = useState(d.campaign?.letter ?? "");
+  // What the person typed. In "Send as written" mode the campaign's own text is shown (and sent) instead.
+  const [customSubject, setSubject] = useState(d.campaign?.subject ?? d.topicName ?? "");
+  const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
+  const [applied, setApplied] = useState(false);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
   const [topics, setTopics] = useState<Record<string, string>>({});
   const [suggested, setSuggested] = useState<Record<string, boolean>>({});
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = Object.values(checked).filter(Boolean).length;
   const editable = !d.campaign || mode === "own";
-  const over = message.length > d.maxLength;
+  const subject = editable ? customSubject : d.campaign!.subject;
+  const message = editable ? customMessage : d.campaign!.letter;
+  // Each office has its own limit, and we add a greeting ("Dear Senator …,") to the text.
+  const maxLength = Math.min(
+    MAX_MESSAGE,
+    ...d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.maxLength - o.greetingLength),
+  );
+  const over = message.length > maxLength;
 
   // Suggest each office's topic as the person writes (debounced).
   useEffect(() => {
@@ -282,6 +300,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
           <input type="hidden" name="a" value={d.token} />
           {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
           {d.campaign && <input type="hidden" name="mode" value={mode} />}
+          {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
           <div>
             {d.campaign && (
               <p className="mb-2 text-sm font-semibold text-link">
@@ -297,9 +316,22 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
           </div>
 
           <ErrorList errors={actionData?.errors} />
+          {d.toMissing && (
+            <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
+              {d.toMissing} doesn't represent this address, so we've picked the legislators who do.
+            </p>
+          )}
+          {d.offices.length === 0 && (
+            <p role="alert" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
+              {d.restrictedTo === "senate"
+                ? "This campaign only goes to senators, and this address has no senators in Congress."
+                : "We couldn't find anyone in Congress for this address."}{" "}
+              <Link to="/">Try another address</Link>.
+            </p>
+          )}
           {d.relayDown && (
             <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
-              The delivery service is slow right now. You can still send: we'll keep trying in the background and email you if anything fails.
+              The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
             </p>
           )}
 
@@ -354,21 +386,35 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 
           <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
             Message
-            <span className="text-[13px] font-normal text-muted">We add "Dear Senator …," for each office, so start with what you want to say.</span>
+            <span className="text-[13px] font-normal text-muted">
+              We add "Dear Senator …," for each office, so start with what you want to say.
+              {editable && (
+                <>
+                  {" "}
+                  <a href="#writing-help" className="lg:hidden">Need help finding your words?</a>
+                </>
+              )}
+            </span>
             <textarea
+              ref={messageRef}
               name="message"
               required
               rows={12}
               value={message}
               readOnly={!editable}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => {
+                setMessage(e.target.value);
+                setApplied(false);
+              }}
               aria-describedby="msg-count"
               aria-invalid={over || undefined}
               className={`${inputClass} leading-relaxed ${editable ? "" : "bg-sand"}`}
             />
+            {applied && <span role="status" className="text-[13px] font-normal text-[#1F6B3A]">Added to your message. Read it through and edit anything.</span>}
             <span id="msg-count" className={`text-[13px] font-normal ${over ? "text-[#A3201A]" : "text-muted"}`}>
               {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
-              {message.length.toLocaleString()} of {d.maxLength.toLocaleString()} characters.
+              {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
+              {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
             </span>
           </label>
 
@@ -377,6 +423,10 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               <summary className="cursor-pointer text-[15px] font-semibold">
                 Topic for each office <span className="font-normal text-muted">(filled in for you)</span>
               </summary>
+              <p className="mt-2 text-sm text-muted">
+                Each office asks which topic your message is about. As you write, an AI model reads your message to suggest one; you can change it.
+                Your name and address aren't sent to it.
+              </p>
               <div className="mt-3 flex flex-col gap-2.5">
                 {d.offices
                   .filter((o) => checked[o.bioguideId])
@@ -428,14 +478,14 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </label>
               <label className={labelClass}>
                 Phone
-                <input name="phone" type="tel" autoComplete="tel" placeholder="Some offices require it" defaultValue={d.saved?.phone ?? ""} className={inputClass} />
+                <input name="phone" type="tel" autoComplete="tel" placeholder={d.phoneRequired ? "Required by one of your offices" : "Optional"} required={d.phoneRequired} defaultValue={d.saved?.phone ?? ""} className={inputClass} />
               </label>
             </div>
             {d.signedIn ? (
               <Check name="saveDetails" defaultChecked>Save these details to my account for next time</Check>
             ) : (
               <p className="text-sm text-muted">
-                Want us to remember these? <Link to="/sign-in?next=/write">Create a free account</Link> (optional).
+                Want us to remember these next time? You can create a free account after sending.
               </p>
             )}
             <Check name="copy">Email me a copy of my message</Check>
@@ -457,12 +507,18 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
         {editable && (
           <WritingHelp
             recipients={recipientsForHelp}
-            maxLength={d.maxLength}
+            maxLength={maxLength}
             draft={message}
             subject={subject}
             facts={d.facts}
             campaignLetter={d.campaign?.letter ?? null}
-            onApply={(text) => setMessage(text)}
+            onApply={(text) => {
+              // On a campaign, the person's story goes above the campaign letter rather than replacing it.
+              setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
+              setApplied(true);
+              messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              messageRef.current?.focus({ preventScroll: true });
+            }}
           />
         )}
       </div>

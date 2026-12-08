@@ -20,7 +20,8 @@ export function ShareButtons({ url, text }: { url: string; text: string }) {
             await navigator.share({ url, text }).catch(() => {});
             return;
           }
-          await navigator.clipboard.writeText(url);
+          const ok = await navigator.clipboard?.writeText(url).then(() => true, () => false);
+          if (!ok) return;
           setCopied(true);
           setTimeout(() => setCopied(false), 2000);
         }}

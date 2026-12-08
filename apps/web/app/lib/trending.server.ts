@@ -46,15 +46,15 @@ export async function trendingCampaigns(
   const since = new Date(now.getTime() - TRENDING_DAYS * 86400_000).toISOString();
   const { results } = await db
     .prepare(
-      `SELECT c.slug, c.title, c.summary, i.name AS topic, count(ms.id) AS count,
-              coalesce(c.organization_name, CASE WHEN p.visibility IN ('public', 'selective') THEN p.display_name END) AS organizer
+      `SELECT c.slug, c.title, c.summary, i.name AS topic, count(DISTINCT ms.batch_id) AS count,
+              coalesce(c.organization_name, CASE WHEN (p.visibility = 'public' OR (p.visibility = 'selective' AND p.show_campaigns = 1)) AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
        FROM campaigns c
-       JOIN message_submissions ms ON ms.campaign_id = c.id AND ms.submitted_at >= ?
+       JOIN message_submissions ms ON ms.campaign_id = c.id AND ms.submitted_at >= ? AND lower(ms.delivery_status) <> 'error'
        LEFT JOIN issues i ON i.id = c.issue_id
        LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
        WHERE c.status = 'published' AND c.moderation_status = 'approved'
        GROUP BY c.id
-       HAVING count(ms.id) >= ?
+       HAVING count(DISTINCT ms.batch_id) >= ?
        ORDER BY count DESC
        LIMIT ?`,
     )

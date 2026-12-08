@@ -22,7 +22,7 @@ export function WritingHelp(props: {
 }) {
   const [tab, setTab] = useState<Tab>("words");
   return (
-    <aside className="flex min-w-0 flex-[1_1_360px] flex-col rounded-[14px] border border-line bg-[#FBFAF8] lg:sticky lg:top-6" aria-label="Writing help">
+    <aside id="writing-help" className="flex min-w-0 scroll-mt-4 flex-[1_1_360px] flex-col rounded-[14px] border border-line bg-[#FBFAF8] lg:sticky lg:top-6" aria-label="Writing help">
       <div role="tablist" aria-label="Writing help" className="flex border-b border-line">
         {(
           [
@@ -237,6 +237,7 @@ function VoiceNote({ onText }: { onText: (t: string) => void }) {
 
 function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof WritingHelp>[0]) {
   const [copied, setCopied] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
   const prompt = promptForOwnAi({ recipients, subject, maxLength, draft });
   return (
     <div className="flex flex-col gap-3.5">
@@ -245,14 +246,20 @@ function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof Writ
         type="button"
         className={buttonDark}
         onClick={async () => {
-          await navigator.clipboard.writeText(prompt).catch(() => {});
+          const ok = await navigator.clipboard?.writeText(prompt).then(() => true, () => false);
+          // Without clipboard access, open the prompt so it can be copied by hand.
+          if (!ok) {
+            setShowPrompt(true);
+            return;
+          }
           setCopied(true);
           setTimeout(() => setCopied(false), 2500);
         }}
       >
         {copied ? "Copied. Paste it into your AI." : "Copy a prompt for my AI"}
       </button>
-      <details className="text-sm">
+      {showPrompt && <p className="text-sm text-body">Your browser didn't let us copy it. Select the prompt below and copy it yourself.</p>}
+      <details className="text-sm" open={showPrompt || undefined}>
         <summary className="cursor-pointer text-muted">See the prompt</summary>
         <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-white p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
       </details>

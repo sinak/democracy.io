@@ -220,7 +220,12 @@ export async function updateCampaign(
   }
   // A published campaign whose text changed goes back through moderation.
   const textChanged =
-    letterChanged || campaign.title !== input.title || (campaign.body_markdown ?? "") !== input.body || (campaign.summary ?? "") !== input.summary;
+    letterChanged ||
+    campaign.title !== input.title ||
+    (campaign.body_markdown ?? "") !== input.body ||
+    (campaign.summary ?? "") !== input.summary ||
+    (campaign.organization_name ?? "") !== (input.organizationName ?? "") ||
+    (campaign.organization_url ?? "") !== (input.organizationUrl ?? "");
   stmts.push(
     db
       .prepare(
@@ -346,9 +351,9 @@ export async function browseCampaigns(db: D1Database, { issueId, limit = 30 }: {
   const r = await db
     .prepare(
       `SELECT c.slug, c.title, c.summary, i.name AS topic,
-              (SELECT count(*) FROM message_submissions ms WHERE ms.campaign_id = c.id) AS count,
-              (SELECT count(*) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ms.submitted_at >= ?) AS recent,
-              coalesce(c.organization_name, CASE WHEN p.visibility IN ('public', 'selective') AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error') AS count,
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error' AND ms.submitted_at >= ?) AS recent,
+              coalesce(c.organization_name, CASE WHEN (p.visibility = 'public' OR (p.visibility = 'selective' AND p.show_campaigns = 1)) AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
        FROM campaigns c LEFT JOIN issues i ON i.id = c.issue_id LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
        WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') ${issueId ? "AND c.issue_id = ?" : ""}
        ORDER BY recent DESC, c.first_published_at DESC

@@ -7,7 +7,8 @@ import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 
 export const MAX_SUBJECT = 200;
-export const MAX_MESSAGE = 10_000;
+import { MAX_MESSAGE } from "./constants";
+export { MAX_MESSAGE };
 
 export interface Recipient {
   bioguideId: string;
@@ -170,7 +171,7 @@ export async function solveCaptcha(
   deps: Pick<SendDeps, "db" | "relay" | "fetchImpl">,
   submissionId: string,
   answer: string,
-): Promise<DeliveryResult> {
+): Promise<DeliveryResult & { transient?: boolean }> {
   const row = await deps.db
     .prepare("SELECT delivery_uid, delivery_status FROM message_submissions WHERE id = ?")
     .bind(submissionId)
@@ -180,7 +181,8 @@ export async function solveCaptcha(
   try {
     result = await fillOutCaptcha(deps.relay, { uid: row.delivery_uid, answer: answer.trim() }, deps.fetchImpl);
   } catch (err) {
-    return { status: "error", error: (err as Error).message };
+    // The relay is unreachable: the office's session may still be alive, so let them retry.
+    return { status: "error", error: (err as Error).message, transient: true };
   }
   if (result.status === "success") {
     await deps.db
@@ -192,6 +194,12 @@ export async function solveCaptcha(
     await deps.db
       .prepare("UPDATE message_submissions SET delivery_url = ?, delivery_uid = ? WHERE id = ?")
       .bind(result.captchaUrl ?? null, result.uid ?? row.delivery_uid, submissionId)
+      .run();
+  } else {
+    // The office's form rejected it (for example, its CAPTCHA session expired). Stop counting it as delivered.
+    await deps.db
+      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ?")
+      .bind(result.error ?? "captcha_failed", submissionId)
       .run();
   }
   return result;
@@ -205,6 +213,12 @@ export async function processQueuedDelivery(
   job: QueuedDelivery,
   attempt: number,
 ): Promise<"done" | "retry"> {
+  // Queue deliveries can repeat (at-least-once); never send twice once an attempt succeeded.
+  const current = await deps.db
+    .prepare("SELECT delivery_status FROM message_submissions WHERE id = ?")
+    .bind(job.submissionId)
+    .first<{ delivery_status: string }>();
+  if (current && current.delivery_status !== "queued") return "done";
   let result: DeliveryResult;
   try {
     result = await fillOutForm(deps.relay, job.potc, deps.fetchImpl);

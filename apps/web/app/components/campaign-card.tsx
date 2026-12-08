@@ -11,7 +11,7 @@ export function CampaignCard({ c }: { c: { slug: string; title: string; summary:
       {c.summary && <p className="text-[15px] leading-normal text-muted">{c.summary}</p>}
       <p className="text-sm text-muted">
         {c.organizer ? `Started by ${c.organizer} · ` : ""}
-        {c.count.toLocaleString()} {c.count === 1 ? "letter" : "letters"} sent
+        {c.count.toLocaleString()} {c.count === 1 ? "person has" : "people have"} written
       </p>
       <Link to={`/c/${c.slug}`} className={buttonOutline + " mt-1"}>Add your voice</Link>
     </article>

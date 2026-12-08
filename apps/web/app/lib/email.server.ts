@@ -9,6 +9,8 @@ export interface Email {
   html?: string;
 }
 
+export class EmailUnavailableError extends Error {}
+
 /** Test hook: when set, emails are pushed here instead of being sent. */
 export const outbox: { messages: Email[] | null } = { messages: null };
 
@@ -17,11 +19,13 @@ export async function sendEmail(msg: Email): Promise<void> {
     outbox.messages.push(msg);
     return;
   }
-  if (env.EMAIL_MODE === "log" || !env.EMAIL) {
-    // Dev only: never enabled in production, where EMAIL is bound.
+  if (env.EMAIL_MODE === "log") {
+    // Local development only (set in .dev.vars), so sign-in links can be clicked from the console.
     console.log(`[email] to=${msg.to} subject=${msg.subject}\n${msg.text}`);
     return;
   }
+  // Never fall back to logging: the text holds personal details and live sign-in links.
+  if (!env.EMAIL) throw new EmailUnavailableError("Email sending is not configured.");
   await env.EMAIL.send({ from: env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>", ...msg });
 }
 

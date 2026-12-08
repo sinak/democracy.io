@@ -106,9 +106,15 @@ export async function signOut(db: D1Database, request: Request): Promise<string>
 
 /** Deletes the account and everything tied to it. Sent messages stay as anonymous records. */
 export async function deleteAccount(db: D1Database, userId: string): Promise<void> {
+  const user = await db.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
+  const now = new Date().toISOString();
   await db.batch([
     db.prepare("UPDATE message_submissions SET user_id = NULL, is_public = 0, public_signature = NULL WHERE user_id = ?").bind(userId),
-    db.prepare("UPDATE campaigns SET status = 'archived', archived_at = ? WHERE organizer_user_id = ? AND status <> 'archived'").bind(new Date().toISOString(), userId),
+    // Campaigns that were public stay readable as archived; drafts that never went public stay private for good.
+    db.prepare("UPDATE campaigns SET status = 'disabled', archived_at = ? WHERE organizer_user_id = ? AND first_published_at IS NULL").bind(now, userId),
+    db.prepare("UPDATE campaigns SET status = 'archived', archived_at = ? WHERE organizer_user_id = ? AND status = 'published'").bind(now, userId),
+    db.prepare("DELETE FROM campaign_followers WHERE lower(email) = lower(?)").bind(user?.email ?? ""),
+    db.prepare("DELETE FROM sign_in_tokens WHERE lower(email) = lower(?)").bind(user?.email ?? ""),
     db.prepare("UPDATE campaigns SET organizer_email = '' WHERE organizer_user_id = ?").bind(userId),
     db.prepare("DELETE FROM users WHERE id = ?").bind(userId),
   ]);

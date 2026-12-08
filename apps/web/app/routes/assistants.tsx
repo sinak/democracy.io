@@ -72,7 +72,12 @@ export default function Assistants({ loaderData }: Route.ComponentProps) {
             <li>Your assistant can only prepare a message. We email you a link, and the message goes out only after you open it, read it and press Send.</li>
             <li>Each link works once and expires after 24 hours. If you didn't ask for it, ignore the email and nothing happens.</li>
             <li>We limit how many messages can be prepared per email address and per connection, so nobody can use an assistant to flood Congress.</li>
-            <li>Your assistant sees what you tell it. We never share your email, address or phone beyond the offices you write to. See our <Link to="/privacy">privacy policy</Link>.</li>
+            <li>
+              Your assistant sees what you tell it. We use your details only to deliver your message: your address is checked with our
+              address-verification provider, the confirmation link goes through our email provider, and and your message and contact details go to
+              the offices you write to through Action Network's delivery service. See our{" "}
+              <Link to="/privacy">privacy policy</Link> for the full list.
+            </li>
           </ul>
         </section>
 

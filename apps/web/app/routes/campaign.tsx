@@ -23,12 +23,16 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     c.show_public_letters ? publicLetters(env.DB, c.id) : Promise.resolve([]),
     versions(env.DB, c.id),
     c.issue_id ? env.DB.prepare("SELECT name, slug FROM issues WHERE id = ?").bind(c.issue_id).first<{ name: string; slug: string }>() : null,
-    env.DB.prepare("SELECT handle, display_name, visibility, moderation_status FROM profiles WHERE user_id = ?").bind(c.organizer_user_id).first<{
-      handle: string | null; display_name: string | null; visibility: string | null; moderation_status: string;
+    env.DB.prepare("SELECT handle, display_name, visibility, show_campaigns, moderation_status FROM profiles WHERE user_id = ?").bind(c.organizer_user_id).first<{
+      handle: string | null; display_name: string | null; visibility: string | null; show_campaigns: number; moderation_status: string;
     }>(),
     isOrganizer ? env.DB.prepare("SELECT trigger FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id).first<{ trigger: string }>() : null,
   ]);
-  const showOrganizer = organizer && organizer.visibility && organizer.visibility !== "private" && organizer.moderation_status !== "blocked" && organizer.handle;
+  const showOrganizer =
+    organizer &&
+    (organizer.visibility === "public" || (organizer.visibility === "selective" && organizer.show_campaigns)) &&
+    organizer.moderation_status !== "blocked" &&
+    organizer.handle;
   const url = new URL(request.url);
   return {
     c: {
@@ -108,7 +112,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
     if (ip && !(await hit(env.DB, `report:${ip}`, { limit: 10, windowSeconds: 86400 })).ok) return data({ intent, errors: ["Too many reports today."] }, { status: 429 });
     await env.DB.prepare("INSERT INTO reports (id, item_type, item_id, reason, request_ip_hash) VALUES (?, 'campaign', ?, ?, ?)").bind(crypto.randomUUID(), c.id, reason, ip).run();
-    await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "report", { context: `A reader reported this: ${reason}` });
+    await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "report", { context: JSON.stringify({ readerReport: reason }) });
     return { intent, done: true, errors: null };
   }
   if (intent === "appeal") {
@@ -118,7 +122,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     if (already) return data({ intent, errors: ["This decision was already appealed. Edit the campaign to request a new review."] }, { status: 400 });
     const note = String(form.get("note") ?? "").slice(0, 1000);
     await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "appeal", {
-      context: `Earlier decision: ${c.moderation_reason ?? ""}. Organizer's appeal: ${note}`,
+      context: JSON.stringify({ earlierDecision: c.moderation_reason ?? "", organizerAppeal: note }),
     });
     return { intent, done: true, errors: null };
   }
@@ -160,7 +164,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               <div className="h-2 rounded-full bg-sand-2" role="progressbar" aria-valuenow={d.count.people} aria-valuemin={0} aria-valuemax={d.c.goal!} aria-label="Progress toward goal">
                 <div className="h-2 rounded-full bg-[linear-gradient(90deg,#f85628,#F93469)]" style={{ width: `${Math.max(pct, 1)}%` }} />
               </div>
-              <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a {d.c.goal!.toLocaleString()} letter goal</p>
+              <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a goal of {d.c.goal!.toLocaleString()} people</p>
             </div>
           )}
           {d.joinable && (
@@ -214,9 +218,11 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
         </main>
 
         <aside id="join" className="flex min-w-0 flex-[1_1_380px] scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-white p-[26px] shadow-[0_2px_12px_rgba(21,23,28,0.06)] lg:sticky lg:top-6">
-          {d.justPublished && d.isOrganizer && (
+          {d.justPublished && d.isOrganizer && d.c.moderation !== "blocked" && (
             <div role="status" className="rounded-lg bg-[#E8F4EC] p-3 text-[15px] text-[#1F6B3A]">
-              Published. Share the link below to get your first supporters.
+              {d.c.moderation === "approved"
+                ? "Published. Share the link below to get your first supporters."
+                : "Published. Share the link below to get your first supporters. It will appear in Trending once our automatic review finishes."}
             </div>
           )}
           {d.joinable ? (

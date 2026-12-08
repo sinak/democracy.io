@@ -6,6 +6,7 @@ export const MIN_TOPIC_COUNT = 5;
 
 export interface TopicCount {
   topic: string;
+  slug: string;
   count: number;
 }
 
@@ -17,12 +18,13 @@ export async function topTopicsFor(
   const since = new Date(now.getTime() - days * 86400_000).toISOString();
   const { results } = await db
     .prepare(
-      `SELECT topic, count(*) AS count FROM message_submissions
-       WHERE bioguide_id = ? AND submitted_at >= ? AND topic IS NOT NULL AND trim(topic) <> ''
-         AND lower(delivery_status) <> 'error'
-       GROUP BY lower(trim(topic))
-       HAVING count(*) >= ?
-       ORDER BY count DESC, topic ASC
+      // Our own topic names (the same ones as /topics), not each office's form codes.
+      `SELECT i.name AS topic, i.slug, count(DISTINCT mt.batch_id) AS count
+       FROM message_topics mt JOIN issues i ON i.id = mt.issue_id
+       WHERE mt.bioguide_id = ? AND mt.submitted_at >= ? AND i.status = 'active'
+       GROUP BY i.id
+       HAVING count(DISTINCT mt.batch_id) >= ?
+       ORDER BY count DESC, i.name ASC
        LIMIT ?`,
     )
     .bind(bioguideId, since, MIN_TOPIC_COUNT, limit)
@@ -45,10 +47,11 @@ export async function activeCampaignsInState(
   const since = new Date(now.getTime() - days * 86400_000).toISOString();
   const { results } = await db
     .prepare(
-      `SELECT c.slug AS slug, c.title AS title, count(ms.id) AS count
+      `SELECT c.slug AS slug, c.title AS title, count(DISTINCT ms.batch_id) AS count
        FROM campaigns c
-       JOIN message_submissions ms ON (ms.campaign_uuid = c.id OR ms.campaign_tag = c.slug)
-       WHERE c.status = 'published' AND ms.state_abbreviation = ? AND ms.submitted_at >= ?
+       JOIN message_submissions ms ON ms.campaign_id = c.id
+       WHERE c.status = 'published' AND c.moderation_status = 'approved' AND lower(ms.delivery_status) <> 'error'
+         AND ms.state_abbreviation = ? AND ms.submitted_at >= ?
        GROUP BY c.id
        ORDER BY count DESC
        LIMIT ?`,

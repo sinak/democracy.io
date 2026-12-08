@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cancelPendingSend, claimPendingSend, createPendingSend, readPendingSend, type PendingPayload } from "../app/lib/pending-sends.server";
+import {
+  cancelPendingSend,
+  claimPendingSend,
+  createPendingSend,
+  finishPendingSend,
+  readPendingSend,
+  releasePendingSend,
+  type PendingPayload,
+} from "../app/lib/pending-sends.server";
 import { freshDb } from "./helpers/d1";
 
 let db: D1Database;
@@ -24,9 +32,18 @@ describe("pending sends", () => {
     expect(raw?.token_hash).not.toBe(token);
     expect((await readPendingSend(db, token)).status).toBe("ready");
     const [a, b] = await Promise.all([claimPendingSend(db, token), claimPendingSend(db, token)]);
+    const claimed = a ?? b;
     expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect(claimed?.payload.sender.email).toBe("ana@example.com");
     expect((await readPendingSend(db, token)).status).toBe("used");
-    // The personal details are gone once used.
+    // A failed send gives the link back so the person can try again.
+    await releasePendingSend(db, claimed!.id);
+    expect((await readPendingSend(db, token)).status).toBe("ready");
+    const again = await claimPendingSend(db, token);
+    expect(again).not.toBeNull();
+    // The personal details are gone once the send finishes.
+    await finishPendingSend(db, again!.id);
+    expect((await readPendingSend(db, token)).status).toBe("used");
     expect((await db.prepare("SELECT payload FROM pending_sends").first<{ payload: string }>())?.payload).toBe("{}");
   });
 

@@ -92,7 +92,7 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
         </div>
 
         <div className="mt-7 flex flex-wrap gap-3">
-          <Link to="/" className={buttonPrimary}>Write to your legislators</Link>
+          <Link to={`/?topic=${topic.slug}#street`} className={buttonPrimary}>Write to your legislators</Link>
           <Link to={`/campaigns/new?topic=${topic.id}`} className={buttonOutline}>Start a campaign on this</Link>
         </div>
 

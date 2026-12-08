@@ -9,9 +9,9 @@ import { browseCampaigns, campaignCount } from "./campaigns.server";
 import { env, siteUrl } from "./config.server";
 import { emailKey, createPendingSend, PENDING_TTL_HOURS } from "./pending-sends.server";
 import { campaignAllows, loadCampaign } from "./deliver.server";
-import { districtLabel, formsFor, legislatorsFor, lookupAddress, readAddress, recipientName, signAddress } from "./flow.server";
+import { districtLabel, formsFor, legislatorsFor, greetingFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
 import { getLegislatorData } from "./legislators.server";
-import { messageMaxLength } from "./potc.server";
+import { officeErrors } from "./potc.server";
 import { hit } from "./rate-limit.server";
 import { MAX_MESSAGE, MAX_SUBJECT, formatPhone, validateSend } from "./send.server";
 import { sendEmail, simpleHtml } from "./email.server";
@@ -108,7 +108,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         found.slice(0, 5).map(async (a) => ({
           address: a.address,
           district: `${a.state}-${a.district}`,
-          address_token: await signAddress(a),
+          address_token: await signMcpAddress(a),
           legislators: (await legislatorsFor(a)).map(describeLegislator),
         })),
       );
@@ -211,7 +211,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const address = await readAddress(input.address_token);
+      const address = await readMcpAddress(input.address_token);
       if (!address) return fail("The address_token is invalid or expired. Call find_legislators again.");
 
       let legislators = await legislatorsFor(address);
@@ -242,8 +242,8 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const errors = validateSend({ subject, message, recipients: picked, sender });
       if (input.phone && !phone.phone) errors.push("Phone numbers need 10 digits.");
       const { forms } = await formsFor(picked.map((l) => l.bioguideId));
-      const max = messageMaxLength(forms);
-      if (max && message.length > max) errors.push(`One of these offices accepts at most ${max} characters; the message has ${message.length}.`);
+      // The person picks a title on the confirmation page if the assistant didn't give an accepted one.
+      errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { checkPrefix: false }));
       if (errors.length) return fail(errors.join(" "));
 
       const ek = await emailKey(sender.email);
@@ -260,33 +260,38 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         subject,
         message,
         campaignSlug: joined?.campaign.slug ?? null,
+        campaignVersionId: joined?.version.id ?? null,
         sender,
         client: ctx.clientName,
       });
       const link = `${siteUrl()}/confirm?t=${token}`;
       const names = picked.map(recipientName).join(", ");
-      await sendEmail({
-        to: sender.email,
-        subject: `Review and send your message to ${picked.length === 1 ? recipientName(picked[0]) : "Congress"}`,
-        text: [
-          `An AI assistant prepared a message from you to ${names}. Nothing has been sent yet.`,
-          "",
-          `Review it and send it here (the link works for ${PENDING_TTL_HOURS} hours):`,
-          link,
-          "",
-          "If you didn't ask an assistant to do this, ignore this email and nothing will be sent.",
-          "",
-          "— democracy.io",
-        ].join("\n"),
-        html: simpleHtml(
-          [
+      try {
+        await sendEmail({
+          to: sender.email,
+          subject: `Review and send your message to ${picked.length === 1 ? recipientName(picked[0]) : "Congress"}`,
+          text: [
             `An AI assistant prepared a message from you to ${names}. Nothing has been sent yet.`,
-            `Subject: ${subject}`,
-            `The link works for ${PENDING_TTL_HOURS} hours. If you didn't ask an assistant to do this, ignore this email and nothing will be sent.`,
-          ],
-          { label: "Review and send", url: link },
-        ),
-      });
+            "",
+            `Review it and send it here (the link works for ${PENDING_TTL_HOURS} hours):`,
+            link,
+            "",
+            "If you didn't ask an assistant to do this, ignore this email and nothing will be sent.",
+            "",
+            "— democracy.io",
+          ].join("\n"),
+          html: simpleHtml(
+            [
+              `An AI assistant prepared a message from you to ${names}. Nothing has been sent yet.`,
+              `Subject: ${subject}`,
+              `The link works for ${PENDING_TTL_HOURS} hours. If you didn't ask an assistant to do this, ignore this email and nothing will be sent.`,
+            ],
+            { label: "Review and send", url: link },
+          ),
+        });
+      } catch {
+        return fail("democracy.io couldn't send the confirmation email just now. Try again in a few minutes.");
+      }
       const data = { status: "awaiting_confirmation", emailed: maskEmail(sender.email), recipients: picked.map(describeLegislator), expires_in_hours: PENDING_TTL_HOURS };
       return ok(
         `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (the link works for ${PENDING_TTL_HOURS} hours). Ask them to check their inbox and spam folder.`,

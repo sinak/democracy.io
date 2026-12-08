@@ -16,7 +16,9 @@ export async function loader({ params }: Route.LoaderArgs) {
   const [topics, campaigns, letters] = await Promise.all([
     full || p.show_topics
       ? env.DB.prepare(
-          `SELECT i.name, i.slug, count(*) AS n FROM message_submissions ms JOIN issues i ON i.id = ms.issue_id
+          `SELECT i.name, i.slug, count(DISTINCT mt.batch_id) AS n FROM message_topics mt
+           JOIN message_submissions ms ON ms.id = mt.submission_id
+           JOIN issues i ON i.id = mt.issue_id AND i.status = 'active'
            WHERE ms.user_id = ? GROUP BY i.id ORDER BY n DESC LIMIT 8`,
         ).bind(p.user_id).all<{ name: string; slug: string; n: number }>().then((r) => r.results)
       : [],

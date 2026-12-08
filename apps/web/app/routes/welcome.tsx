@@ -1,6 +1,7 @@
 import { data, Form, redirect } from "react-router";
 import type { Route } from "./+types/welcome";
-import { ErrorList, Page, buttonPrimary } from "~/components/site";
+import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { env } from "~/lib/config.server";
 import { requireUser, safeRedirect } from "~/lib/auth.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
@@ -10,8 +11,9 @@ export function meta() {
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
-  await requireUser(env.DB, request);
-  return { next: safeRedirect(new URL(request.url).searchParams.get("next")) };
+  const user = await requireUser(env.DB, request);
+  const profile = await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null }>();
+  return { next: safeRedirect(new URL(request.url).searchParams.get("next")), handle: profile?.handle ?? null };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -21,7 +23,21 @@ export async function action({ request }: Route.ActionArgs) {
   if (!["private", "selective", "public"].includes(v)) {
     return data({ errors: ["Choose one of the three options. You can change it any time."] }, { status: 400 });
   }
-  await env.DB.prepare("UPDATE profiles SET visibility = ?, updated_at = ? WHERE user_id = ?").bind(v, new Date().toISOString(), user.id).run();
+  const current = await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null }>();
+  const handle = String(form.get("handle") ?? "").trim().toLowerCase() || current?.handle || null;
+  // A profile others can see needs an address to link to.
+  if (v !== "private") {
+    if (!handle) return data({ errors: ["Pick a profile address so your page has a link, or choose \"Private\"."] }, { status: 400 });
+    if (!/^[a-z0-9-]{3,30}$/.test(handle)) return data({ errors: ["Profile address: 3 to 30 lowercase letters, numbers or dashes."] }, { status: 400 });
+    const taken = await env.DB.prepare("SELECT 1 FROM profiles WHERE handle = ? AND user_id <> ?").bind(handle, user.id).first();
+    if (taken) return data({ errors: ["That profile address is taken. Try another."] }, { status: 400 });
+  }
+  await env.DB.prepare("UPDATE profiles SET visibility = ?, handle = ?, updated_at = ? WHERE user_id = ?")
+    .bind(v, handle, new Date().toISOString(), user.id)
+    .run();
+  if (handle && handle !== current?.handle) {
+    await moderate(env.DB, llmFromEnv(env), { type: "profile", id: user.id, text: `Handle: ${handle}` }, "edit");
+  }
   throw redirect(safeRedirect(String(form.get("next") ?? "")));
 }
 
@@ -49,6 +65,15 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
               </label>
             ))}
           </fieldset>
+          {!loaderData.handle && (
+            <label className={labelClass}>
+              Profile address <span className="font-normal text-muted">(needed unless you choose Private)</span>
+              <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
+                democracy.io/u/
+                <input name="handle" pattern="[a-z0-9-]{3,30}" autoComplete="username" className={inputClass} />
+              </span>
+            </label>
+          )}
           <button className={buttonPrimary + " self-start"}>Continue</button>
         </Form>
       </main>

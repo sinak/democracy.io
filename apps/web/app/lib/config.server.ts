@@ -16,6 +16,7 @@ export interface AppEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
   OPENROUTER_STRONG_MODEL?: string;
+  OPENROUTER_RESEARCH_MODEL?: string;
   SESSION_SECRET?: string;
   IP_SALT?: string;
   EMAIL_FROM?: string;

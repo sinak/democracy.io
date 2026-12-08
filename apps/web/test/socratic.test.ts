@@ -26,8 +26,8 @@ describe("Find your words", () => {
   });
 
   it("falls back to default questions when the AI misbehaves", async () => {
-    expect(await groundingQuestions({ apiKey: "k" }, { vent: "angry about taxes", recipients: [] }, reply({ questions: ["one?"] }))).toEqual(DEFAULT_QUESTIONS);
-    expect(await groundingQuestions({ apiKey: "k" }, { vent: "angry about taxes", recipients: [] }, reply({ questions: ["How does it affect you?", "What should they do?"] }))).toHaveLength(2);
+    expect((await groundingQuestions({ apiKey: "k" }, { vent: "angry about taxes", recipients: [] }, reply({ questions: ["one?"] }))).questions).toEqual(DEFAULT_QUESTIONS);
+    expect((await groundingQuestions({ apiKey: "k" }, { vent: "angry about taxes", recipients: [] }, reply({ questions: ["How does it affect you?", "What should they do?"] }))).questions).toHaveLength(2);
   });
 
   it("returns only valid edits from the model", async () => {

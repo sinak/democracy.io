@@ -5,6 +5,9 @@ import { hashIp } from "~/lib/crypto.server";
 import { clientIp } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
 import { DEFAULT_QUESTIONS, assembleOwnWords, groundingQuestions, tightenSuggestions } from "~/lib/socratic.server";
+import { briefFor, currentBriefs, type TopicBrief } from "~/lib/news.server";
+
+const publicBrief = (b: TopicBrief | null) => (b ? { name: b.name, slug: b.slug, summary: b.summary, sources: b.sources, generatedAt: b.generatedAt } : null);
 
 export async function action({ request }: Route.ActionArgs) {
   const body = (await request.json().catch(() => null)) as {
@@ -12,6 +15,8 @@ export async function action({ request }: Route.ActionArgs) {
     vent?: string;
     answers?: Array<{ question: string; answer: string }>;
     draft?: string;
+    topicId?: string | null;
+    topicSlug?: string | null;
     recipients?: string[];
     maxLength?: number;
   } | null;
@@ -24,8 +29,18 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const headers = { "Cache-Control": "no-store" };
   if (body.step === "questions") {
-    const questions = llm.apiKey ? await groundingQuestions(llm, { vent: String(body.vent ?? ""), recipients }) : DEFAULT_QUESTIONS;
-    return Response.json({ questions }, { headers });
+    if (!llm.apiKey) return Response.json({ questions: DEFAULT_QUESTIONS, news: null }, { headers });
+    // The topic the page already knows (a campaign's or one picked on a topic page), if any.
+    const hint = body.topicSlug ? await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>() : null;
+    const briefs = await currentBriefs(env.DB).catch(() => []);
+    const r = await groundingQuestions(llm, {
+      vent: String(body.vent ?? ""),
+      recipients,
+      news: briefs.map((b) => ({ id: b.issueId, topic: b.name, summary: b.summary })),
+      topicId: hint?.id ?? null,
+    });
+    const brief = r.topicId ? (briefs.find((b) => b.issueId === r.topicId) ?? (await briefFor(env.DB, r.topicId))) : null;
+    return Response.json({ questions: r.questions, news: publicBrief(brief), topicId: brief?.issueId ?? null }, { headers });
   }
   if (body.step === "tighten") {
     const answers = (body.answers ?? []).slice(0, 5).map((a) => ({ question: String(a.question ?? ""), answer: String(a.answer ?? "").slice(0, 2000) }));
@@ -33,7 +48,11 @@ export async function action({ request }: Route.ActionArgs) {
     if (!draft) return Response.json({ error: "Write a few words first." }, { status: 400 });
     if (!llm.apiKey) return Response.json({ draft, edits: [], aiOff: true }, { headers });
     try {
-      const edits = await tightenSuggestions(llm, { draft, recipients, maxLength: Math.min(Number(body.maxLength) || 10_000, 10_000) });
+      const slugId = !body.topicId && body.topicSlug ? (await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>())?.id : null;
+      const tid = body.topicId ? String(body.topicId) : slugId;
+      const brief = tid ? await briefFor(env.DB, tid) : null;
+      const news = brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
+      const edits = await tightenSuggestions(llm, { draft, recipients, maxLength: Math.min(Number(body.maxLength) || 10_000, 10_000), news });
       return Response.json({ draft, edits }, { headers });
     } catch {
       return Response.json({ draft, edits: [], error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });

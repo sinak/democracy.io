@@ -28,6 +28,11 @@ export default function Privacy() {
         Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. Notes and voice notes you type into
         "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
       </p>
+      <p>
+        To show what's happening in Congress on a topic, we research recent news with an AI model and a web search provider (Exa, through
+        OpenRouter). These searches use only a topic's name, such as "School counselor funding". Nothing you write is ever sent to a search
+        provider. The summaries are shared by everyone writing about that topic.
+      </p>
 
       <h2>Accounts (optional)</h2>
       <ul>

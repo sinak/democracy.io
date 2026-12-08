@@ -6,6 +6,7 @@ import { tagSpecificIssues } from "./issues.server";
 import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
 import { recordError } from "./feedback.server";
 import { getLegislatorData } from "./legislators.server";
+import { refreshTopicBriefs } from "./news.server";
 
 interface CronEnv {
   DB: D1Database;
@@ -19,6 +20,7 @@ interface CronEnv {
   TRIAGE_GITHUB_TOKEN?: string;
   TRIAGE_REPO?: string;
   SITE_URL?: string;
+  OPENROUTER_RESEARCH_MODEL?: string;
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -36,6 +38,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
   await runTriage(env);
+  // A few topics an hour, so every active topic's news is refreshed about once a day.
+  await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }
 

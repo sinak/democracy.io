@@ -18,6 +18,8 @@ export function WritingHelp(props: {
   subject: string;
   facts: string[];
   campaignLetter: string | null;
+  /** The topic the page already knows: a campaign's, or one chosen on a topic page. */
+  topicSlug?: string | null;
   onApply: (text: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
@@ -55,7 +57,39 @@ async function post<T>(body: unknown): Promise<T & { error?: string }> {
   return res.json();
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, onApply }: Parameters<typeof WritingHelp>[0]) {
+export interface NewsBrief {
+  name: string;
+  slug: string;
+  summary: string;
+  sources: Array<{ title: string; url: string }>;
+  generatedAt: string;
+}
+
+export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopicPage?: boolean }) {
+  const day = new Date(news.generatedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  const Heading = onTopicPage ? "h2" : "h4";
+  return (
+    <section aria-labelledby="news-h" className={`rounded-lg border border-line bg-sand p-3.5 ${onTopicPage ? "text-[15px]" : "text-sm"}`}>
+      <Heading id="news-h" className="font-semibold text-ink">
+        {onTopicPage ? "What's happening now" : <>What's happening now: <Link to={`/topics/${news.slug}`}>{news.name}</Link></>}
+      </Heading>
+      <p className="mt-1.5 leading-relaxed text-body">{news.summary}</p>
+      <ul className="mt-2 flex flex-col gap-1">
+        {news.sources.map((s) => (
+          <li key={s.url}>
+            <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="break-words">
+              {s.title}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[13px] text-muted">Summarized by AI from news searches on {day}. Check the sources before you rely on it.</p>
+    </section>
+  );
+}
+
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, onApply }: Parameters<typeof WritingHelp>[0]) {
   const hasDraft = draft.trim().length > 40 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
@@ -65,13 +99,17 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, on
   const [edits, setEdits] = useState<Array<Edit & { state: "open" | "accepted" | "rejected" }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [news, setNews] = useState<NewsBrief | null>(null);
+  const [topicId, setTopicId] = useState<string | null>(null);
 
   async function askQuestions() {
     setBusy(true);
     setError(null);
-    const r = await post<{ questions: string[] }>({ step: "questions", vent, recipients }).catch(() => null);
+    const r = await post<{ questions: string[]; news?: NewsBrief | null; topicId?: string | null }>({ step: "questions", vent, recipients, topicSlug }).catch(() => null);
     setBusy(false);
     if (!r || r.error) return setError(r?.error ?? "Something went wrong. Try again.");
+    setNews(r.news ?? null);
+    setTopicId(r.topicId ?? null);
     setQuestions(r.questions);
     setAnswers(r.questions.map(() => ""));
     setStage("questions");
@@ -87,6 +125,8 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, on
       answers: questions.map((q, i) => ({ question: q, answer: answers[i] ?? "" })),
       recipients,
       maxLength,
+      topicId,
+      topicSlug,
     }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
@@ -144,6 +184,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, on
       <div className="flex flex-col gap-3.5">
         <p className="text-[15px] font-semibold">A few questions</p>
         <p className="text-sm text-muted">Answer what you can, in a sentence or two. Skip any.</p>
+        {news && <NewsBox news={news} />}
         {questions.map((q, i) => (
           <label key={i} className="flex flex-col gap-1.5 text-sm text-body">
             {q}

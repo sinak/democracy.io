@@ -7,11 +7,13 @@ import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "./t
 import { recordError } from "./feedback.server";
 import { getLegislatorData } from "./legislators.server";
 import { refreshTopicBriefs } from "./news.server";
+import { checkAlerts } from "./alerts.server";
+import { senderAddress } from "./email-address";
 
 interface CronEnv {
   DB: D1Database;
   ADMIN_EMAIL?: string;
-  EMAIL?: { send(m: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
+  EMAIL?: { send(m: { to: string; from: string | { name: string; email: string }; subject: string; text: string }): Promise<unknown> };
   EMAIL_FROM?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_API_KEY?: string;
@@ -38,6 +40,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
   await runTriage(env);
+  // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
+  await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
   // Up to three topics an hour, each about once a day (about $0.03 each with search):
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
@@ -109,5 +113,5 @@ export async function sendWeeklyDigest(env: CronEnv) {
     "",
     ...(await feedbackDigest(env.DB, since).catch(() => [])),
   ];
-  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>", subject: "democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
+  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: senderAddress(env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>"), subject: "democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
 }

@@ -16,7 +16,8 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "legacy:dev": "concurrently -k -n backend,frontend -c blue,green \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
-    "db:migrate:local": "npm run db:migrate:local --workspace apps/web"
+    "db:migrate:local": "npm run db:migrate:local --workspace apps/web",
+    "form-check": "npm run check --workspace apps/form-check --"
   },
   "repository": {
     "type": "git",

@@ -21,6 +21,7 @@ export default [
   route("topics", "routes/topics-index.tsx"),
   route("topics/:slug", "routes/topic.tsx"),
   route("admin/issues", "routes/admin.issues.tsx"),
+  route("admin/feedback", "routes/admin.feedback.tsx"),
   // Accounts and profiles
   route("sign-in", "routes/sign-in.tsx"),
   route("auth/verify", "routes/auth.verify.tsx"),
@@ -29,6 +30,9 @@ export default [
   route("account/export", "routes/account.export.ts"),
   route("u/:handle", "routes/profile.tsx"),
   route("privacy", "routes/privacy.tsx"),
+  // Feedback and error tracking
+  route("feedback", "routes/feedback.tsx"),
+  route("api/errors", "routes/api.errors.ts"),
   route("terms", "routes/terms.tsx"),
   // SEO pages
   route("legislators", "routes/legislators-index.tsx"),

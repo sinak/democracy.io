@@ -23,6 +23,22 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  form-check:
+    # Browser tests for the contact-form checker (apps/form-check).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/form-check
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm run test:browser
+        working-directory: apps/form-check
+
   preview:
     # Uploads a preview version of apps/web to the staging Worker for each pull
     # request and comments its URL on the PR. Skips (and stays green) when the
@@ -217,6 +233,8 @@ jobs:
           SMARTY_AUTH_TOKEN: ${{ secrets.SMARTY_AUTH_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          TRIAGE_GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
+          TRIAGE_REPO: ${{ vars.TRIAGE_REPO }}
         run: |
           # Secrets the Worker already has are kept. The list is empty on the first deploy.
           existing=$(npx wrangler secret list --format json 2>/dev/null | jq -r '.[].name' 2>/dev/null || true)
@@ -236,7 +254,7 @@ jobs:
             fi
           done
 
-          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY ADMIN_EMAIL; do
+          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
             if [ -n "${!name}" ]; then
               add "$name" "${!name}"
               echo "Syncing $name from repo secrets"

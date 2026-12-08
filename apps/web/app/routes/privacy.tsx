@@ -44,6 +44,13 @@ export default function Privacy() {
       <h2>Campaigns</h2>
       <p>Organizers never see supporters' names, addresses or emails, unless a supporter ticks the box to receive the organizer's updates, in which case the organizer can email them through democracy.io.</p>
 
+      <h2>Feedback and error reports</h2>
+      <ul>
+        <li>When you send feedback we store what you wrote, the page you came from, your browser type (like "Safari on iOS"), and your email only if you give it for a reply. Feedback is deleted after a year.</li>
+        <li>An AI model, through OpenRouter (which doesn't store it or train on it), sorts feedback and rewrites it without personal details. We strip emails, phone numbers and addresses before it sees the text. Only the rewritten summary is shared with the people and AI tools that fix the site, in a private issue tracker. Your email is never shared.</li>
+        <li>When a page breaks, your browser sends us the error message and the page address. We strip emails, phone numbers, addresses and anything after "?" in links before storing it.</li>
+      </ul>
+
       <h2>Logs</h2>
       <p>Our server logs don't contain names, emails, phone numbers, street addresses or message text.</p>
 

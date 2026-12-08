@@ -1,0 +1,19 @@
+{
+  "name": "@dio/form-check",
+  "private": true,
+  "type": "module",
+  "description": "Checks contact-congress form YAMLs against the live office websites, without submitting anything.",
+  "bin": { "form-check": "src/cli.mjs" },
+  "scripts": {
+    "check": "node src/cli.mjs",
+    "test": "vitest run test/steps.test.mjs test/issues.test.mjs",
+    "test:browser": "vitest run test/browser.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.63.0",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

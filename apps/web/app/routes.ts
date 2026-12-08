@@ -13,6 +13,10 @@ export default [
   route("campaigns/new", "routes/campaigns-new.tsx"),
   route("c/:slug", "routes/campaign.tsx"),
   route("c/:slug/edit", "routes/campaign-edit.tsx"),
+  // Assistants (MCP)
+  route("mcp", "routes/mcp.ts"),
+  route("confirm", "routes/confirm.tsx"),
+  route("assistants", "routes/assistants.tsx"),
   // Topics
   route("topics", "routes/topics-index.tsx"),
   route("topics/:slug", "routes/topic.tsx"),

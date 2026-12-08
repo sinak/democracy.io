@@ -10,7 +10,6 @@ import {
   clientIp,
   districtLabel,
   formsFor,
-  greetingFor,
   legislatorsFor,
   lookupAddress,
   readAddress,
@@ -18,26 +17,17 @@ import {
   sessionSecret,
   signAddress,
 } from "~/lib/flow.server";
-import { countyChoice, messageMaxLength, prefixOptions, topicOptions } from "~/lib/potc.server";
-import { formatPhone, MAX_MESSAGE, sendMessages, validateSend, type CampaignRef } from "~/lib/send.server";
-import { suggestTopics } from "~/lib/topics.server";
+import { messageMaxLength, prefixOptions, topicOptions } from "~/lib/potc.server";
+import { formatPhone, MAX_MESSAGE, validateSend } from "~/lib/send.server";
+import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { hit } from "~/lib/rate-limit.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
-import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "~/lib/campaigns.server";
 import { honorific } from "~/lib/legislator-page";
 
 export function meta() {
   return [{ title: "Write your message · democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
-async function loadCampaign(slug: string | null) {
-  if (!slug) return null;
-  const c = await getCampaignBySlug(env.DB, slug);
-  if (!c || !isJoinable(c)) return null;
-  const v = await currentVersion(env.DB, c);
-  if (!v) return null;
-  return { campaign: c, version: v };
-}
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
@@ -127,7 +117,7 @@ export async function action({ request }: Route.ActionArgs) {
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
   const chosen = new Set(form.getAll("to").map(String));
-  const picked = legislators.filter((l) => chosen.has(l.bioguideId));
+  const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
 
   // A campaign letter is the campaign's text plus, optionally, the person's own story.
   let message = s("message").replace(/\r\n/g, "\n");
@@ -157,62 +147,22 @@ export async function action({ request }: Route.ActionArgs) {
   ]);
   if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
 
-  // Topics: use what the person picked, otherwise suggest one per office.
-  const { forms } = await formsFor(picked.map((l) => l.bioguideId));
-  const areas = (await env.DB.prepare("SELECT id, name FROM issues WHERE kind = 'policy_area'").all<{ id: string; name: string }>()).results;
-  const campaignArea = joined?.campaign.issue_id ? areas.find((a) => a.id === joined.campaign.issue_id)?.name : undefined;
-  const suggestion = await suggestTopics(
-    { baseUrl: env.OPENROUTER_BASE_URL, apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL },
-    `${campaignArea ? `${campaignArea}\n` : ""}${subject}\n\n${message}`,
-    forms.map((f) => ({ bioguideId: f.bioguideId, options: topicOptions(f) })),
-    areas.map((a) => a.name),
-  );
-  const issueId = joined?.campaign.issue_id ?? areas.find((a) => a.name === suggestion.policyArea)?.id ?? null;
   const user = await getUser(env.DB, request);
-
-  const campaignRef: CampaignRef | null = joined
-    ? {
-        campaignId: joined.campaign.id,
-        letterVersionId: joined.version.id,
-        cwcCampaignUuid: joined.version.cwc_campaign_uuid,
-        tag: `democracy.io-c-${joined.campaign.slug}`.slice(0, 64),
-        orgName: joined.campaign.organization_name ?? undefined,
-        orgUrl: joined.campaign.organization_url ?? undefined,
-      }
-    : null;
-
-  const isPublic = Boolean(joined?.campaign.show_public_letters) && form.get("public") === "on";
-  const outcomes = await sendMessages(
-    {
-      address,
-      sender: { ...sender, county: countyChoice(forms, sender.county ?? address.county) },
-      subject,
-      message,
-      recipients: picked.map((l) => {
-        const chosenTopic = s(`topic_${l.bioguideId}`);
-        const opts = topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!);
-        const topic = opts.some((o) => o.value === chosenTopic) ? chosenTopic : suggestion.perOffice[l.bioguideId];
-        return { bioguideId: l.bioguideId, recipientName: recipientName(l), greeting: greetingFor(l), topic };
-      }),
-      campaign: campaignRef,
-      userId: user?.id ?? null,
-      issueId,
-      isPublic,
-      publicSignature: isPublic ? `${sender.firstName}, ${address.components.stateName ?? address.state}` : null,
-      endpoint: joined ? "/write?c" : "/write",
-      requestIpHash: ip,
-    },
-    {
-      db: env.DB,
-      relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
-      queue: env.DELIVERY_QUEUE as never,
-      defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
-    },
-  );
-
-  if (joined && joined.campaign.ask_for_updates && form.get("followUpdates") === "on") {
-    await followCampaign(env.DB, joined.campaign.id, sender.email);
-  }
+  const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
+  const outcomes = await deliver({
+    address,
+    picked,
+    sender,
+    subject,
+    message,
+    joined,
+    chosenTopics,
+    userId: user?.id ?? null,
+    wantsPublic: form.get("public") === "on",
+    followUpdates: form.get("followUpdates") === "on",
+    endpoint: joined ? "/write?c" : "/write",
+    ipHash: ip,
+  });
 
   if (user && form.get("saveDetails") === "on") {
     await env.DB.prepare(

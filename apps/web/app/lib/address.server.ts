@@ -57,9 +57,13 @@ export async function verifyAddress(
   if (input.city) url.searchParams.set("city", input.city);
   url.searchParams.set("zipcode", input.zip);
   url.searchParams.set("candidates", "5");
-  url.searchParams.set("match", "enhanced");
+  // No match=enhanced: it needs a Smarty plan we don't have, and Smarty answers 402.
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new AddressError(`Address lookup failed (${res.status}).`);
+  if (!res.ok) {
+    // Status only: the URL carries the credentials and the person's address.
+    console.error(`Smarty address lookup failed with HTTP ${res.status}`);
+    throw new AddressError(`Address lookup failed (${res.status}).`);
+  }
   const data = (await res.json()) as SmartyCandidate[];
   return data.map(fromSmarty).filter((a): a is VerifiedAddress => a !== null);
 }

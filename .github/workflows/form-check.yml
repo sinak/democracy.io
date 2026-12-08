@@ -1,0 +1,116 @@
+name: Form check
+
+# Opens every current senator's contact form (from unitedstates/contact-congress,
+# which Phantom of the Capitol uses to deliver messages) in a headless browser
+# and checks the YAML still matches the page: selectors, option lists, and no
+# new required fields. Nothing is ever submitted. Broken forms are filed as
+# issues in the private triage repo for the AI fixer. See docs/feedback-loop.md.
+#
+# Scheduled and manually started workflows only run from the default branch
+# (master), so this file lives there too and checks out the checker's code from
+# the revamp branch (TOOL_REF) until the revamp is merged.
+
+on:
+  schedule:
+    - cron: "41 13 * * *"
+  workflow_dispatch:
+    inputs:
+      members:
+        description: 'Bioguide ids, comma-separated, or "senate" for every current senator'
+        default: senate
+      cc_repo:
+        description: contact-congress repository to read YAMLs from
+        default: unitedstates/contact-congress
+      cc_ref:
+        description: Branch or commit of that repository (to check a proposed fix)
+        default: master
+      tool_ref:
+        description: Branch of this repository that has apps/form-check
+        default: revamp
+      file_issues:
+        description: File results as issues in the triage repo
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: form-check-${{ github.event.inputs.cc_repo || 'cc' }}-${{ github.event.inputs.cc_ref || 'master' }}-${{ github.event.inputs.members || 'senate' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Visits outside websites, so it gets no secrets.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MEMBERS: ${{ github.event.inputs.members || 'senate' }}
+      CC_REPO: ${{ github.event.inputs.cc_repo || 'unitedstates/contact-congress' }}
+      CC_REF: ${{ github.event.inputs.cc_ref || 'master' }}
+      TOOL_REF: ${{ github.event.inputs.tool_ref || 'revamp' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TOOL_REF }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CC_REPO }}
+          ref: ${{ env.CC_REF }}
+          path: contact-congress
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/form-check
+      # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs; allow them so the sandbox stays on.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Check forms (nothing is submitted)
+        working-directory: apps/form-check
+        run: |
+          mkdir -p "$RUNNER_TEMP/form-check-artifacts"
+          node src/cli.mjs --repo "$GITHUB_WORKSPACE/contact-congress" --members "$MEMBERS" \
+            --out "$RUNNER_TEMP/form-check-artifacts/report.json" --artifacts "$RUNNER_TEMP/form-check-artifacts"
+          echo "Checked ${CC_REPO}@$(git -C "$GITHUB_WORKSPACE/contact-congress" rev-parse --short HEAD) (${CC_REF}), members: ${MEMBERS}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: form-check-artifacts
+          path: ${{ runner.temp }}/form-check-artifacts
+          retention-days: 14
+
+  file-issues:
+    # Files results with the triage token, using the checker code from the
+    # default branches only and only for checks of the real contact-congress.
+    needs: check
+    if: >-
+      (github.event_name == 'schedule' || github.event.inputs.file_issues == 'true') &&
+      (github.event.inputs.cc_repo || 'unitedstates/contact-congress') == 'unitedstates/contact-congress' &&
+      (github.event.inputs.cc_ref || 'master') == 'master' &&
+      contains(fromJSON('["revamp","master"]'), github.event.inputs.tool_ref || 'revamp')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tool_ref || 'revamp' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: form-check-artifacts
+          path: ${{ runner.temp }}/form-check-artifacts
+      - name: File issues
+        working-directory: apps/form-check
+        env:
+          TRIAGE_GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
+          TRIAGE_REPO: ${{ vars.TRIAGE_REPO }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node src/file-issues.mjs "$RUNNER_TEMP/form-check-artifacts/report.json"

@@ -123,30 +123,35 @@ export async function researchTopic(
   return { summary, sources, model };
 }
 
-/** Topics people are writing about lately, oldest brief first, that need a fresh one. */
+/** Every policy area, plus specific issues people are writing about lately, oldest brief first. */
 async function topicsToRefresh(db: D1Database, limit: number, now: Date) {
   const since = new Date(now.getTime() - 14 * 86400_000).toISOString();
   const stale = new Date(now.getTime() - REFRESH_AFTER_HOURS * 3600_000).toISOString();
   const { results } = await db
     .prepare(
-      `SELECT i.id, i.name, a.name AS area FROM issues i
-       LEFT JOIN issues a ON a.id = i.policy_area_id
-       LEFT JOIN topic_briefs b ON b.issue_id = i.id
-       WHERE i.status = 'active'
-         AND (b.generated_at IS NULL OR b.generated_at < ?)
-         AND (i.id IN (SELECT issue_id FROM message_topics WHERE submitted_at >= ?)
-              OR i.id IN (SELECT policy_area_id FROM message_topics WHERE submitted_at >= ?)
-              OR i.id IN (SELECT issue_id FROM campaigns WHERE status = 'published' AND issue_id IS NOT NULL))
-       ORDER BY b.generated_at IS NOT NULL, b.generated_at
+      `SELECT id, name, area FROM (
+         SELECT i.id, i.name, a.name AS area, b.generated_at,
+                (i.id IN (SELECT issue_id FROM message_topics WHERE submitted_at >= ?)
+                 OR i.id IN (SELECT policy_area_id FROM message_topics WHERE submitted_at >= ?)
+                 OR i.id IN (SELECT issue_id FROM campaigns WHERE status = 'published' AND issue_id IS NOT NULL)) AS busy,
+                i.kind
+         FROM issues i
+         LEFT JOIN issues a ON a.id = i.policy_area_id
+         LEFT JOIN topic_briefs b ON b.issue_id = i.id
+         WHERE i.status = 'active' AND (b.generated_at IS NULL OR b.generated_at < ?)
+       )
+       WHERE busy OR kind = 'policy_area'
+       -- Topics people are writing about first, then ones never researched, then the stalest.
+       ORDER BY busy DESC, generated_at IS NOT NULL, generated_at
        LIMIT ?`,
     )
-    .bind(stale, since, since, limit)
+    .bind(since, since, stale, limit)
     .all<{ id: string; name: string; area: string | null }>();
   return results;
 }
 
 /** Hourly job: refreshes a few briefs at a time so no run takes long. */
-export async function refreshTopicBriefs(db: D1Database, cfg: ResearchConfig, { limit = 2, now = new Date(), fetchImpl }: { limit?: number; now?: Date; fetchImpl?: typeof fetch } = {}) {
+export async function refreshTopicBriefs(db: D1Database, cfg: ResearchConfig, { limit = 3, now = new Date(), fetchImpl }: { limit?: number; now?: Date; fetchImpl?: typeof fetch } = {}) {
   if (!cfg.apiKey) return 0;
   let done = 0;
   for (const t of await topicsToRefresh(db, limit, now)) {

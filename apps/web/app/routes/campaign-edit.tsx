@@ -54,13 +54,9 @@ export async function action({ params, request }: Route.ActionArgs) {
     await setStatus(env.DB, c, "archived");
     throw redirect(`/c/${c.slug}`);
   }
-  if (intent === "republish") {
-    await setStatus(env.DB, c, "published");
-    await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, "publish");
-    throw redirect(`/c/${c.slug}`);
-  }
   const input = parseCampaignForm(form);
-  const publishing = intent === "publish" || c.status === "published";
+  // "republish" reopens an ended campaign with what's on screen, so it's validated like a publish.
+  const publishing = intent === "publish" || intent === "republish" || c.status === "published";
   const errors = validateCampaign(input, { publishing });
   if (errors.length) return data({ errors, values: inputToFormValues(input) }, { status: 400 });
 
@@ -68,7 +64,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   const chosen = String(form.get("changeKind") ?? "");
   const kind = chosen === "major" || chosen === "minor" ? chosen : cur ? suggestChangeKind(cur.letter_text, input.letter, cur.subject, input.subject) : "minor";
   await updateCampaign(env.DB, c, input, kind);
-  if (intent === "publish") await setStatus(env.DB, c, "published");
+  if (intent === "publish" || (intent === "republish" && c.status === "archived")) await setStatus(env.DB, c, "published");
   const fresh = await getCampaignBySlug(env.DB, c.slug);
   if (fresh?.status === "published" && fresh.moderation_status === "pending") {
     await moderate(env.DB, llmFromEnv(env), { type: "campaign", id: c.id, text: await campaignModerationTextFor(env.DB, c.id) }, intent === "save" ? "edit" : "publish");
@@ -95,9 +91,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
             </Form>
           )}
           {d.status === "archived" && (
-            <Form method="post">
-              <button name="intent" value="republish" className={buttonOutline} formNoValidate>Reopen campaign</button>
-            </Form>
+            <p className="max-w-xs text-sm text-muted">This campaign has ended. Make any changes below, then choose "Save and reopen" to take letters again.</p>
           )}
         </div>
         <CampaignForm
@@ -106,6 +100,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           errors={actionData?.errors}
           busy={nav.state === "submitting"}
           mode={d.status === "draft" ? "edit-draft" : "edit-published"}
+          archived={d.status === "archived"}
           versionNote={d.version}
           original={d.status === "draft" ? null : d.original}
         />

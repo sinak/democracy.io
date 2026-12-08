@@ -43,6 +43,7 @@ export function CampaignForm({
   mode,
   versionNote,
   original,
+  archived = false,
 }: {
   values: CampaignFormValues;
   issues: Array<{ id: string; name: string }>;
@@ -51,6 +52,8 @@ export function CampaignForm({
   mode: "create" | "edit-draft" | "edit-published";
   versionNote?: { number: number } | null;
   original?: { subject: string; letter: string } | null;
+  /** An ended campaign: offer to reopen it with whatever is on screen. */
+  archived?: boolean;
 }) {
   const [title, setTitle] = useState(values.title);
   const [letter, setLetter] = useState(values.letter);
@@ -149,7 +152,12 @@ export function CampaignForm({
         </fieldset>
 
         <div className="flex flex-wrap items-center gap-3">
-          {mode === "edit-published" ? (
+          {mode === "edit-published" && archived ? (
+            <>
+              <button name="intent" value="republish" className={buttonPrimary} disabled={busy}>Save and reopen</button>
+              <button name="intent" value="save" className={buttonOutline} disabled={busy}>Save, keep it ended</button>
+            </>
+          ) : mode === "edit-published" ? (
             <button name="intent" value="save" className={buttonPrimary} disabled={busy}>Save changes</button>
           ) : (
             <>

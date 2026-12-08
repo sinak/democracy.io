@@ -8,11 +8,28 @@ export interface LlmConfig {
 
 export class LlmUnavailableError extends Error {}
 
-export async function chatJson<T>(
+type ChatOptions = { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch };
+
+/**
+ * Asks for a JSON answer. A malformed or cut-off answer is retried once, since
+ * models occasionally return one; a second failure is the caller's to handle.
+ */
+export async function chatJson<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions = {}): Promise<T> {
+  try {
+    return await chatJsonOnce<T>(cfg, system, user, opts);
+  } catch (e) {
+    if (e instanceof InvalidJsonError) return chatJsonOnce<T>(cfg, system, user, opts);
+    throw e;
+  }
+}
+
+class InvalidJsonError extends LlmUnavailableError {}
+
+async function chatJsonOnce<T>(
   cfg: LlmConfig,
   system: string,
   user: unknown,
-  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch }: { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch } = {},
+  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch }: ChatOptions,
 ): Promise<T> {
   if (!cfg.apiKey) throw new LlmUnavailableError("AI is not configured.");
   const res = await fetchImpl(`${(cfg.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/$/, "")}/chat/completions`, {
@@ -30,7 +47,10 @@ export async function chatJson<T>(
         { role: "user", content: typeof user === "string" ? user : JSON.stringify(user) },
       ],
       response_format: { type: "json_object" },
-      max_tokens: maxTokens,
+      // Interactive tasks are short: keep a reasoning model's hidden thinking small so it
+      // doesn't use up the token budget (a cut-off answer is invalid JSON) or add seconds.
+      reasoning: { effort: "low" },
+      max_tokens: maxTokens + 1000,
       temperature,
       // Only route to providers that don't store or train on prompts (privacy policy promise).
       provider: { data_collection: "deny" },
@@ -45,8 +65,8 @@ export async function chatJson<T>(
   const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
   try {
-    return JSON.parse(cleaned) as T;
+    return JSON.parse(cleaned.slice(cleaned.indexOf("{"), cleaned.lastIndexOf("}") + 1)) as T;
   } catch {
-    throw new LlmUnavailableError("AI returned invalid JSON.");
+    throw new InvalidJsonError("AI returned invalid JSON.");
   }
 }

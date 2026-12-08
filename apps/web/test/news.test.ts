@@ -61,11 +61,13 @@ describe("topic briefs", () => {
   it("refreshes topics people write about, and serves only fresh briefs", async () => {
     await insertSubmission(db, { issue_id: "pa-health", submitted_at: "2026-12-07T00:00:00.000Z" });
     const fetchImpl = responsesReply({ summary: "Senate hearing on drug prices Dec 10.", sources: [{ title: "S", url: "https://www.senate.gov/x" }] }, ["https://www.senate.gov/x"]);
-    expect(await refreshTopicBriefs(db, { apiKey: "k" }, { now: NOW, fetchImpl })).toBe(1);
-    // Fresh now, so the next run leaves it alone.
-    expect(await refreshTopicBriefs(db, { apiKey: "k" }, { now: NOW, fetchImpl })).toBe(0);
+    // The topic people are writing about goes first.
+    expect(await refreshTopicBriefs(db, { apiKey: "k" }, { now: NOW, fetchImpl, limit: 1 })).toBe(1);
     expect((await briefFor(db, "pa-health", NOW))?.summary).toMatch(/drug prices/);
-    expect(await currentBriefs(db, { now: NOW })).toHaveLength(1);
+    // Then every other policy area, a few per run, each once a day.
+    expect(await refreshTopicBriefs(db, { apiKey: "k" }, { now: NOW, fetchImpl, limit: 100 })).toBeGreaterThan(20);
+    expect(await refreshTopicBriefs(db, { apiKey: "k" }, { now: NOW, fetchImpl, limit: 100 })).toBe(0);
+    expect((await currentBriefs(db, { now: NOW, limit: 100 })).length).toBeGreaterThan(20);
     expect(await briefFor(db, "pa-health", new Date(NOW.getTime() + 5 * 86400_000))).toBeNull();
   });
 });
@@ -78,5 +80,18 @@ describe("groundingQuestions with news", () => {
     const qs = ["How does it affect you?", "Do you want them to support H.R. 5?"];
     expect((await groundingQuestions({ apiKey: "k" }, { vent: "drug prices", recipients: [], news }, reply({ questions: qs, topicId: "pa-health" }))).topicId).toBe("pa-health");
     expect((await groundingQuestions({ apiKey: "k" }, { vent: "drug prices", recipients: [], news }, reply({ questions: qs, topicId: "nope" }))).topicId).toBeNull();
+  });
+});
+
+describe("chatJson", () => {
+  it("retries once when the model returns malformed JSON", async () => {
+    const { chatJson } = await import("../app/lib/openrouter.server");
+    let calls = 0;
+    const f = (async () => {
+      calls++;
+      return Response.json({ choices: [{ message: { content: calls === 1 ? '{"edits": [' : '{"ok": true}' } }] });
+    }) as unknown as typeof fetch;
+    expect(await chatJson<{ ok: boolean }>({ apiKey: "k" }, "s", "u", { fetchImpl: f })).toEqual({ ok: true });
+    expect(calls).toBe(2);
   });
 });

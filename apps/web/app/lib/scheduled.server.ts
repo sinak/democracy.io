@@ -38,7 +38,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
   await runTriage(env);
-  // Two topics an hour (about $0.03 each with search), so up to 48 topics stay fresh daily.
+  // Up to three topics an hour, each about once a day (about $0.03 each with search):
+  // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }

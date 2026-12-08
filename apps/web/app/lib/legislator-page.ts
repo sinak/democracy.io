@@ -1,0 +1,99 @@
+// Pure helpers for the public legislator pages: titles, descriptions and FAQ copy.
+import type { Legislator } from "@dio/core";
+import { stateByCode } from "@dio/core";
+
+export function honorific(l: Legislator): string {
+  if (l.chamber === "senate") return "Senator";
+  const state = stateByCode(l.state);
+  if (state?.delegateOnly) return l.state === "PR" ? "Resident Commissioner" : "Delegate";
+  return "Representative";
+}
+
+export function shortTitle(l: Legislator): string {
+  return `${l.chamber === "senate" ? "Sen." : state(l)?.delegateOnly ? "Del." : "Rep."} ${l.lastName}`;
+}
+
+function state(l: Legislator) {
+  return stateByCode(l.state);
+}
+
+export function stateName(l: Legislator): string {
+  return state(l)?.name ?? l.state;
+}
+
+/** "California's 40th district", "Wyoming at large" or "California" for senators. */
+export function seatLabel(l: Legislator): string {
+  const name = stateName(l);
+  if (l.chamber === "senate") return name;
+  if (!l.district) return `${name} at large`;
+  return `${name}'s ${ordinal(l.district)} district`;
+}
+
+export function ordinal(n: number): string {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+export function displayName(l: Legislator): string {
+  return `${l.firstName} ${l.lastName}`;
+}
+
+export function pageTitle(l: Legislator): string {
+  return `Contact ${honorific(l)} ${displayName(l)}: email, phone and offices`;
+}
+
+export function metaDescription(l: Legislator): string {
+  const who = `${honorific(l)} ${displayName(l)}`;
+  return `Write to ${who} (${seatLabel(l)}) in two minutes. democracy.io fills in the official contact form for you. Free, nonpartisan, no mailing lists. Office addresses and phone numbers included.`;
+}
+
+export function roleLine(l: Legislator): string {
+  const role =
+    l.chamber === "senate"
+      ? `U.S. Senator for ${stateName(l)}`
+      : `U.S. ${honorific(l)} for ${seatLabel(l)}`;
+  const parts = [role];
+  if (l.party) parts.push(l.party);
+  parts.push(`In office since ${new Date(l.servingSince + "T00:00:00Z").getUTCFullYear()}`);
+  return parts.join(" · ");
+}
+
+export interface Faq {
+  q: string;
+  a: string;
+}
+
+export function faqFor(l: Legislator): Faq[] {
+  const who = `${honorific(l)} ${l.lastName}`;
+  const site = l.website ? l.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : null;
+  const where = l.chamber === "senate" ? stateName(l) : seatLabel(l);
+  const faq: Faq[] = [
+    {
+      q: `What is ${who}'s email address?`,
+      a: `Members of Congress don't publish a plain email address. Messages go through the official contact form${site ? ` on ${site}` : ""}, which is what democracy.io fills in for you.`,
+    },
+    {
+      q: l.chamber === "senate" ? `Do I have to live in ${stateName(l)}?` : `Do I have to live in ${where}?`,
+      a:
+        l.chamber === "senate"
+          ? `Yes. Senate offices only accept messages from constituents, so your address must be in ${stateName(l)}.`
+          : `Yes. House offices only accept messages from people in their district. Enter your address and we'll find your representative.`,
+    },
+    {
+      q: `Will ${who}'s office read my message?`,
+      a: "Offices log and tally constituent messages by topic, and staff read them. Personal stories in your own words tend to get more attention than form letters.",
+    },
+  ];
+  if (l.phone) {
+    faq.push({
+      q: `What is ${who}'s phone number?`,
+      a: `The Washington, DC office number is ${l.phone}. Local office numbers are listed on this page.`,
+    });
+  }
+  faq.push({
+    q: "Is democracy.io free?",
+    a: "Yes. It's free and nonpartisan, and we never sell your information or add you to mailing lists.",
+  });
+  return faq;
+}

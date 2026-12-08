@@ -3,6 +3,7 @@
 // and backend/src/dio/legislator-search.ts on master.
 
 export const LEGISLATORS_JSON_URL = 'https://unitedstates.github.io/congress-legislators/legislators-current.json';
+export const DISTRICT_OFFICES_JSON_URL = 'https://unitedstates.github.io/congress-legislators/legislators-district-offices.json';
 
 export interface Legislator {
   bioguideId: string;
@@ -21,6 +22,16 @@ export interface Legislator {
   contactUrl?: string;
   phone?: string;
   officeAddress?: string;
+  /** Official website, e.g. https://www.schiff.senate.gov. */
+  website?: string;
+  /** Start of the person's first term in their current chamber (YYYY-MM-DD). */
+  servingSince: string;
+}
+
+export interface Office {
+  city: string;
+  address: string;
+  phone?: string;
 }
 
 interface RawTerm {
@@ -34,6 +45,11 @@ interface RawTerm {
   contact_form?: string;
   phone?: string;
   address?: string;
+}
+
+export interface RawDistrictOffices {
+  id: { bioguide: string };
+  offices: Array<{ city?: string; state?: string; address?: string; suite?: string; zip?: string; phone?: string }>;
 }
 
 interface RawLegislator {
@@ -75,28 +91,71 @@ export function mapLegislator(raw: RawLegislator, now: Date): Legislator | null 
     contactUrl: term.contact_form ?? term.url,
     phone: term.phone,
     officeAddress: term.address,
+    website: term.url,
+    servingSince: servingSince(raw.terms, term),
   };
 }
+
+/** Start of the unbroken run of same-chamber terms that ends with `current`. */
+function servingSince(terms: RawTerm[], current: RawTerm): string {
+  const sameChamber = terms.filter((t) => t.type === current.type).sort((a, b) => a.start.localeCompare(b.start));
+  let i = sameChamber.indexOf(current);
+  // Terms are contiguous when one ends on or after the day the next starts (a gap of a few days is normal).
+  const GAP_MS = 31 * 24 * 3600 * 1000;
+  while (i > 0 && new Date(sameChamber[i].start).getTime() - new Date(sameChamber[i - 1].end).getTime() <= GAP_MS) i--;
+  return sameChamber[i]?.start ?? current.start;
+}
+
+/** Washington office first, then district offices as listed in the dataset. */
+export function officesFor(legislator: Legislator, district: RawDistrictOffices | undefined): Office[] {
+  const offices: Office[] = [];
+  if (legislator.officeAddress) {
+    offices.push({ city: 'Washington, DC', address: legislator.officeAddress, phone: legislator.phone });
+  }
+  for (const o of district?.offices ?? []) {
+    if (!o.city || !o.address) continue;
+    const street = o.suite ? `${o.address}, ${o.suite}` : o.address;
+    offices.push({ city: o.city, address: `${street}, ${o.city}, ${o.state ?? legislator.state} ${o.zip ?? ''}`.trim(), phone: o.phone });
+  }
+  return offices;
+}
+
+/** Public page path, e.g. /senator/adam-schiff or /representative/young-kim. */
+export function legislatorPath(l: Pick<Legislator, 'chamber' | 'slug'>): string {
+  return `/${l.chamber === 'senate' ? 'senator' : 'representative'}/${l.slug}`;
+}
+
+/** Official portrait (public domain) from the unitedstates/images project. */
+export function legislatorPhotoUrl(bioguideId: string): string {
+  return `https://unitedstates.github.io/images/congress/225x275/${bioguideId}.jpg`;
+}
+
 
 export class LegislatorIndex {
   private readonly byState = new Map<string, Legislator[]>();
   private readonly byId = new Map<string, Legislator>();
   private readonly bySlug = new Map<string, Legislator>();
 
+  /** Every current member, with collision-free slugs. */
   readonly all: Legislator[];
 
-  constructor(all: Legislator[]) {
-    this.all = all;
-    for (const l of all) {
+  constructor(members: Legislator[]) {
+    this.all = [];
+    for (const m of members) {
+      // Two members can share a name; the second gets the state appended.
+      const slug = this.bySlug.has(m.slug) ? `${m.slug}-${m.state.toLowerCase()}` : m.slug;
+      const l = slug === m.slug ? m : { ...m, slug };
+      this.all.push(l);
+      this.bySlug.set(slug, l);
+      this.byId.set(l.bioguideId, l);
       const list = this.byState.get(l.state) ?? [];
       list.push(l);
       this.byState.set(l.state, list);
-      this.byId.set(l.bioguideId, l);
-      // Two members can share a name; the second gets the state appended.
-      const slug = this.bySlug.has(l.slug) ? `${l.slug}-${l.state.toLowerCase()}` : l.slug;
-      this.bySlug.set(slug, { ...l, slug });
-      if (slug !== l.slug) this.byId.set(l.bioguideId, { ...l, slug });
     }
+  }
+
+  inState(state: string): Legislator[] {
+    return this.byState.get(state.toUpperCase()) ?? [];
   }
 
   static fromRaw(raw: RawLegislator[], now: Date = new Date()): LegislatorIndex {

@@ -1,0 +1,110 @@
+import { data, Link } from "react-router";
+import { legislatorPath, legislatorPhotoUrl, stateBySlug, type Legislator } from "@dio/core";
+import type { Route } from "./+types/legislators-state";
+import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { displayName, honorific, seatLabel } from "~/lib/legislator-page";
+
+export async function loader({ params }: Route.LoaderArgs) {
+  const state = stateBySlug(params.state);
+  if (!state) throw data(null, { status: 404 });
+  const { index } = await getLegislatorData();
+  const members = index.inState(state.code);
+  const senators = members.filter((m) => m.chamber === "senate").sort((a, b) => a.lastName.localeCompare(b.lastName));
+  const house = members.filter((m) => m.chamber === "house").sort((a, b) => (a.district ?? 0) - (b.district ?? 0));
+  return data(
+    { state, senators, house },
+    { headers: { "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" } },
+  );
+}
+
+export function headers({ loaderHeaders }: Route.HeadersArgs) {
+  return loaderHeaders;
+}
+
+export function meta({ loaderData: data }: Route.MetaArgs) {
+  if (!data) return [{ title: "State not found · democracy.io" }];
+  const { state } = data;
+  return [
+    { title: `Contact ${state.name}'s members of Congress · democracy.io` },
+    {
+      name: "description",
+      content: state.delegateOnly
+        ? `Contact ${state.name}'s delegate to Congress. Phone numbers, offices and a contact form that fills itself in.`
+        : `Contact ${state.name}'s two U.S. senators and ${data.house.length} representatives. Phone numbers, offices and a contact form that fills itself in.`,
+    },
+    { tagName: "link", rel: "canonical", href: `${SITE_URL}/legislators/${state.slug}` },
+  ];
+}
+
+function MemberCard({ m }: { m: Legislator }) {
+  return (
+    <li>
+      <Link
+        to={legislatorPath(m)}
+        className="flex items-center gap-4 rounded-xl border border-line p-3 text-ink no-underline hover:border-field hover:bg-sand"
+      >
+        <img
+          src={legislatorPhotoUrl(m.bioguideId)}
+          alt=""
+          width={48}
+          height={58}
+          loading="lazy"
+          className="h-[58px] w-12 shrink-0 rounded-md bg-sand-2 object-cover"
+        />
+        <span className="flex min-w-0 flex-col">
+          <span className="font-semibold">
+            {honorific(m)} {displayName(m)}
+          </span>
+          <span className="text-sm text-muted">
+            {m.chamber === "house" ? seatLabel(m).replace(/^.*'s /, "") : "Senate"}
+            {m.party ? ` · ${m.party}` : ""}
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+export default function StatePage({ loaderData }: Route.ComponentProps) {
+  const { state, senators, house } = loaderData;
+  return (
+    <div className="min-h-screen font-sans">
+      <SiteHeader>
+        <Breadcrumbs items={[{ label: "Legislators", to: "/legislators" }, { label: state.name }]} />
+      </SiteHeader>
+      <main className="mx-auto flex max-w-[1180px] flex-col gap-8 px-6 pt-10 pb-18">
+        <div>
+          <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">
+            Contact {state.name}'s members of Congress
+          </h1>
+          <p className="mt-3 max-w-2xl text-lg text-body">
+            Not sure which district you're in? <Link to="/">Enter your address</Link> and we'll find your representative
+            {state.delegateOnly ? "" : " and senators"}.
+          </p>
+        </div>
+        {senators.length > 0 && (
+          <section aria-labelledby="sen-h">
+            <h2 id="sen-h" className="font-display text-[26px] font-semibold">Senators</h2>
+            <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
+              {senators.map((m) => <MemberCard key={m.bioguideId} m={m} />)}
+            </ul>
+          </section>
+        )}
+        <section aria-labelledby="house-h">
+          <h2 id="house-h" className="font-display text-[26px] font-semibold">
+            {state.delegateOnly ? "Delegate" : "House of Representatives"}
+          </h2>
+          {house.length > 0 ? (
+            <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
+              {house.map((m) => <MemberCard key={m.bioguideId} m={m} />)}
+            </ul>
+          ) : (
+            <p className="mt-3 text-body">No current members found. The seat may be vacant.</p>
+          )}
+        </section>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}

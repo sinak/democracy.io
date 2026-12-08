@@ -1,0 +1,41 @@
+# apps/web configuration
+
+Plain settings live in `apps/web/wrangler.jsonc` under `vars` (and `env.staging.vars`).
+Secrets are set per environment with `wrangler secret put NAME` (add `--env staging`
+for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never commit it.
+
+## Secrets
+
+| Name | What it is |
+| - | - |
+| `RELAY_SECRET` | Shared HMAC secret with `apps/relay`. At least 32 characters. Must match the relay's `RELAY_SECRET`. |
+| `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN` | Smarty US Street API credentials, for address verification and the congressional district. |
+| `OPENROUTER_API_KEY` | OpenRouter key for topic suggestions, the "Find your words" editor, issue tagging and moderation. Without it these fall back (keywords) or switch off. |
+| `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. At least 32 random characters. Rotating it signs everyone out and voids in-flight tokens. |
+| `IP_SALT` | Salt for hashing IP addresses before they're used for rate limits. IPs are never stored raw. |
+| `ADMIN_EMAIL` | Comma-separated emails that can open `/admin/issues` and receive the weekly moderation digest. Not secret, but kept out of the public repo. |
+
+## Variables (wrangler.jsonc)
+
+| Name | Default | Notes |
+| - | - | - |
+| `SITE_URL` | `https://democracy.io` | Used in emails, canonical links and the MCP address shown on `/assistants`. |
+| `RELAY_URL` | `https://relay.democracy.io` | The fixed-IP relay in front of Phantom. |
+| `EMAIL_FROM` | `democracy.io <hello@democracy.io>` | Must be a verified sender on the Cloudflare Email Sending domain. |
+| `OPENROUTER_MODEL` | `google/gemma-4-31b-it` | Everyday model: topics, editor, issue tagging, first-pass moderation. |
+| `OPENROUTER_STRONG_MODEL` | `anthropic/claude-sonnet-5.5` | Moderation appeals. |
+| `CAMPAIGN_TAG` | `democracy.io` | Tag sent to Phantom on non-campaign messages. |
+| `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
+| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
+
+## Bindings
+
+- `DB`: D1. Apply migrations with `npx wrangler d1 migrations apply DB --remote` (add `--env staging`).
+- `DELIVERY_QUEUE`: Cloudflare Queue `democracy-io-delivery` with a dead-letter queue. Holds deliveries while the relay is down.
+- `EMAIL`: Cloudflare Email Sending, for sign-in links, message copies, MCP confirmations and the digest.
+- Crons: hourly (cleanup, moderating public letters, tagging messages with specific issues) and Mondays 14:00 UTC (weekly digest; production only).
+
+## Public endpoints worth knowing
+
+- `/mcp`: the remote MCP server (no auth). Rate limits: 300 requests per IP per hour; message preparation 20 per IP per hour, 3 per email per hour and 10 per email per day. Every prepared message needs the person's click on an emailed link.
+- `/admin/issues`: review AI-suggested issues. Only `ADMIN_EMAIL` accounts; everyone else gets a 404.

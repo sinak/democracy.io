@@ -96,7 +96,11 @@ createServer(async (req, res) => {
     const user = JSON.parse(req.messages[1].content);
     let content;
     if (system.includes("ask 2 or 3")) {
-      content = { questions: ["How does this affect you or your family?", "What exactly do you want them to do?", "What compromise could you accept?"] };
+      const match = (user.news ?? []).find((n) => /counsel|school/i.test(user.notes) && /educat|counsel/i.test(n.topic)) ?? null;
+      content = {
+        questions: ["How does this affect you or your family?", match ? "Do you want them to vote for or against the bill in the news?" : "What exactly do you want them to do?", "What compromise could you accept?"],
+        topicId: match?.id ?? null,
+      };
     } else if (system.includes("tighten")) {
       const first = String(user.message).split(/(?<=[.!?])\s/)[0];
       content = { edits: [{ original: first, replacement: first.replace(/really |very /gi, ""), reason: "Shorter and more direct" }] };
@@ -110,6 +114,14 @@ createServer(async (req, res) => {
       content = {};
     }
     return json(res, 200, { choices: [{ message: { content: JSON.stringify(content) } }] });
+  }
+  if (p === "/responses") {
+    // Canned topic research with one cited source.
+    const req = JSON.parse(body);
+    const topic = JSON.parse(req.input).topic;
+    const url = "https://www.congress.gov/bill/119th-congress/house-bill/1234";
+    const text = JSON.stringify({ summary: `The House Education Committee scheduled a markup of H.R. 1234, a bill on ${topic.toLowerCase()}, for December 10. The Senate has not taken up a companion bill.`, sources: [{ title: "H.R. 1234 on congress.gov", url }] });
+    return json(res, 200, { output: [{ type: "message", content: [{ type: "output_text", text, annotations: [{ type: "url_citation", url }] }] }] });
   }
   json(res, 404, { error: "not_found" });
 }).listen(port, () => console.log(`mock services on :${port}`));

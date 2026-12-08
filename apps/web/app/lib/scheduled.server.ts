@@ -3,6 +3,7 @@
 // the weekly moderation digest (Mondays 14:00 UTC).
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
 import { tagSpecificIssues } from "./issues.server";
+import { refreshTopicBriefs } from "./news.server";
 
 interface CronEnv {
   DB: D1Database;
@@ -13,6 +14,7 @@ interface CronEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
   OPENROUTER_STRONG_MODEL?: string;
+  OPENROUTER_RESEARCH_MODEL?: string;
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -24,6 +26,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
+  // A few topics an hour, so every active topic's news is refreshed about once a day.
+  await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
 }
 

@@ -6,6 +6,7 @@
 // Usage: node src/file-issues.mjs report.json
 import { readFile, appendFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { problemSignature } from "./steps.mjs";
 
 export const LABEL = "broken-form";
@@ -50,7 +51,16 @@ export function createClient({ token, repo, fetchImpl = fetch }) {
       }
       return out;
     },
-    comments: (n) => api("GET", `/issues/${n}/comments?per_page=100`),
+    async comments(n) {
+      const out = [];
+      for (let page = 1; page <= 10; page++) {
+        const batch = await api("GET", `/issues/${n}/comments?per_page=100&page=${page}`);
+        out.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return out;
+    },
+    isPrivate: async () => (await api("GET", "")).private === true,
     create: (issue) => api("POST", "/issues", issue),
     comment: (n, body) => api("POST", `/issues/${n}/comments`, { body }),
     close: (n) => api("PATCH", `/issues/${n}`, { state: "closed", state_reason: "completed" }),
@@ -59,6 +69,7 @@ export function createClient({ token, repo, fetchImpl = fetch }) {
 
 /** Applies a report to GitHub. Returns what it did, for the job summary. */
 export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
+  if (client.isPrivate && !(await client.isPrivate())) throw new Error("The triage repo isn't private; refusing to file issues there.");
   const open = await client.openIssues();
   const done = { created: [], updated: [], closed: [], unchanged: [] };
   for (const r of report.results) {
@@ -80,9 +91,12 @@ export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
       await client.comment(issue.number, `${lastSig ? "The problems changed." : "The daily form check confirms this."}\n\n${describe(r, runUrl)}\n\n${sigMarker(sig)}`);
       done.updated.push(r.bioguide);
     } else if ((r.status === "ok" || r.status === "warning") && issue) {
-      // Issues the site opened from failed deliveries stay open: the form looking right doesn't prove messages get through.
-      if (/messages failed in the last/.test(issue.body ?? "")) {
-        const comments = await client.comments(issue.number);
+      // Issues with evidence of failed deliveries stay open: the form looking right doesn't prove messages get through.
+      const comments = await client.comments(issue.number);
+      const texts = [issue.body ?? "", ...comments.map((c) => c.body ?? "")];
+      const lastFailing = texts.findLastIndex((t) => /messages failed in the last|Real deliveries are failing too/.test(t));
+      const lastRecovered = texts.findLastIndex((t) => /being delivered again/.test(t));
+      if (lastFailing > lastRecovered) {
         if (!comments.some((c) => c.body?.includes("form-check-pass"))) {
           await client.comment(issue.number, `The daily form check now passes${runUrl ? ` ([run](${runUrl}))` : ""}, but this issue came from failed deliveries, so it stays open until messages get through. <!-- form-check-pass -->`);
         }
@@ -97,7 +111,7 @@ export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
   return done;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const report = JSON.parse(await readFile(process.argv[2], "utf8"));
   const { TRIAGE_GITHUB_TOKEN: token, TRIAGE_REPO: repo, RUN_URL: runUrl, GITHUB_STEP_SUMMARY } = process.env;
   const names = {};

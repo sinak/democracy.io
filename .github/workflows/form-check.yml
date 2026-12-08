@@ -41,6 +41,7 @@ concurrency:
 
 jobs:
   check:
+    # Visits outside websites, so it gets no secrets.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -52,6 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TOOL_REF }}
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: ${{ env.CC_REPO }}
@@ -65,25 +67,50 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
         working-directory: apps/form-check
+      # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs; allow them so the sandbox stays on.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check forms (nothing is submitted)
         working-directory: apps/form-check
         run: |
+          mkdir -p "$RUNNER_TEMP/form-check-artifacts"
           node src/cli.mjs --repo "$GITHUB_WORKSPACE/contact-congress" --members "$MEMBERS" \
-            --out "$RUNNER_TEMP/form-check-report.json" --artifacts "$RUNNER_TEMP/form-check-artifacts"
-          cp "$RUNNER_TEMP/form-check-report.json" "$RUNNER_TEMP/form-check-artifacts/report.json"
-          {
-            echo "Checked ${CC_REPO}@$(git -C "$GITHUB_WORKSPACE/contact-congress" rev-parse --short HEAD) (${CC_REF})"
-          } >> "$GITHUB_STEP_SUMMARY"
+            --out "$RUNNER_TEMP/form-check-artifacts/report.json" --artifacts "$RUNNER_TEMP/form-check-artifacts"
+          echo "Checked ${CC_REPO}@$(git -C "$GITHUB_WORKSPACE/contact-congress" rev-parse --short HEAD) (${CC_REF}), members: ${MEMBERS}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: form-check-artifacts
           path: ${{ runner.temp }}/form-check-artifacts
           retention-days: 14
+
+  file-issues:
+    # Files results with the triage token, using the checker code from the
+    # default branches only and only for checks of the real contact-congress.
+    needs: check
+    if: >-
+      (github.event_name == 'schedule' || github.event.inputs.file_issues == 'true') &&
+      (github.event.inputs.cc_repo || 'unitedstates/contact-congress') == 'unitedstates/contact-congress' &&
+      (github.event.inputs.cc_ref || 'master') == 'master' &&
+      contains(fromJSON('["revamp","master"]'), github.event.inputs.tool_ref || 'revamp')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tool_ref || 'revamp' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: form-check-artifacts
+          path: ${{ runner.temp }}/form-check-artifacts
       - name: File issues
         working-directory: apps/form-check
         env:
-          TRIAGE_GITHUB_TOKEN: ${{ (github.event_name == 'schedule' || github.event.inputs.file_issues == 'true') && secrets.TRIAGE_GITHUB_TOKEN || '' }}
+          TRIAGE_GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
           TRIAGE_REPO: ${{ vars.TRIAGE_REPO }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node src/file-issues.mjs "$RUNNER_TEMP/form-check-report.json"
+        run: node src/file-issues.mjs "$RUNNER_TEMP/form-check-artifacts/report.json"

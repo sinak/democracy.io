@@ -18,7 +18,9 @@ CREATE TABLE feedback (
   browser TEXT,
   -- Small JSON blob the page attaches, e.g. which offices failed.
   context TEXT,
-  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'filed', 'spam', 'closed')),
+  -- new: waiting for triage; filed: on GitHub; not_filed: a question, thanks, or
+  -- something the AI couldn't classify; spam; archived: an admin dealt with it.
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'filed', 'not_filed', 'spam', 'archived')),
   -- AI-written, with personal details removed; this is what reaches GitHub.
   summary TEXT,
   category TEXT,
@@ -42,7 +44,9 @@ CREATE TABLE error_groups (
   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'filed', 'ignored')),
   github_issue INTEGER,
   -- count when last filed or updated on GitHub, so we only update on real growth.
-  filed_count INTEGER NOT NULL DEFAULT 0
+  filed_count INTEGER NOT NULL DEFAULT 0,
+  -- When the GitHub issue was last checked against new occurrences.
+  synced_at TEXT
 );
 CREATE INDEX error_groups_last_seen_idx ON error_groups (last_seen DESC);
 

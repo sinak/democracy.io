@@ -33,9 +33,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
+  if (Number(request.headers.get("Content-Length") ?? 0) > 64_000) {
+    return data({ sent: false as const, errors: ["That's too long to send. Please shorten it."], values: null }, { status: 413 });
+  }
   const form = await request.formData();
-  // Bots fill every field; people never see this one.
-  if (String(form.get("website") ?? "")) return { sent: true as const, kind: "other" as const };
   const input = {
     kind: String(form.get("kind") ?? ""),
     message: String(form.get("message") ?? ""),
@@ -43,19 +44,26 @@ export async function action({ request }: Route.ActionArgs) {
     replyEmail: String(form.get("email") ?? "").trim() || null,
   };
   const errors = validateFeedback(input);
-  if (errors.length) return data({ sent: false as const, errors, values: input }, { status: 400 });
+  const values = { ...input, kind: FEEDBACK_KINDS.includes(input.kind as FeedbackKind) ? (input.kind as FeedbackKind) : null, message: input.message.slice(0, MAX_FEEDBACK) };
+  if (errors.length) return data({ sent: false as const, errors, values }, { status: 400 });
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  if (ip && !(await hit(env.DB, `feedback:${ip}`, { limit: 10, windowSeconds: 3600 })).ok) {
-    return data({ sent: false as const, errors: ["You've sent a lot of feedback this hour. Please try again later."], values: input }, { status: 429 });
+  if (!(await hit(env.DB, ip ? `feedback:${ip}` : "feedback:no-ip", { limit: ip ? 10 : 50, windowSeconds: 3600 })).ok) {
+    return data({ sent: false as const, errors: ["You've sent a lot of feedback this hour. Please try again later."], values }, { status: 429 });
   }
   const user = await getUser(env.DB, request).catch(() => null);
-  await saveFeedback(env.DB, {
-    ...input,
-    userId: user?.id ?? null,
-    ipHash: ip,
-    userAgent: request.headers.get("User-Agent"),
-    context: contextFrom(new URLSearchParams(String(form.get("context") ?? ""))),
-  });
+  try {
+    await saveFeedback(env.DB, {
+      ...input,
+      userId: user?.id ?? null,
+      ipHash: ip,
+      userAgent: request.headers.get("User-Agent"),
+      context: contextFrom(new URLSearchParams(String(form.get("context") ?? ""))),
+      // Bots fill every field; people never see this one. Kept (as spam) rather than dropped, in case autofill filled it.
+      spam: Boolean(String(form.get("dio_extra_field") ?? "")),
+    });
+  } catch {
+    return data({ sent: false as const, errors: ["We couldn't save that just now. Please try again in a minute."], values }, { status: 503 });
+  }
   return { sent: true as const, kind: input.kind as FeedbackKind };
 }
 
@@ -74,7 +82,7 @@ const PROMPTS: Record<FeedbackKind, { label: string; placeholder: string }> = {
 export default function Feedback({ loaderData, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
   const values = actionData && !actionData.sent ? actionData.values : null;
-  const [kind, setKind] = useState<FeedbackKind | null>((values?.kind as FeedbackKind) ?? loaderData.kind);
+  const [kind, setKind] = useState<FeedbackKind | null>(values?.kind ?? loaderData.kind);
   const prompt = PROMPTS[kind ?? "other"];
 
   if (actionData?.sent) {
@@ -88,7 +96,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
                 ? "Thanks for telling us. We'll look into it."
                 : actionData.kind === "idea"
                   ? "Every idea gets read. Small improvements are often built within a few days; bigger ones are weighed against what's already planned."
-                  : "Every message gets read."}
+                  : "Thanks for taking the time."}
             </p>
           </div>
           <p className="flex flex-wrap gap-x-5 gap-y-2">
@@ -105,7 +113,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
       <main className="mx-auto flex max-w-[560px] flex-col gap-6 px-6 pt-14 pb-20">
         <div>
           <h1 className="font-display text-4xl font-bold">Help us improve democracy.io</h1>
-          <p className="mt-3 text-[17px] text-body">Tell us about a problem or suggest an idea. We read everything.</p>
+          <p className="mt-3 text-[17px] text-body">Tell us about a problem or suggest an idea.</p>
         </div>
         {loaderData.offices.length > 0 && (
           <p className="rounded-lg bg-sand px-4 py-3 text-[15px] text-body">
@@ -119,7 +127,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
           <div aria-hidden="true" className="absolute -left-[9999px]">
             <label>
               Leave this empty
-              <input name="website" tabIndex={-1} autoComplete="off" />
+              <input name="dio_extra_field" tabIndex={-1} autoComplete="off" />
             </label>
           </div>
           <fieldset className="flex flex-col gap-2.5">
@@ -161,7 +169,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
             {nav.state === "submitting" ? "Sending…" : "Send feedback"}
           </button>
           <p className="text-sm text-muted">
-            Your email is only used to reply to you. We use AI to sort feedback and remove personal details before anyone works on it. See our{" "}
+            Your email is only used to reply to you. An AI model (through OpenRouter, which doesn't keep it) sorts feedback and removes personal details before anyone works on it. See our{" "}
             <Link to="/privacy">privacy policy</Link>.
           </p>
         </Form>

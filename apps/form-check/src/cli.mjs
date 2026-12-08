@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { parseMember } from "./steps.mjs";
+import { BIOGUIDE, parseMember } from "./steps.mjs";
 import { checkMember } from "./check.mjs";
 
 const LEGISLATORS_URL = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
@@ -41,15 +41,17 @@ async function targets() {
   const files = [];
   for (const id of ids) {
     const f = join(repo, "members", `${id}.yaml`);
-    if (existsSync(f)) files.push(f);
-    else console.warn(`No YAML for ${id} in ${repo}/members`);
+    if (BIOGUIDE.test(id) && existsSync(f)) files.push(f);
+    else missing.push(id);
   }
   return files;
 }
 
+const missing = [];
 const files = await targets();
-const browser = await chromium.launch({ executablePath: process.env.FORM_CHECK_CHROMIUM || undefined, args: ["--no-sandbox"] });
-const results = [];
+// The browser visits outside websites, so keep Chromium's sandbox on (FORM_CHECK_SANDBOX=0 turns it off).
+const browser = await chromium.launch({ executablePath: process.env.FORM_CHECK_CHROMIUM || undefined, chromiumSandbox: process.env.FORM_CHECK_SANDBOX !== "0" });
+const results = missing.map((id) => ({ bioguide: id, status: "error", problems: [], notes: ["No YAML file for this office in contact-congress."], checkedAt: new Date().toISOString() }));
 const queue = [...files];
 const workers = Array.from({ length: Math.max(1, Number(values.concurrency) || 4) }, async () => {
   for (let f = queue.shift(); f; f = queue.shift()) {

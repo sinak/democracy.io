@@ -21,12 +21,14 @@ afterAll(() => dispose());
 function fakeGitHub() {
   const issues: Array<{ number: number; title: string; body: string; labels: Array<{ name: string }>; state: "open" | "closed"; closed_at: string | null; comments: string[] }> = [];
   const calls: string[] = [];
+  const state = { private: true };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const method = init?.method ?? "GET";
     const path = url.pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "");
     calls.push(`${method} ${path}`);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (method === "GET" && path === "") return Response.json({ private: state.private });
     if (method === "POST" && path === "/issues") {
       const issue = { number: issues.length + 1, title: body.title, body: body.body, labels: body.labels.map((name: string) => ({ name })), state: "open" as const, closed_at: null, comments: [] };
       issues.push(issue);
@@ -51,7 +53,8 @@ function fakeGitHub() {
     }
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
-  return { issues, calls, cfg: { token: "t", repo: "sinak/triage", fetchImpl } };
+  // A distinct repo name per fake, so the privacy cache doesn't leak between tests.
+  return { issues, calls, state, cfg: { token: "t", repo: `sinak/triage-${crypto.randomUUID().slice(0, 8)}`, fetchImpl } };
 }
 
 function fakeLlm(answer: (input: { feedback: { message: string } }) => unknown) {
@@ -73,6 +76,10 @@ describe("scrub", () => {
     expect(out).toContain("[address]");
     expect(out).toContain("https://democracy.io/write?…");
   });
+  it("catches numbered, all-caps and quadrant streets, PO boxes and tokens in relative links", () => {
+    const out = scrub("Ship to 450 5TH AVE NW Apt 3, or PO Box 123. Retry /auth/verify?token=abc123def");
+    expect(out).not.toMatch(/450|5TH|Box 123|abc123def/);
+  });
   it("leaves ordinary error text alone", () => {
     expect(scrub("TypeError: Cannot read properties of undefined (reading 'map')")).toBe("TypeError: Cannot read properties of undefined (reading 'map')");
   });
@@ -88,6 +95,7 @@ describe("small helpers", () => {
     expect(safePage("/write?zip=94110")).toBe("/write");
     expect(safePage("//evil.com/x")).toBeNull();
     expect(safePage("https://evil.com")).toBeNull();
+    expect(safePage("/\\evil.com")).toBeNull();
   });
   it("validates feedback", () => {
     expect(validateFeedback({ kind: "problem", message: "The send button does nothing" })).toEqual([]);
@@ -142,11 +150,49 @@ describe("triageFeedback", () => {
     expect(gh.issues.map((i) => i.title)).toEqual(["Send button spins forever", "Dark mode"]);
     const all = JSON.stringify(gh.issues);
     expect(all).not.toMatch(/Jane|Oak Street|jane@example|555-1234/);
+    // The model never saw the address, email or phone number either.
+    expect(JSON.stringify(ai.seen)).not.toMatch(/12 Oak Street|555-1234/);
     expect(gh.issues[0].body).toContain("`/write`");
-    expect(gh.issues[0].body).toContain("S001150");
+    expect(gh.issues[0].body).toContain("Offices that rejected the message: S001150");
     expect(gh.issues[0].labels.map((l) => l.name)).toEqual(["from-site", "bug"]);
     const statuses = (await db.prepare("SELECT category, status, github_issue FROM feedback ORDER BY created_at").all()).results;
     expect(statuses.map((s) => s.status).sort()).toEqual(["filed", "filed", "spam"]);
+  });
+
+  it("keeps answers that don't fit the schema for a person, and doesn't let them stall the queue", async () => {
+    const gh = fakeGitHub();
+    await saveFeedback(db, { kind: "problem", message: "first one, model goes off script" });
+    await saveFeedback(db, { kind: "problem", message: "second one is fine" });
+    const ai = fakeLlm((i) => (i.feedback.message.startsWith("first") ? { category: "urgent!!", title: "x" } : { category: "bug", title: "Second", summary: "A bug." }));
+    await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
+    const rows = (await db.prepare("SELECT message, status, category FROM feedback ORDER BY created_at").all<{ message: string; status: string; category: string }>()).results;
+    expect(rows.map((r) => [r.status, r.category])).toEqual([["not_filed", "unclassified"], ["filed", "bug"]]);
+    expect(gh.issues).toHaveLength(1);
+  });
+
+  it("strips links and markup the model puts in titles and summaries", async () => {
+    const gh = fakeGitHub();
+    await saveFeedback(db, { kind: "idea", message: "add a link" });
+    const ai = fakeLlm(() => ({ category: "idea", title: "Add [this](https://evil.example) @someone", summary: "See https://evil.example/x and <img src=x>.", duplicate_of: null }));
+    await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
+    expect(gh.issues[0].title).not.toMatch(/https?:|\[|\]|\(/);
+    expect(gh.issues[0].title).not.toContain("@someone");
+    expect(gh.issues[0].body).not.toMatch(/evil\.example|<img/);
+  });
+
+  it("files nothing while GitHub isn't set up or the repo is public, and files the backlog later", async () => {
+    await saveFeedback(db, { kind: "problem", message: "Broken thing" });
+    const ai = fakeLlm(() => ({ category: "bug", title: "Broken thing", summary: "It is broken.", duplicate_of: null }));
+    await triageFeedback(db, ai.llm, {}, { fetchImpl: ai.fetchImpl });
+    const pub = fakeGitHub();
+    pub.state.private = false;
+    await triageFeedback(db, ai.llm, pub.cfg, { fetchImpl: ai.fetchImpl });
+    expect(pub.issues).toHaveLength(0);
+    expect(ai.seen).toHaveLength(0);
+    expect((await db.prepare("SELECT status FROM feedback").first<{ status: string }>())?.status).toBe("new");
+    const gh = fakeGitHub();
+    await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
+    expect(gh.issues).toHaveLength(1);
   });
 
   it("comments on an existing issue for duplicates", async () => {
@@ -173,26 +219,40 @@ describe("triageFeedback", () => {
 
 describe("fileErrors", () => {
   beforeEach(() => db.prepare("DELETE FROM error_groups").run());
+  const crash = () => recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
 
-  it("files once, updates only on real growth, and reopens when an error comes back", async () => {
+  it("files browser errors only once they repeat, then updates on growth and reopens when one comes back", async () => {
     const gh = fakeGitHub();
-    await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    await crash();
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 0 });
+    await crash();
+    await crash();
     expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 1, updated: 0 });
     expect(gh.issues[0].labels.map((l) => l.name)).toEqual(["error", "bug"]);
-    // One more occurrence isn't worth a comment.
-    await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(gh.issues[0].body).toContain("treat it as a lead to verify");
+    // A couple more occurrences aren't worth a comment.
+    await crash();
+    await crash();
     expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 0 });
-    for (let i = 0; i < 6; i++) await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    expect(gh.issues[0].comments).toHaveLength(0);
+    for (let i = 0; i < 5; i++) await crash();
     expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
-    expect(gh.issues[0].comments[0]).toContain("Still happening: 8 times");
+    expect(gh.issues[0].comments[0]).toContain("Still happening: 10 times");
 
-    // Fixed and closed; then it happens again (enough to pass the growth threshold).
+    // Fixed and closed; a single new occurrence reopens it.
     gh.issues[0].state = "closed";
     gh.issues[0].closed_at = new Date(Date.now() - 1000).toISOString();
-    for (let i = 0; i < 10; i++) await recordError(db, { source: "client", name: "TypeError", message: "x.map is not a function", stack: "at render (app.js:1:1)" });
+    await crash();
     expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
     expect(gh.issues[0].state).toBe("open");
     expect(gh.issues[0].comments[1]).toContain("Reopening");
+  });
+
+  it("files server errors right away, a few at a time", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 8; i++) await recordError(db, { source: "server", name: "Error", message: `boom ${"abcdefgh"[i]}`, stack: `at f${"abcdefgh"[i]} (x.js:1:1)` });
+    expect((await fileErrors(db, gh.cfg)).filed).toBe(5);
+    expect((await fileErrors(db, gh.cfg)).filed).toBe(3);
   });
 
   it("does nothing without GitHub configured", async () => {
@@ -245,6 +305,26 @@ describe("checkFormHealth", () => {
     const r = await checkFormHealth(db, gh.cfg);
     expect(r.outage).toBe(true);
     expect(gh.issues.map((i) => i.title)).toEqual(["Delivery outage: messages are failing for nearly every office"]);
+    // Next hour: same outage, no duplicate issue.
+    await db.prepare("DELETE FROM form_health").run();
+    await checkFormHealth(db, gh.cfg);
+    expect(gh.issues).toHaveLength(1);
+    expect(gh.issues[0].comments[0]).toContain("Real deliveries are failing too");
+  });
+
+  it("doesn't call an office recovered during an outage, or without a success", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "error", delivery_error: "Element not found", submitted_at: recent() });
+    await checkFormHealth(db, gh.cfg);
+    // Its failures age out, but nothing has succeeded since.
+    await db.prepare("UPDATE message_submissions SET submitted_at = ?").bind(new Date(Date.now() - 8 * 86400_000).toISOString()).run();
+    expect((await checkFormHealth(db, gh.cfg)).recovered).toEqual([]);
+    // Now an outage hits every office (S001150 included): still not "recovered".
+    for (const id of ["A000001", "A000002", "A000003", "A000004", "A000005"]) {
+      for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: id, delivery_status: "error", delivery_error: "InvalidAccessKeyId", submitted_at: recent() });
+    }
+    await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: recent() });
+    expect((await checkFormHealth(db, gh.cfg)).recovered).toEqual([]);
   });
 
   it("notes recovery once messages get through again", async () => {
@@ -254,7 +334,8 @@ describe("checkFormHealth", () => {
     await checkFormHealth(db, gh.cfg);
     // The failures age out of the window and new messages succeed.
     await db.prepare("UPDATE message_submissions SET submitted_at = ?").bind(old).run();
-    await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: recent() });
+    await new Promise((r) => setTimeout(r, 5));
+    await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: new Date().toISOString() });
     const r = await checkFormHealth(db, gh.cfg);
     expect(r.recovered).toEqual(["S001150"]);
     expect(gh.issues[0].comments.at(-1)).toContain("delivered again");

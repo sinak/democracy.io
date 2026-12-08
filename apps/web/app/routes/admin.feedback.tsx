@@ -26,6 +26,8 @@ interface FeedbackRow {
   status: string;
   category: string | null;
   github_issue: number | null;
+  context: string | null;
+  summary: string | null;
 }
 interface ErrorRow {
   fingerprint: string;
@@ -49,7 +51,7 @@ interface FormRow {
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdmin(request);
   const [feedback, errors, forms] = await Promise.all([
-    env.DB.prepare("SELECT id, created_at, kind, message, page, reply_email, browser, status, category, github_issue FROM feedback WHERE status != 'spam' ORDER BY created_at DESC LIMIT 100").all<FeedbackRow>(),
+    env.DB.prepare("SELECT id, created_at, kind, message, page, reply_email, browser, status, category, github_issue, context, summary FROM feedback WHERE status NOT IN ('spam', 'archived') ORDER BY (reply_email IS NOT NULL AND status != 'filed') DESC, created_at DESC LIMIT 200").all<FeedbackRow>(),
     env.DB.prepare("SELECT fingerprint, source, name, message, route, count, last_seen, status, github_issue FROM error_groups WHERE status != 'ignored' ORDER BY last_seen DESC LIMIT 100").all<ErrorRow>(),
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
   ]);
@@ -62,9 +64,9 @@ export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "");
   const id = String(form.get("id") ?? "");
-  if (intent === "spam" || intent === "close") {
-    await env.DB.prepare("UPDATE feedback SET status = ? WHERE id = ?").bind(intent === "spam" ? "spam" : "closed", id).run();
-    return { ok: intent === "spam" ? "Marked as spam." : "Closed." };
+  if (intent === "spam" || intent === "archive") {
+    await env.DB.prepare("UPDATE feedback SET status = ? WHERE id = ?").bind(intent, id).run();
+    return { ok: intent === "spam" ? "Marked as spam." : "Archived." };
   }
   if (intent === "ignore-error") {
     await env.DB.prepare("UPDATE error_groups SET status = 'ignored' WHERE fingerprint = ?").bind(id).run();
@@ -78,11 +80,22 @@ function IssueLink({ repo, n }: { repo: string | null; n: number | null }) {
   return repo ? <a href={`https://github.com/${repo}/issues/${n}`}>#{n}</a> : <span>#{n}</span>;
 }
 
-const STATUS_LABEL: Record<string, string> = { new: "Waiting for triage", filed: "Filed", closed: "Not filed", spam: "Spam" };
+const STATUS_LABEL: Record<string, string> = { new: "Waiting for triage", filed: "Filed", not_filed: "Not filed", spam: "Spam", archived: "Archived" };
+
+function failedOffices(context: string | null): string[] {
+  try {
+    const v = (JSON.parse(context ?? "{}") as { failedOffices?: unknown }).failedOffices;
+    return Array.isArray(v) ? v.map(String) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function AdminFeedback({ loaderData, actionData }: Route.ComponentProps) {
   const { feedback, errors, forms, repo } = loaderData;
   const nav = useNavigation();
+  // Only the item being changed is disabled while it saves.
+  const busy = nav.state !== "idle" ? String(nav.formData?.get("id") ?? "") : null;
   return (
     <Page>
       <main className="mx-auto flex max-w-[1180px] flex-col gap-10 px-6 pt-10 pb-20">
@@ -94,11 +107,12 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
             questions or to see what's going on. <Link to="/admin/issues">Suggested topics</Link> are on a separate page.
           </p>
           {!repo && (
-            <p role="alert" className="mt-3 rounded-lg bg-tint px-4 py-3 text-ink">
+            <p className="mt-3 rounded-lg bg-tint px-4 py-3 text-ink">
               GitHub filing is off: set TRIAGE_REPO and TRIAGE_GITHUB_TOKEN (see docs/feedback-loop.md).
             </p>
           )}
           {actionData && "ok" in actionData && <p role="status" className="mt-4 rounded-lg bg-tint px-4 py-3 text-ink">{actionData.ok}</p>}
+          {actionData && "error" in actionData && <p role="alert" className="mt-4 rounded-lg bg-tint px-4 py-3 text-[#7A2410]">{actionData.error}</p>}
         </div>
 
         <section aria-labelledby="forms-h">
@@ -135,12 +149,14 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                     </span>
                   </div>
                   <p className="mt-2 whitespace-pre-wrap text-body">{f.message}</p>
+                  {failedOffices(f.context).length > 0 && <p className="mt-1 text-sm text-muted">Offices that rejected the message: {failedOffices(f.context).join(", ")}</p>}
+                  {f.summary && <p className="mt-1 text-sm text-muted">Filed as: {f.summary}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {f.reply_email && <a href={`mailto:${f.reply_email}?subject=${encodeURIComponent("Your democracy.io feedback")}`}>Reply by email</a>}
+                    {f.reply_email && <a href={`mailto:${encodeURIComponent(f.reply_email)}?subject=${encodeURIComponent("Your democracy.io feedback")}`}>Reply to {f.reply_email}</a>}
                     <Form method="post" className="flex gap-2">
                       <input type="hidden" name="id" value={f.id} />
-                      {f.status !== "closed" && <button name="intent" value="close" className={buttonOutline} disabled={nav.state !== "idle"}>Close</button>}
-                      <button name="intent" value="spam" className={buttonOutline} disabled={nav.state !== "idle"}>Spam</button>
+                      <button name="intent" value="archive" className={buttonOutline} disabled={busy === f.id}>Archive</button>
+                      <button name="intent" value="spam" className={buttonOutline} disabled={busy === f.id}>Spam</button>
                     </Form>
                   </div>
                 </li>
@@ -177,7 +193,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                       <td className="py-2">
                         <Form method="post">
                           <input type="hidden" name="id" value={e.fingerprint} />
-                          <button name="intent" value="ignore-error" className="cursor-pointer text-link underline" disabled={nav.state !== "idle"}>Ignore</button>
+                          <button name="intent" value="ignore-error" className="cursor-pointer text-link underline" disabled={busy === e.fingerprint}>Ignore</button>
                         </Form>
                       </td>
                     </tr>

@@ -12,14 +12,17 @@ export { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind };
  * messages and stacks before they're stored, and on anything sent to GitHub.
  */
 export function scrub(text: string): string {
+  const street = "(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Ter|Terrace|Pkwy|Parkway|Cir|Circle|Hwy|Highway|Sq|Square|Trl|Trail|Loop|Run|Row)";
   return (
     text
-      // URL query strings and fragments can carry tokens and form values.
+      // Query strings and fragments, on full or relative URLs, can carry tokens and form values.
       .replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi, "$1?…")
+      .replace(/(\/[\w./-]*)\?[^\s"'<>]*=[^\s"'<>]*/g, "$1?…")
       .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
       .replace(/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, "[phone]")
+      .replace(/\bP\.?\s?O\.?\s*Box\s+\d+/gi, "[address]")
       .replace(
-        /\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?:[A-Z][a-z]+\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Ter|Terrace|Pkwy|Parkway|Cir|Circle|Hwy|Highway)\b\.?/g,
+        new RegExp(`\\b\\d{1,6}[A-Z]?\\s+(?:[NSEW]{1,2}\\.?\\s+)?(?:[A-Za-z0-9][\\w'.-]*\\s+){0,4}${street}\\b\\.?(?:\\s+[NSEW]{1,2}\\b\\.?)?(?:,?\\s*(?:Apt|Unit|Suite|Ste|#)\\.?\\s*[\\w-]+)?`, "gi"),
         "[address]",
       )
       .replace(/\b\d{5}(?:-\d{4})?\b/g, "[zip]")
@@ -58,7 +61,7 @@ export function browserLabel(ua: string | null | undefined): string | null {
 /** A path on this site, without query string, or null. */
 export function safePage(raw: unknown): string | null {
   const s = String(raw ?? "").trim();
-  if (!s.startsWith("/") || s.startsWith("//")) return null;
+  if (!s.startsWith("/") || s.startsWith("//") || s.includes("\\")) return null;
   return s.split(/[?#]/)[0].slice(0, 200);
 }
 
@@ -71,6 +74,7 @@ export interface FeedbackInput {
   ipHash?: string | null;
   userAgent?: string | null;
   context?: Record<string, unknown> | null;
+  spam?: boolean;
 }
 
 export function validateFeedback(i: FeedbackInput): string[] {
@@ -89,8 +93,8 @@ export async function saveFeedback(db: D1Database, i: FeedbackInput): Promise<st
   const context = i.context && Object.keys(i.context).length ? JSON.stringify(i.context).slice(0, 2000) : null;
   await db
     .prepare(
-      `INSERT INTO feedback (id, kind, message, page, reply_email, user_id, ip_hash, browser, context)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO feedback (id, kind, message, page, reply_email, user_id, ip_hash, browser, context, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -102,6 +106,7 @@ export async function saveFeedback(db: D1Database, i: FeedbackInput): Promise<st
       i.ipHash ?? null,
       browserLabel(i.userAgent),
       context,
+      i.spam ? "spam" : "new",
     )
     .run();
   return id;
@@ -148,6 +153,7 @@ export async function recordError(db: D1Database, r: ErrorReport, now = new Date
     const message = scrub(String(r.message || "Unknown error")).slice(0, 1000);
     const stack = r.stack ? scrub(String(r.stack)).slice(0, 4000) : null;
     const fp = await errorFingerprint({ ...r, message });
+    const name = r.name ? scrub(String(r.name)).slice(0, 100) : null;
     await db
       .prepare(
         `INSERT INTO error_groups (fingerprint, source, name, message, stack, route, browser, first_seen, last_seen)
@@ -157,7 +163,7 @@ export async function recordError(db: D1Database, r: ErrorReport, now = new Date
            route = coalesce(excluded.route, route), browser = coalesce(excluded.browser, browser),
            stack = coalesce(stack, excluded.stack)`,
       )
-      .bind(fp, r.source, r.name ? String(r.name).slice(0, 100) : null, message, stack, safePage(r.route), browserLabel(r.userAgent), now, now)
+      .bind(fp, r.source, name, message, stack, safePage(r.route), browserLabel(r.userAgent), now, now)
       .run();
     return fp;
   } catch {
@@ -181,10 +187,10 @@ const NOISE = [
   /ResizeObserver loop/i,
   /extension:\/\//i,
   /Failed to fetch|NetworkError|Load failed|network error/i,
-  /^Non-Error promise rejection/i,
+  /^Non-Error (promise rejection|thrown)/i,
   /Importing a module script failed|error loading dynamically imported module/i,
 ];
 
 export function isClientNoise(message: string, stack?: string | null): boolean {
-  return NOISE.some((re) => re.test(message) || (stack ? /extension:\/\//.test(stack) : false));
+  return (stack ? /extension:\/\//.test(stack) : false) || NOISE.some((re) => re.test(message));
 }

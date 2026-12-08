@@ -5,6 +5,7 @@ function fakeClient(initial = []) {
   const issues = initial.map((i) => ({ comments: [], state: "open", ...i }));
   return {
     issues,
+    isPrivate: async () => true,
     openIssues: async () => issues.filter((i) => i.state === "open"),
     comments: async (n) => issues.find((i) => i.number === n).comments.map((body) => ({ body })),
     create: async (i) => {
@@ -54,9 +55,29 @@ describe("fileIssues", () => {
     expect(c.issues[0].comments).toHaveLength(1);
   });
 
+  it("keeps an issue open while the site reports failed deliveries in a comment", async () => {
+    const c = fakeClient([{ number: 1, title: "Broken form", body: marker("S001150"), comments: ["Real deliveries are failing too. 3 of 4 messages failed."] }]);
+    await fileIssues({ results: [{ bioguide: "S001150", status: "ok", problems: [], notes: [] }] }, c);
+    expect(c.issues[0].state).toBe("open");
+  });
+
+  it("refuses to file into a public repo", async () => {
+    const c = fakeClient();
+    c.isPrivate = async () => false;
+    await expect(fileIssues({ results: [broken(p1)] }, c)).rejects.toThrow(/isn't private/);
+    expect(c.issues).toHaveLength(0);
+  });
+
+  it("gives different problems different signatures", () => {
+    expect(signatureOf(p1)).not.toBe(signatureOf(p2));
+    expect(signatureOf(p1)).toMatch(/^[0-9a-f]{12}$/);
+  });
+
   it("ignores offices it couldn't check", async () => {
     const c = fakeClient([{ number: 1, title: "Broken form", body: marker("S001150") }]);
-    await fileIssues({ results: [{ bioguide: "S001150", status: "blocked", problems: [], notes: [] }] }, c);
+    for (const status of ["blocked", "incomplete", "skipped", "error"]) {
+      await fileIssues({ results: [{ bioguide: "S001150", status, problems: [], notes: [] }] }, c);
+    }
     expect(c.issues[0].state).toBe("open");
     expect(c.issues[0].comments).toHaveLength(0);
   });

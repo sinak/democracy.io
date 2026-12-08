@@ -23,6 +23,14 @@ export function githubConfigured(cfg: GitHubConfig): cfg is Required<Pick<GitHub
   return Boolean(cfg.token && cfg.repo && /^[\w.-]+\/[\w.-]+$/.test(cfg.repo));
 }
 
+/** Whether the repo is private. Checked before filing, and cached per Worker instance. */
+const privacy = new Map<string, boolean>();
+export async function repoIsPrivate(cfg: GitHubConfig): Promise<boolean> {
+  if (!githubConfigured(cfg)) return false;
+  if (!privacy.has(cfg.repo)) privacy.set(cfg.repo, (await gh<{ private?: boolean }>(cfg, "GET", "")).private === true);
+  return privacy.get(cfg.repo)!;
+}
+
 async function gh<T>(cfg: GitHubConfig, method: string, path: string, body?: unknown): Promise<T> {
   if (!githubConfigured(cfg)) throw new GitHubError("GitHub triage is not configured.");
   const res = await (cfg.fetchImpl ?? fetch)(`https://api.github.com/repos/${cfg.repo}${path}`, {

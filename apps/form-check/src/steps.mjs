@@ -39,12 +39,36 @@ export function parseMember(text) {
     if (kind === "visit") {
       steps.push({ index: i, kind, url: String(value) });
     } else {
-      const items = Array.isArray(value) ? value : [value];
-      steps.push({ index: i, kind, items: items.filter((x) => x && typeof x === "object") });
+      const items = (Array.isArray(value) ? value : [value]).filter((x) => x !== null && x !== undefined);
+      // Scalars (e.g. "- wait: 5") become { value }.
+      steps.push({ index: i, kind, items: items.map((x) => (typeof x === "object" ? x : { value: x })) });
     }
   }
   return { bioguide: String(doc.bioguide ?? "").trim(), steps, success: doc.contact_form.success ?? null };
 }
+
+export const BIOGUIDE = /^[A-Z]\d{6}$/;
+
+/** YAMLs for offices that take messages through the House's CWC API have a placeholder instead of a URL. */
+export function isStub(member) {
+  const url = member.steps.find((s) => s.kind === "visit")?.url ?? "";
+  return !/^https?:\/\//i.test(url);
+}
+
+/** Only real office websites are visited: https on senate.gov or house.gov (plus hosts allowed for tests). */
+export function allowedUrl(url, allowHosts = []) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (allowHosts.includes(u.host)) return true;
+  return u.protocol === "https:" && /(^|\.)(senate|house)\.gov$/i.test(u.hostname);
+}
+
+/** A javascript step that clicks or submits is treated like click_on: the check stops before it. */
+export const SUBMITS = /\.click\s*\(|\bsubmit\s*\(|requestSubmit|dispatchEvent|\$\([^)]*\)\.trigger\s*\(|\.trigger\s*\(\s*["']click/i;
 
 /** The first page this form starts on. */
 export function startUrl(member) {
@@ -67,13 +91,14 @@ const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * Compares the YAML's options with what the page's <select> offers. An option
- * matches when its value or label matches the page's option value or text
- * (Phantom selects by value, falling back to text).
+ * matches when its value is the page option's value or text, as Phantom selects.
  */
 export function compareOptions(expected, pageOptions) {
   const values = new Set(pageOptions.map((p) => norm(p.value)));
   const texts = new Set(pageOptions.map((p) => norm(p.text)));
-  const missing = expected.filter((e) => !values.has(norm(e.value)) && !texts.has(norm(e.value)) && !texts.has(norm(e.label)));
+  // Phantom picks the option whose value is the YAML value, else the one whose text is the YAML value.
+  // A matching label with a changed value still fails, so it counts as missing.
+  const missing = expected.filter((e) => !values.has(norm(e.value)) && !texts.has(norm(e.value)));
   const known = new Set(expected.flatMap((e) => [norm(e.value), norm(e.label)]));
   const added = pageOptions.filter((p) => norm(p.value) && !known.has(norm(p.value)) && !known.has(norm(p.text)) && !/^(-+|select|choose|please)/i.test(p.text.trim()));
   return { missing, added };
@@ -84,8 +109,10 @@ export function sampleValue(item) {
   const v = item.value;
   if (typeof v === "string" && v.startsWith("$")) {
     if (v in SAMPLE_VALUES) return SAMPLE_VALUES[v];
-    const opts = expectedOptions(item);
-    return opts?.[0]?.value ?? "";
+    const opts = expectedOptions(item) ?? [];
+    // Pick a neutral choice: some forms hide the contact fields for "Academy Nominations" and the like.
+    const neutral = opts.find((o) => /^(other|general|comments?|opinion|issue)/i.test(o.label));
+    return (neutral ?? opts[0])?.value ?? "";
   }
   return v == null ? "" : String(v);
 }
@@ -100,10 +127,15 @@ export function severityForMissing(kind, item) {
   return "broken";
 }
 
-/** Overall status from a list of problems. */
-export function statusFor(problems, { blocked = false } = {}) {
+/**
+ * Overall status from a list of problems. "incomplete" means part of the form
+ * couldn't be checked (a multi-step form, an unknown step), so it neither
+ * opens nor closes issues on its own.
+ */
+export function statusFor(problems, { blocked = false, incomplete = false } = {}) {
   if (blocked) return "blocked";
   if (problems.some((p) => p.severity === "broken")) return "broken";
+  if (incomplete) return "incomplete";
   if (problems.some((p) => p.severity === "warning")) return "warning";
   return "ok";
 }

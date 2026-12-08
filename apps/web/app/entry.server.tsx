@@ -6,14 +6,15 @@ import { isbot } from "isbot";
 import { renderToReadableStream } from "react-dom/server";
 import { waitUntil } from "cloudflare:workers";
 import { env } from "~/lib/config.server";
-import { isNoise, recordError } from "~/lib/feedback.server";
+import { isNoise, recordError, scrub } from "~/lib/feedback.server";
 
 export const streamTimeout = 5_000;
 
 export const handleError: HandleErrorFunction = (error, { request }) => {
   if (request.signal.aborted || isNoise(error)) return;
-  console.error(error);
   const e = error instanceof Error ? error : new Error(String(error));
+  // Logs never get the raw error: it can quote what someone typed.
+  console.error(scrub(`${e.name}: ${e.message}`).slice(0, 500));
   waitUntil(
     recordError(env.DB, {
       source: "server",
@@ -44,7 +45,7 @@ export default async function handleRequest(
     signal: AbortSignal.timeout(streamTimeout + 1000),
     onError(error: unknown) {
       responseStatusCode = 500;
-      if (shellRendered) console.error(error);
+      if (shellRendered) console.error(scrub(String((error as Error)?.message ?? error)).slice(0, 500));
     },
   });
   shellRendered = true;

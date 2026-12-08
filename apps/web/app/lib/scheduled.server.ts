@@ -18,6 +18,7 @@ interface CronEnv {
   OPENROUTER_STRONG_MODEL?: string;
   TRIAGE_GITHUB_TOKEN?: string;
   TRIAGE_REPO?: string;
+  SITE_URL?: string;
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -29,6 +30,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     // Feedback is kept for a year; error groups nobody filed fade after 90 days.
     env.DB.prepare("DELETE FROM feedback WHERE created_at < ?").bind(daysAgo(365)),
     env.DB.prepare("DELETE FROM error_groups WHERE last_seen < ? AND github_issue IS NULL").bind(daysAgo(90)),
+    // The IP hash is only for rate limits and abuse; it doesn't need to outlive a month.
+    env.DB.prepare("UPDATE feedback SET ip_hash = NULL WHERE created_at < ? AND ip_hash IS NOT NULL").bind(daysAgo(30)),
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
@@ -59,7 +62,8 @@ function daysAgo(n: number) {
 
 /** Feedback, errors and failing forms go to GitHub issues for the AI fixer. Each step fails on its own. */
 export async function runTriage(env: CronEnv) {
-  const gh = { token: env.TRIAGE_GITHUB_TOKEN, repo: env.TRIAGE_REPO };
+  const production = /^https:\/\/(www\.)?democracy\.io\/?$/.test(env.SITE_URL ?? "");
+  const gh = { token: env.TRIAGE_GITHUB_TOKEN, repo: env.TRIAGE_REPO, environment: production ? ("production" as const) : ("staging" as const) };
   const steps: Array<[string, () => Promise<unknown>]> = [
     ["triageFeedback", () => triageFeedback(env.DB, llmFromEnv(env), gh)],
     ["fileErrors", () => fileErrors(env.DB, gh)],

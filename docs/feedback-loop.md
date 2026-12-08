@@ -36,9 +36,11 @@ Nothing is filed until `TRIAGE_REPO` and `TRIAGE_GITHUB_TOKEN` are set; until th
 
 Message delivery goes through Phantom of the Capitol (run by Action Network), which fills each office's web form by following a YAML file in [unitedstates/contact-congress](https://github.com/unitedstates/contact-congress). When an office changes its website, its YAML breaks.
 
-`apps/form-check` opens each current senator's form in headless Chromium and follows the YAML **without submitting**: it fills fields with sample data, checks every selector and option list, stops at the first `click_on`, and looks for required fields the YAML doesn't fill. It blocks any request that would carry the sample data, in case a page script tries to submit. Results:
+`apps/form-check` opens each current senator's form in headless Chromium and follows the YAML **without submitting**: it fills fields with sample data, checks every selector and option list, stops at the first `click_on`, and looks for required fields the YAML doesn't fill. Results:
 
-- `ok` / `warning` (e.g. new topic options) / `broken` / `blocked` (bot protection; not a form problem) / `error` (the checker failed).
+- `ok` / `warning` (e.g. new topic options) / `broken` / `incomplete` (a multi-step form or an unknown step: not all of it could be checked) / `blocked` (bot protection) / `skipped` (CWC stub) / `error` (the checker failed). Only `broken` opens issues, and only `ok`/`warning` closes them.
+- Safety: it only visits https pages on senate.gov or house.gov, stops before the first `click_on` or any javascript step that clicks or submits, and once it starts filling fields it answers every non-GET request locally. An in-page guard also disables `form.submit()`, `requestSubmit()`, submit events and `sendBeacon`, and WebSockets and service workers are blocked. Chromium's sandbox stays on.
+- A required field the site has already filled in (like a State select preset to the senator's state) isn't reported as new.
 - `broken` offices get a `broken-form` issue in the triage repo, updated only when the problems change and closed when the form passes again. Issues the Worker opened from failed deliveries stay open until messages get through.
 - Each run uploads a `form-check-artifacts` artifact with a screenshot and the form's HTML per office, so a fix can be written without visiting the site.
 
@@ -52,7 +54,7 @@ House offices aren't checked: their messages go through the House's CWC API, not
 
 ## The AI fixer (daily scheduled Claude session)
 
-Instructions: [docs/ai-fixer.md](ai-fixer.md). It works through open triage issues, opens fix PRs against `revamp` and merges them once CI is green (which deploys to staging), and opens PRs to unitedstates/contact-congress for broken YAMLs. Action Network merges those.
+Instructions: [docs/ai-fixer.md](ai-fixer.md). It works through open triage issues and opens fix PRs against `revamp`. It merges a PR itself (which deploys to staging) only when CI is green, the diff is small, it stays out of protected files (auth, privacy, CI, dependencies, migrations, the triage code itself), and an independent review of the diff alone finds no problem; otherwise it leaves the PR for Sina. For broken YAMLs it opens PRs to unitedstates/contact-congress, which Action Network merges.
 
 ## Setup
 

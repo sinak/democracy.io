@@ -24,22 +24,120 @@ jobs:
       - run: npm run build
 
   preview:
-    # Deploys a preview of the web app for each pull request, once a Cloudflare
-    # API token is configured as a repository secret.
+    # Uploads a preview version of apps/web to the staging Worker for each pull
+    # request and comments its URL on the PR. Skips (and stays green) when the
+    # CLOUDFLARE_API_TOKEN secret is absent, which includes PRs from forks.
+    # Setup: docs/preview-deploys.md
     needs: check
-    if: github.event_name == 'pull_request' && vars.ENABLE_PREVIEW_DEPLOYS == 'true'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: preview-pr-${{ github.event.number }}
+      cancel-in-progress: true
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # The Cloudflare Vite plugin bakes the environment into the build output,
+      # so it must be set for the build as well as the upload. Passing --env to
+      # wrangler alone is silently ignored and would target production.
+      CLOUDFLARE_ENV: staging
+      PR_NUMBER: ${{ github.event.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Check for Cloudflare credentials
+        id: gate
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Preview deploy skipped::CLOUDFLARE_API_TOKEN is not set for this run (missing repo secret, or a PR from a fork). See docs/preview-deploys.md."
+            exit 0
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=Preview deploy misconfigured::CLOUDFLARE_API_TOKEN is set but CLOUDFLARE_ACCOUNT_ID is not. Add the account ID as a repo secret. See docs/preview-deploys.md."
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run build --workspace apps/web
+
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm ci
+
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm run build --workspace apps/web
+
       - name: Upload preview version
+        id: upload
+        if: steps.gate.outputs.enabled == 'true'
         working-directory: apps/web
-        run: npx wrangler versions upload --env staging --preview-alias pr-${{ github.event.number }}
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          npx wrangler versions upload \
+            --preview-alias "pr-${PR_NUMBER}" \
+            --message "PR #${PR_NUMBER} @ ${HEAD_SHA:0:7}"
+          entry=$(jq -c 'select(.type == "version-upload")' "$WRANGLER_OUTPUT_FILE_PATH" | tail -n 1)
+          alias_url=$(jq -r '.preview_alias_url // empty' <<<"$entry")
+          version_url=$(jq -r '.preview_url // empty' <<<"$entry")
+          version_id=$(jq -r '.version_id // empty' <<<"$entry")
+          if [ -z "$alias_url" ] && [ -z "$version_url" ]; then
+            echo "::error title=No preview URL::Wrangler uploaded the version but returned no preview URL. Check that workers.dev and preview URLs are enabled for the democracy-io-staging Worker."
+            exit 1
+          fi
+          {
+            echo "alias_url=$alias_url"
+            echo "version_url=$version_url"
+            echo "version_id=$version_id"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Preview deployed"
+            echo "${alias_url:-$version_url}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment preview URL on the PR
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/github-script@v7
+        env:
+          ALIAS_URL: ${{ steps.upload.outputs.alias_url }}
+          VERSION_URL: ${{ steps.upload.outputs.version_url }}
+          VERSION_ID: ${{ steps.upload.outputs.version_id }}
+        with:
+          script: |
+            const marker = '<!-- democracy-io-preview-deploy -->';
+            const { ALIAS_URL, VERSION_URL, VERSION_ID, HEAD_SHA } = process.env;
+            const lines = [
+              marker,
+              '**Preview deployed** (staging Worker, staging D1 database)',
+              '',
+              '| | |',
+              '|---|---|',
+            ];
+            if (ALIAS_URL) lines.push(`| This PR (tracks latest push) | ${ALIAS_URL} |`);
+            if (VERSION_URL) lines.push(`| This commit | ${VERSION_URL} |`);
+            lines.push(`| Commit | ${HEAD_SHA} |`);
+            if (VERSION_ID) lines.push(`| Worker version | \`${VERSION_ID}\` |`);
+            const body = lines.join('\n');
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user?.type === 'Bot' && c.body?.includes(marker),
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

@@ -35,13 +35,14 @@ export default function Privacy() {
 
       <h2>AI features</h2>
       <p>
-        Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. Notes and voice notes you type into
-        "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
+        Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you type or dictate into
+        "Find your words" is used only to answer you and is not stored by us. We ask providers not to train on this data.
       </p>
       <p>
-        Voice notes are recorded in your browser and sent to us a phrase at a time. We pass the audio straight to a speech-to-text
-        model (Whisper) running on Cloudflare Workers AI, which doesn't keep it, and send the words back to your page. We don't store or
-        log the audio or the words.
+        Voice notes are recorded in your browser and sent to us a phrase at a time while you talk. We pass the audio straight to a
+        speech-to-text model (Whisper) on Cloudflare Workers AI, which doesn't store it or train on it, and send the words back to your
+        notes box. We don't store or log the audio or the words. As with every feature that could be abused, we count requests against a
+        one-way hash of your IP address to limit how often it can be used.
       </p>
       <p>
         To show what's happening in Congress on a topic, we research recent news with an AI model and a web search provider (Exa, through

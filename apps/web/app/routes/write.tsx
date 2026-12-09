@@ -584,6 +584,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               facts={d.facts}
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
+              addressToken={d.token}
               onApply={(text) => {
                 // On a campaign, the person's story goes above the campaign letter rather than replacing it.
                 setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { appendPhrase } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
@@ -22,6 +22,8 @@ export function WritingHelp(props: {
   campaignLetter: string | null;
   /** The topic the page already knows: a campaign's, or one chosen on a topic page. */
   topicSlug?: string | null;
+  /** The write page's signed address token, for voice notes. */
+  addressToken: string;
   onApply: (text: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
@@ -103,7 +105,7 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, onApply }: Parameters<typeof WritingHelp>[0]) {
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply }: Parameters<typeof WritingHelp>[0]) {
   const hasDraft = draft.trim().length > 40 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
@@ -115,6 +117,8 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const ventRef = useRef<HTMLTextAreaElement>(null);
 
   async function askQuestions() {
     setBusy(true);
@@ -227,13 +231,25 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       <div className="flex flex-wrap items-start gap-2">
         <textarea
           id="vent"
+          ref={ventRef}
           rows={4}
           value={vent}
           onChange={(e) => setVent(e.target.value)}
           placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything"
           className="min-w-0 flex-1 rounded-[6px] border border-field bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder focus:border-ink"
         />
-        <VoiceNote onText={(t) => setVent((v) => appendPhrase(v, t))} />
+        <VoiceNote
+          addressToken={addressToken}
+          onBusyChange={setVoiceBusy}
+          onText={(t) => {
+            setVent((v) => appendPhrase(v, t));
+            // Keep the newest words in view, unless the person is editing in the box.
+            requestAnimationFrame(() => {
+              const el = ventRef.current;
+              if (el && document.activeElement !== el) el.scrollTop = el.scrollHeight;
+            });
+          }}
+        />
       </div>
       {facts.length > 0 && (
         <div className="flex flex-col gap-1.5">
@@ -248,8 +264,13 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         </div>
       )}
       {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
-      <button type="button" className={buttonDark + " w-full"} disabled={busy || vent.trim().length < 10} onClick={askQuestions}>{busy ? "Thinking…" : "Next: a few questions"}</button>
-      <p className="text-[13.5px] leading-normal text-muted">Your notes and voice notes aren't stored.</p>
+      <button type="button" className={buttonDark + " w-full"} disabled={busy || voiceBusy || vent.trim().length < 10} onClick={askQuestions}>
+        {busy ? "Thinking…" : voiceBusy ? "Finish your voice note first" : "Next: a few questions"}
+      </button>
+      <p className="text-[13.5px] leading-normal text-muted">
+        Your notes aren't stored. Voice notes are sent a phrase at a time to be turned into text (Whisper, on Cloudflare); the audio isn't kept.{" "}
+        <Link to="/privacy">Privacy</Link>
+      </p>
     </div>
   );
 }

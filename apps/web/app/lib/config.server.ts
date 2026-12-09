@@ -21,8 +21,8 @@ export interface AppEnv {
   AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> } | null;
   /** Local development only: a stand-in transcription service. */
   TRANSCRIBE_DEV_URL?: string;
-  /** Site-wide voice-note phrases per calendar month before voice notes pause (default 300,000). */
-  TRANSCRIBE_MONTHLY_LIMIT?: string;
+  /** Site-wide seconds of voice-note audio per calendar month before voice notes pause (default 3,600,000). */
+  TRANSCRIBE_MONTHLY_SECONDS?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;

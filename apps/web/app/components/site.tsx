@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useRouteLoaderData } from "react-router";
+import { LINKEDIN_URL } from "./from-sina";
 
 export const SITE_URL = "https://democracy.io";
 
@@ -56,7 +57,7 @@ export function SiteFooter() {
         <span className="flex-[1_1_260px]">
           democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own newsletter.
           <span className="mt-2 block">
-            Built and run by <Link to="/about">Sina Khanifar</Link>.
+            Built and run by <a href={LINKEDIN_URL}>Sina Khanifar</a>.
           </span>
         </span>
         <Link to="/about">About</Link>

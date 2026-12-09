@@ -117,9 +117,7 @@ export async function action({ request }: Route.ActionArgs) {
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
   const unit = s("unit").trim();
-  const withIt = withUnit(verified, unit);
-  const unitError = withIt ? null : "Check your apartment or unit: something like Apt 4B, Suite 300 or #12. Or leave it blank.";
-  const address = withIt ?? verified;
+  const address = withUnit(verified, unit);
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
@@ -135,7 +133,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   if (joined && s("v") && s("v") !== joined.version.id) {
-    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 64) }, { status: 409 });
+    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 40) }, { status: 409 });
   }
   if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
 
@@ -154,8 +152,7 @@ export async function action({ request }: Route.ActionArgs) {
     const { forms } = await formsFor(picked.map((l) => l.bioguideId));
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
   }
-  // The unit error shows under its field (which gets focus), not again in the summary.
-  if (errors.length || unitError) return data({ errors, unitError, unit: unit.slice(0, 64), at: Date.now() }, { status: 400 });
+  if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const emailKey = await sha256Hex(`email:${sender.email.toLowerCase()}`);
@@ -163,7 +160,7 @@ export async function action({ request }: Route.ActionArgs) {
     ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
     hit(env.DB, `send:${emailKey}`, { limit: 10, windowSeconds: 3600 }),
   ]);
-  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 64) }, { status: 429 });
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 40) }, { status: 429 });
 
   const user = await getUser(env.DB, request);
   const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
@@ -253,15 +250,8 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
   const [applied, setApplied] = useState(false);
   const messageRef = useRef<HTMLTextAreaElement>(null);
-  const unitRef = useRef<HTMLInputElement>(null);
-  const unitState = (actionData ?? {}) as { unitError?: string | null; unit?: string; at?: number };
-  const unitError = unitState.unitError ?? null;
-  // Send is at the bottom of the page: take the person (and their screen reader) to the field.
-  useEffect(() => {
-    if (!unitError || !unitRef.current) return;
-    unitRef.current.scrollIntoView({ block: "center" });
-    unitRef.current.focus({ preventScroll: true });
-  }, [actionData]);
+  // What was typed in the unit field, kept when the form comes back with an error.
+  const typedUnit = (actionData as { unit?: string } | undefined)?.unit;
   const [topics, setTopics] = useState<Record<string, string>>({});
   const [suggested, setSuggested] = useState<Record<string, boolean>>({});
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
@@ -360,26 +350,17 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       Add it so replies by mail reach you.
                     </p>
                     <input
-                      ref={unitRef}
                       id="unit"
                       name="unit"
                       // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
                       autoComplete="section-unit address-line2"
                       enterKeyHint="done"
-                      maxLength={64}
+                      maxLength={40}
                       placeholder="Apt 4B"
-                      defaultValue={unitState.unit}
-                      aria-invalid={unitError ? true : undefined}
-                      aria-describedby={unitError ? "unit-error unit-hint" : "unit-hint"}
-                      // After a full page load (no JavaScript yet) the effect above can't run.
-                      autoFocus={Boolean(unitError)}
-                      className={`${inputClass} max-w-[14rem] ${unitError ? "border-[#B3261E]" : ""}`}
+                      defaultValue={typedUnit}
+                      aria-describedby="unit-hint"
+                      className={`${inputClass} max-w-[14rem]`}
                     />
-                    {unitError && (
-                      <p id="unit-error" role="alert" key={unitState.at} className="text-[14px] font-medium text-[#B3261E]">
-                        {unitError}
-                      </p>
-                    )}
                   </div>
                 )}
               </div>

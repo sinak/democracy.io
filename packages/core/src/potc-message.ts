@@ -7,7 +7,8 @@
 export const STANDALONE_UNITS = new Set(['Bsmt', 'Frnt', 'Lbby', 'Lowr', 'Ofc', 'Ph', 'Rear', 'Side', 'Uppr']);
 
 /** The unit part of a street line: "Apt 4B", "#4B", "Rear", or undefined. */
-export function unitLine(c: Pick<AddressComponents, 'secondaryDesignator' | 'secondaryNumber'>): string | undefined {
+export function unitLine(c: Pick<AddressComponents, 'secondaryDesignator' | 'secondaryNumber' | 'secondaryText'>): string | undefined {
+  if (c.secondaryText) return c.secondaryText;
   if (c.secondaryNumber) return c.secondaryDesignator ? `${c.secondaryDesignator} ${c.secondaryNumber}` : `#${c.secondaryNumber}`;
   return c.secondaryDesignator && STANDALONE_UNITS.has(c.secondaryDesignator) ? c.secondaryDesignator : undefined;
 }
@@ -21,6 +22,8 @@ export interface AddressComponents {
   /** "Apt", "Ste", "Unit"...; without it a secondary number is sent as "#4B". */
   secondaryDesignator?: string;
   secondaryNumber?: string;
+  /** A unit the person typed on the write page, as typed ("Apt 4B", "#12"). */
+  secondaryText?: string;
   cityName?: string;
   stateAbbreviation?: string;
   stateName?: string;

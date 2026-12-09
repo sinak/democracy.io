@@ -70,33 +70,79 @@ export async function verifyAddress(
   return data.map(fromSmarty).filter((a): a is VerifiedAddress => a !== null);
 }
 
-// Units people type on the write page, as Smarty writes their designators.
-const DESIGNATORS: Record<string, string> = {
-  apt: "Apt", apartment: "Apt", unit: "Unit", ste: "Ste", suite: "Ste", fl: "Fl", floor: "Fl",
-  rm: "Rm", room: "Rm", bldg: "Bldg", building: "Bldg", lot: "Lot", spc: "Spc", space: "Spc",
-  trlr: "Trlr", trailer: "Trlr", dept: "Dept", ph: "Ph", penthouse: "Ph",
-};
+// Units people type on the write page, written the way Smarty writes them.
+// Whole words only, looked up with Map so "constructor" is just a word.
+const DESIGNATORS = new Map(
+  Object.entries({
+    apt: "Apt", apartment: "Apt", unit: "Unit", ste: "Ste", suite: "Ste", fl: "Fl", floor: "Fl",
+    rm: "Rm", room: "Rm", bldg: "Bldg", building: "Bldg", lot: "Lot", spc: "Spc", space: "Spc",
+    trlr: "Trlr", trailer: "Trlr", dept: "Dept", ph: "Ph", penthouse: "Ph", rear: "Rear",
+    frnt: "Frnt", front: "Frnt", lowr: "Lowr", lower: "Lowr", uppr: "Uppr", upper: "Uppr",
+    bsmt: "Bsmt", basement: "Bsmt", side: "Side", ofc: "Ofc", office: "Ofc",
+  }),
+);
+// These stand alone ("Rear"); the rest need a number after them ("Apt 4B").
+const ALONE = new Set(["Ph", "Rear", "Frnt", "Lowr", "Uppr", "Bsmt", "Side", "Ofc"]);
+const BLANK = new Set(["none", "n/a", "na", "no", "-"]);
 
 /**
- * Adds an apartment or suite the person typed after verification (the address
- * forms ask only for street + ZIP: every unit at an address is in the same
- * district). "Apt 4B", "apt. 4b", "#4B", "4B" all work. The district never
- * changes, so there's no second Smarty lookup. Ignored if the verified address
- * already has a unit, or if the text isn't a plausible unit.
+ * Reads what someone typed in the unit field: "Apt 4B", "apt. 4b", "Apt-4B",
+ * "Suite 300.", "#4B", "4B", "Bldg 2, Apt 4", "Rear". Returns "blank" for
+ * nothing (or "none", "n/a"), null for something that isn't a unit.
  */
-export function withUnit(a: VerifiedAddress, raw: string): VerifiedAddress {
-  const text = raw.trim().replace(/\s+/g, " ");
-  if (!text || text.length > 32 || a.components.secondaryNumber) return a;
-  const m = /^([a-z]+)\.?\s*#?\s*(.+)$/i.exec(text);
-  const designator = m ? DESIGNATORS[m[1].toLowerCase()] : undefined;
-  // Upper case, as Smarty writes units ("4b" → "4B").
-  const number = (designator ? m![2] : text.replace(/^#\s*/, "")).trim().toUpperCase();
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} \-/]{0,15}$/u.test(number)) return a;
-  const unit = designator ? `${designator} ${number}` : `#${number}`;
+export function parseUnit(raw: string): { designator?: string; number?: string } | "blank" | null {
+  const text = raw.trim().replace(/\s+/g, " ").replace(/[.,]+$/, "");
+  if (!text || BLANK.has(text.toLowerCase())) return "blank";
+  if (text.length > 32) return null;
+  // "Apt-4B", "Apt#4B", "Apt.4B" → "Apt 4B"
+  const spaced = text.replace(/\b([A-Za-z]+)[-#.](?=[\p{L}\p{N}#])/gu, (m, w: string) => (DESIGNATORS.has(w.toLowerCase()) ? `${w} ` : m));
+  const parts: string[] = [];
+  let needsNumber = false;
+  let lastNumber: number | null = null;
+  for (const token of spaced.split(/[\s,]+/).filter(Boolean)) {
+    const word = DESIGNATORS.get(token.replace(/\.$/, "").toLowerCase());
+    if (word && !token.startsWith("#")) {
+      if (needsNumber) return null;
+      parts.push(word);
+      needsNumber = !ALONE.has(word);
+      continue;
+    }
+    const n = token.replace(/^#\s*/, "").toUpperCase();
+    // A unit number has a digit ("4B", "12", "2-A"), or is a letter or two ("B").
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}\-/]{0,7}$/u.test(n) || !(/\p{N}/u.test(n) || n.length <= 2)) return null;
+    parts.push(n);
+    lastNumber = parts.length - 1;
+    needsNumber = false;
+  }
+  if (needsNumber || !parts.length) return null;
+  if (lastNumber === null) return { designator: parts.join(" ") };
+  const designator = parts.slice(0, lastNumber).join(" ") || undefined;
+  // Anything after the last number is a stand-alone word ("4 Rear"): keep it with the number.
+  const number = parts.slice(lastNumber).join(" ");
+  return { designator, number };
+}
+
+/** True when Smarty (or the person) already gave this address a unit, "Rear" included. */
+export function hasUnit(a: VerifiedAddress): boolean {
+  return Boolean(a.components.secondaryNumber || a.components.secondaryDesignator);
+}
+
+/**
+ * Adds the apartment or suite from the write page (the address forms ask only
+ * for street + ZIP: every unit at an address is in the same district, so there's
+ * no second Smarty lookup). Returns the address unchanged for a blank field or
+ * an address that already has a unit, and null for text that isn't a unit.
+ */
+export function withUnit(a: VerifiedAddress, raw: string): VerifiedAddress | null {
+  const unit = parseUnit(raw);
+  if (unit === "blank" || hasUnit(a)) return a;
+  if (!unit) return null;
+  const label = unit.number ? (unit.designator ? `${unit.designator} ${unit.number}` : `#${unit.number}`) : unit.designator!;
   const [line1, ...rest] = a.address.split(", ");
   return {
     ...a,
-    address: [`${line1} ${unit}`, ...rest].join(", "),
-    components: { ...a.components, secondaryDesignator: designator, secondaryNumber: number },
+    // Units in one building can have their own ZIP+4: send only the 5-digit ZIP.
+    address: [`${line1} ${label}`, ...rest].join(", ").replace(/(\d{5})-\d{4}\b/, "$1"),
+    components: { ...a.components, secondaryDesignator: unit.designator, secondaryNumber: unit.number, plus4Code: undefined },
   };
 }

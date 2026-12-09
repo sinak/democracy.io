@@ -75,7 +75,8 @@ export function makePOTCMessage(
     components.streetPostdirection,
     components.streetSuffix,
     // The apartment or suite, so a reply can reach the person.
-    components.secondaryNumber ? (components.secondaryDesignator ? `${components.secondaryDesignator} ${components.secondaryNumber}` : `#${components.secondaryNumber}`) : undefined,
+    // A designator alone ("Rear") counts too.
+    components.secondaryNumber ? (components.secondaryDesignator ? `${components.secondaryDesignator} ${components.secondaryNumber}` : `#${components.secondaryNumber}`) : components.secondaryDesignator,
   ]
     .filter(Boolean)
     .join(' ');

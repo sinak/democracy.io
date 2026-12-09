@@ -18,7 +18,7 @@ import {
 } from "~/lib/flow.server";
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
-import { withUnit } from "~/lib/address.server";
+import { hasUnit, withUnit } from "~/lib/address.server";
 import { MAX_MESSAGE } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -68,7 +68,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   return {
     token: token!,
-    address: { label: address.address, state: address.state, hasUnit: Boolean(address.components.secondaryNumber) },
+    address: { label: address.address, state: address.state, hasUnit: hasUnit(address) },
     offices: legislators.map((l) => {
       const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
       return {
@@ -116,8 +116,10 @@ export async function action({ request }: Route.ActionArgs) {
   const s = (k: string) => String(form.get(k) ?? "");
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
-  const unit = s("unit").trim();
-  const address = withUnit(verified, unit);
+  const unit = s("unit").trim().slice(0, 32);
+  const withIt = withUnit(verified, unit);
+  const unitError = withIt ? null : "Check your apartment or unit: something like Apt 4B, Suite 300 or #12. Or leave it blank.";
+  const address = withIt ?? verified;
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
@@ -148,12 +150,12 @@ export async function action({ request }: Route.ActionArgs) {
   };
   const errors = validateSend({ subject, message, recipients: picked, sender });
   if (s("phone").trim() && !phone.phone) errors.push("Check your phone number: it needs 10 digits.");
-  if (unit && address === verified && !verified.components.secondaryNumber) errors.push("Check your apartment or unit: something like Apt 4B or #12.");
   if (!errors.length) {
     const { forms } = await formsFor(picked.map((l) => l.bioguideId));
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
   }
-  if (errors.length) return data({ errors }, { status: 400 });
+  // The unit error shows under its field (which gets focus), not again in the summary.
+  if (errors.length || unitError) return data({ errors, unitError, unit, at: Date.now() }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const emailKey = await sha256Hex(`email:${sender.email.toLowerCase()}`);
@@ -251,6 +253,15 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
   const [applied, setApplied] = useState(false);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const unitRef = useRef<HTMLInputElement>(null);
+  const unitState = (actionData ?? {}) as { unitError?: string | null; unit?: string; at?: number };
+  const unitError = unitState.unitError ?? null;
+  // Send is at the bottom of the page: take the person (and their screen reader) to the field.
+  useEffect(() => {
+    if (!unitError || !unitRef.current) return;
+    unitRef.current.scrollIntoView({ block: "center" });
+    unitRef.current.focus({ preventScroll: true });
+  }, [actionData]);
   const [topics, setTopics] = useState<Record<string, string>>({});
   const [suggested, setSuggested] = useState<Record<string, boolean>>({});
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
@@ -338,18 +349,40 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 {!d.address.hasUnit && (
                   // Not on the address form (every unit is in the same district), but
                   // offices use the full address to write back by post.
-                  <label className="mt-3 flex flex-col gap-1 text-[14.5px] font-semibold text-ink">
-                    <span>
-                      Apartment or unit? <span className="font-normal text-muted">Add it so replies by mail reach you.</span>
-                    </span>
+                  <div className="mt-3 flex flex-col gap-1">
+                    <label htmlFor="unit" className="text-[14.5px] font-semibold text-ink">
+                      Apartment or unit <span className="font-normal text-muted">(optional)</span>
+                    </label>
+                    <p id="unit-hint" className="text-[14px] text-muted">
+                      Add it so replies by mail reach you.
+                    </p>
                     <input
+                      ref={unitRef}
+                      id="unit"
                       name="unit"
-                      autoComplete="address-line2"
+                      // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
+                      autoComplete="section-unit address-line2"
+                      enterKeyHint="done"
                       maxLength={32}
                       placeholder="Apt 4B"
-                      className={`${inputClass} max-w-[14rem]`}
+                      defaultValue={unitState.unit}
+                      aria-invalid={unitError ? true : undefined}
+                      aria-describedby={unitError ? "unit-error unit-hint" : "unit-hint"}
+                      // Enter here shouldn't send the letter before the rest of the page is read.
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className={`${inputClass} max-w-[14rem] ${unitError ? "border-[#B3261E]" : ""}`}
                     />
-                  </label>
+                    {unitError && (
+                      <p id="unit-error" key={unitState.at} className="text-[14px] font-medium text-[#B3261E]">
+                        {unitError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 

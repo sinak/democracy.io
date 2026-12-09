@@ -18,6 +18,7 @@ import {
 } from "~/lib/flow.server";
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
+import { withUnit } from "~/lib/address.server";
 import { MAX_MESSAGE } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -67,7 +68,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   return {
     token: token!,
-    address: { label: address.address, state: address.state },
+    address: { label: address.address, state: address.state, hasUnit: Boolean(address.components.secondaryNumber) },
     offices: legislators.map((l) => {
       const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
       return {
@@ -113,8 +114,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const s = (k: string) => String(form.get(k) ?? "");
-  const address = await readAddress(s("a"));
-  if (!address) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
+  const verified = await readAddress(s("a"));
+  if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
+  const unit = s("unit").trim();
+  const address = withUnit(verified, unit);
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
@@ -145,6 +148,7 @@ export async function action({ request }: Route.ActionArgs) {
   };
   const errors = validateSend({ subject, message, recipients: picked, sender });
   if (s("phone").trim() && !phone.phone) errors.push("Check your phone number: it needs 10 digits.");
+  if (unit && address === verified && !verified.components.secondaryNumber) errors.push("Check your apartment or unit: something like Apt 4B or #12.");
   if (!errors.length) {
     const { forms } = await formsFor(picked.map((l) => l.bioguideId));
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
@@ -331,6 +335,22 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     Change address
                   </Link>
                 </div>
+                {!d.address.hasUnit && (
+                  // Not on the address form (every unit is in the same district), but
+                  // offices use the full address to write back by post.
+                  <label className="mt-3 flex flex-col gap-1 text-[14.5px] font-semibold text-ink">
+                    <span>
+                      Apartment or unit? <span className="font-normal text-muted">Add it so replies by mail reach you.</span>
+                    </span>
+                    <input
+                      name="unit"
+                      autoComplete="address-line2"
+                      maxLength={32}
+                      placeholder="Apt 4B"
+                      className={`${inputClass} max-w-[14rem]`}
+                    />
+                  </label>
+                )}
               </div>
 
               <ErrorList errors={actionData?.errors} />

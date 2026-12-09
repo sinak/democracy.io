@@ -69,3 +69,34 @@ export async function verifyAddress(
   const data = (await res.json()) as SmartyCandidate[];
   return data.map(fromSmarty).filter((a): a is VerifiedAddress => a !== null);
 }
+
+// Units people type on the write page, as Smarty writes their designators.
+const DESIGNATORS: Record<string, string> = {
+  apt: "Apt", apartment: "Apt", unit: "Unit", ste: "Ste", suite: "Ste", fl: "Fl", floor: "Fl",
+  rm: "Rm", room: "Rm", bldg: "Bldg", building: "Bldg", lot: "Lot", spc: "Spc", space: "Spc",
+  trlr: "Trlr", trailer: "Trlr", dept: "Dept", ph: "Ph", penthouse: "Ph",
+};
+
+/**
+ * Adds an apartment or suite the person typed after verification (the address
+ * forms ask only for street + ZIP: every unit at an address is in the same
+ * district). "Apt 4B", "apt. 4b", "#4B", "4B" all work. The district never
+ * changes, so there's no second Smarty lookup. Ignored if the verified address
+ * already has a unit, or if the text isn't a plausible unit.
+ */
+export function withUnit(a: VerifiedAddress, raw: string): VerifiedAddress {
+  const text = raw.trim().replace(/\s+/g, " ");
+  if (!text || text.length > 32 || a.components.secondaryNumber) return a;
+  const m = /^([a-z]+)\.?\s*#?\s*(.+)$/i.exec(text);
+  const designator = m ? DESIGNATORS[m[1].toLowerCase()] : undefined;
+  // Upper case, as Smarty writes units ("4b" → "4B").
+  const number = (designator ? m![2] : text.replace(/^#\s*/, "")).trim().toUpperCase();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} \-/]{0,15}$/u.test(number)) return a;
+  const unit = designator ? `${designator} ${number}` : `#${number}`;
+  const [line1, ...rest] = a.address.split(", ");
+  return {
+    ...a,
+    address: [`${line1} ${unit}`, ...rest].join(", "),
+    components: { ...a.components, secondaryDesignator: designator, secondaryNumber: number },
+  };
+}

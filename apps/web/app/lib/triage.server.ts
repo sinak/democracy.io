@@ -116,7 +116,9 @@ export async function triageFeedback(db: D1Database, llm: LlmConfig, gh: TriageT
     const summary = plain(String(out.summary ?? ""), 2000);
     const now = new Date().toISOString();
     if (category === "spam") {
-      await db.prepare("UPDATE feedback SET status = 'spam', category = 'spam', triaged_at = ? WHERE id = ? AND status = 'new'").bind(now, row.id).run();
+      // Not hidden: the AI can mistake a real report for spam, so it stays on /admin/feedback
+      // (as "Not filed", category spam) until a person marks it spam or archives it.
+      await db.prepare("UPDATE feedback SET status = 'not_filed', category = 'spam', triaged_at = ? WHERE id = ? AND status = 'new'").bind(now, row.id).run();
       triaged++;
       continue;
     }

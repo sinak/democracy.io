@@ -1,9 +1,12 @@
 // The street address field of the address forms, with suggestions as you type
 // (ARIA 1.2 combobox with a listbox popup). Picking a suggestion also fills the
-// form's city and ZIP fields. Without JavaScript, or if suggestions are off or
-// fail, it is a plain text field, and the browser's own address autofill keeps working.
+// form's ZIP field and keeps the suggestion's city in a hidden field, so Smarty
+// doesn't have to guess between towns that share a ZIP. Without JavaScript, or if
+// suggestions are off or fail, it is a plain text field, and the browser's own
+// address autofill keeps working (with UnitAndZipFields there are three address
+// fields, which Firefox needs before it offers saved addresses).
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { AddressSuggestion } from "~/lib/constants";
+import { ZIP_PATTERN, type AddressSuggestion } from "~/lib/constants";
 
 // Long enough to skip lookups between keystrokes of a typist, short enough to feel live.
 const DEBOUNCE_MS = 250;
@@ -42,8 +45,7 @@ const nativeValue = typeof window === "undefined" ? undefined : Object.getOwnPro
 function setFieldValue(form: HTMLFormElement | null, name: string, value: string) {
   const el = form?.elements.namedItem(name);
   if (!(el instanceof HTMLInputElement)) return;
-  // Always set, even to "", so a previous address's city can't linger. The
-  // native setter keeps React's change tracking working if a field is ever controlled.
+  // The native setter keeps React's change tracking working if a field is ever controlled.
   if (nativeValue) nativeValue.call(el, value);
   else el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -56,6 +58,7 @@ export function StreetAddressField({
   label = "Street address",
   placeholder,
   defaultValue,
+  defaultCity,
   id: idProp,
 }: {
   className: string;
@@ -63,6 +66,8 @@ export function StreetAddressField({
   label?: string;
   placeholder?: string;
   defaultValue?: string;
+  /** The city of a suggestion picked before the form came back with an error. */
+  defaultCity?: string;
   id?: string;
 }) {
   const auto = useId();
@@ -85,7 +90,10 @@ export function StreetAddressField({
   // Bumped whenever pending work must be ignored (new text, Escape, blur, pick, autofill).
   const generation = useRef(0);
   // What the field held right after a pick, so adding "Apt 4" doesn't reopen the list.
-  const picked = useRef<string | null>(null);
+  const picked = useRef<string | null>(defaultCity && defaultValue ? defaultValue : null);
+  // The picked suggestion's town, sent along (hidden) and shown under the field.
+  // Cleared as soon as the street is edited into something else.
+  const [place, setPlace] = useState<{ city: string; state: string } | null>(defaultCity ? { city: defaultCity, state: "" } : null);
 
   const items = list.items;
   const expanded = open && items.length > 0;
@@ -169,12 +177,11 @@ export function StreetAddressField({
     else input.value = s.street;
     before.current = s.street;
     picked.current = s.street;
-    setFieldValue(input.form, "city", s.city);
+    setPlace(s.city ? { city: s.city, state: s.state } : null);
     setFieldValue(input.form, "zip", s.zip);
     close();
-    setStatus(`Filled in ${s.label}. Add an apartment or unit number if you have one.`);
+    setStatus(`Filled in ${s.label}. Add an apartment or unit number below if you have one.`);
     input.focus();
-    // Caret at the end, ready for a unit number.
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
@@ -184,17 +191,37 @@ export function StreetAddressField({
     before.current = value;
     // The text changed, so nothing is highlighted any more: Enter submits what's typed.
     setActive(-1);
-    if (looksAutofilled(e.currentTarget, e.nativeEvent, prev)) {
-      // Autofill: the browser filled the whole address. Stay out of the way.
+    const keepsPick = picked.current !== null && value.startsWith(picked.current);
+    if (!keepsPick) {
+      picked.current = null;
+      setPlace(null);
+    }
+    if (looksAutofilled(e.currentTarget, e.nativeEvent, prev) || keepsPick) {
+      // Autofill filled the whole address, or the person is adding to a picked
+      // one (say "Apt 4"). Stay out of the way.
       close();
       return;
     }
-    if (picked.current && value.startsWith(picked.current)) {
-      close();
-      return;
-    }
-    picked.current = null;
     request(value);
+  }
+
+  // A pasted multi-line address would lose its line breaks ("123 Main StApt 4"):
+  // join the lines with commas instead.
+  function onPaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text/plain");
+    if (!/[\r\n]/.test(text)) return;
+    e.preventDefault();
+    const joined = text
+      .split(/[\r\n]+/)
+      .map((l) => l.trim().replace(/,$/, ""))
+      .filter(Boolean)
+      .join(", ");
+    // insertText keeps undo working and fires a normal input event.
+    if (!document.execCommand("insertText", false, joined)) {
+      const input = e.currentTarget;
+      input.setRangeText(joined, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, "end");
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+    }
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -306,7 +333,7 @@ export function StreetAddressField({
         id={id}
         name="street"
         required
-        autoComplete="street-address"
+        autoComplete="address-line1"
         placeholder={placeholder}
         defaultValue={defaultValue}
         className={inputClassName}
@@ -315,7 +342,9 @@ export function StreetAddressField({
         aria-expanded={expanded}
         aria-controls={listId}
         aria-activedescendant={expanded && active >= 0 ? `${id}-opt-${active}` : undefined}
+        aria-describedby={place ? `${id}-place` : undefined}
         onInput={onInput}
+        onPaste={onPaste}
         onKeyDown={onKeyDown}
         onBlur={cancelPending}
         onClick={() => {
@@ -323,6 +352,12 @@ export function StreetAddressField({
           if (!open && items.length && list.forQuery === currentQuery()) setOpen(true);
         }}
       />
+      <input type="hidden" name="city" value={place?.city ?? ""} />
+      {place && (
+        <p id={`${id}-place`} className="text-[13.5px] leading-snug font-normal text-muted">
+          {[place.city, place.state].filter(Boolean).join(", ")}
+        </p>
+      )}
       <div
         ref={popupRef}
         hidden={!expanded}
@@ -360,6 +395,46 @@ export function StreetAddressField({
       <p className="sr-only" role="status" aria-live="polite">
         {status}
       </p>
+    </div>
+  );
+}
+
+/** The optional apartment field and the ZIP, side by side, to go under StreetAddressField. */
+export function UnitAndZipFields({
+  labelClassName,
+  inputClassName,
+  defaultUnit,
+  defaultZip,
+  zipPlaceholder,
+}: {
+  labelClassName: string;
+  inputClassName: string;
+  defaultUnit?: string;
+  defaultZip?: string;
+  zipPlaceholder?: string;
+}) {
+  return (
+    <div className="grid grid-cols-2 items-end gap-3">
+      <label className={labelClassName}>
+        <span>
+          Apt / unit <span className="font-normal text-muted">(optional)</span>
+        </span>
+        <input name="unit" autoComplete="address-line2" maxLength={40} defaultValue={defaultUnit} className={inputClassName} />
+      </label>
+      <label className={labelClassName}>
+        ZIP
+        <input
+          name="zip"
+          required
+          inputMode="numeric"
+          autoComplete="postal-code"
+          placeholder={zipPlaceholder}
+          pattern={ZIP_PATTERN}
+          title="A 5-digit ZIP code, like 20500"
+          defaultValue={defaultZip}
+          className={inputClassName}
+        />
+      </label>
     </div>
   );
 }

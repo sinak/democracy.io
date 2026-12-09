@@ -2,11 +2,12 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
-import { StreetAddressField } from "~/components/street-address-field";
+import { StreetAddressField, UnitAndZipFields } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp } from "~/lib/crypto.server";
 import { clientIp, lookupAddress, signAddress } from "~/lib/flow.server";
+import { readAddressForm } from "~/lib/address-form.server";
 import { hit } from "~/lib/rate-limit.server";
 import { campaignCount, campaignModerationTextFor, currentVersion, getCampaignBySlug, isJoinable, publicLetters, versions } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
@@ -94,18 +95,16 @@ export async function action({ params, request }: Route.ActionArgs) {
   const form = await request.formData();
   const intent = String(form.get("intent"));
   if (intent === "join") {
-    const street = String(form.get("street") ?? "").trim();
-    const city = String(form.get("city") ?? "").trim();
-    const zip = String(form.get("zip") ?? "").trim();
-    if (!street || !/^\d{5}(-\d{4})?$/.test(zip)) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null }, { status: 400 });
+    const { values, lookup } = readAddressForm(form);
+    if (!lookup) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null, values }, { status: 400 });
     const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-    if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null }, { status: 429 });
-    const found = await lookupAddress({ street, city, zip }).catch(() => null);
-    if (!found) return data({ intent, errors: ["We couldn't check that address right now. Please try again."], choices: null }, { status: 502 });
-    if (!found.length) return data({ intent, errors: ["We couldn't find that address. Check the street number and ZIP."], choices: null }, { status: 400 });
+    if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null, values }, { status: 429 });
+    const found = await lookupAddress(lookup).catch(() => null);
+    if (!found) return data({ intent, errors: ["We couldn't check that address right now. Please try again."], choices: null, values }, { status: 502 });
+    if (!found.length) return data({ intent, errors: ["We couldn't find that address. Check the street number and ZIP, and include an apartment number if you have one."], choices: null, values }, { status: 400 });
     const hrefs = await Promise.all(found.map(async (a) => `/write?c=${encodeURIComponent(c.slug)}&a=${encodeURIComponent(await signAddress(a))}`));
     if (hrefs.length === 1) throw redirect(hrefs[0]);
-    return { intent, errors: null, choices: found.map((a, i) => ({ label: a.address, href: hrefs[i] })) };
+    return { intent, errors: null, choices: found.map((a, i) => ({ label: a.address, href: hrefs[i] })), values };
   }
   if (intent === "report") {
     const reason = String(form.get("reason") ?? "").trim().slice(0, 1000);
@@ -132,6 +131,8 @@ export async function action({ params, request }: Route.ActionArgs) {
 
 export default function CampaignPage({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
+  const joinValues = actionData?.intent === "join" && "values" in actionData ? actionData.values : undefined;
+  const joining = nav.state === "submitting" && nav.formData?.get("intent") === "join";
   const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
   const to = d.c.recipients === "senate" ? "Goes to your two senators" : d.c.recipients === "house" ? "Goes to your House representative" : "Goes to your House rep and both senators";
   const shareUrl = `${d.site}/c/${d.c.slug}`;
@@ -239,11 +240,9 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                     {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
                   </div>
                 )}
-                <div className="grid gap-3.5">
-                  <StreetAddressField className={labelClass} inputClassName={inputClass} />
-                  <label className={`${labelClass} max-w-[11rem]`}>ZIP<input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} /></label>
-                </div>
-                <button className={buttonPrimary} disabled={nav.state === "submitting"}>{nav.state === "submitting" ? "Finding your legislators…" : "Continue"}</button>
+                <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} defaultCity={joinValues?.city} />
+                <UnitAndZipFields labelClassName={labelClass} inputClassName={inputClass} defaultUnit={joinValues?.unit} defaultZip={joinValues?.zip} />
+                <button className={buttonPrimary} disabled={joining}>{joining ? "Finding your legislators…" : "Continue"}</button>
               </Form>
             </>
           ) : (

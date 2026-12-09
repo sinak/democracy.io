@@ -34,7 +34,7 @@ export async function readMcpAddress(token: string | null): Promise<VerifiedAddr
   return v?.mcp && typeof v.mcp.state === "string" ? v.mcp : null;
 }
 
-export function lookupAddress(input: { street: string; city?: string; zip: string }) {
+export function lookupAddress(input: { street: string; secondary?: string; city?: string; zip: string }) {
   return verifyAddress(input, { baseUrl: env.SMARTY_BASE_URL, authId: env.SMARTY_AUTH_ID, authToken: env.SMARTY_AUTH_TOKEN });
 }
 

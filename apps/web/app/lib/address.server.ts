@@ -45,7 +45,7 @@ export function fromSmarty(c: SmartyCandidate): VerifiedAddress | null {
 export class AddressError extends Error {}
 
 export async function verifyAddress(
-  input: { street: string; city?: string; zip: string },
+  input: { street: string; secondary?: string; city?: string; zip: string },
   cfg: { baseUrl?: string; authId?: string; authToken?: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<VerifiedAddress[]> {
@@ -54,6 +54,7 @@ export async function verifyAddress(
   url.searchParams.set("auth-id", cfg.authId);
   url.searchParams.set("auth-token", cfg.authToken);
   url.searchParams.set("street", input.street);
+  if (input.secondary) url.searchParams.set("secondary", input.secondary);
   if (input.city) url.searchParams.set("city", input.city);
   url.searchParams.set("zipcode", input.zip);
   url.searchParams.set("candidates", "5");

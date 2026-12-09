@@ -239,10 +239,9 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                     {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
                   </div>
                 )}
-                <StreetAddressField className={labelClass} inputClassName={inputClass} />
-                <div className="flex flex-wrap gap-3">
-                  <label className={`${labelClass} flex-[2_1_150px]`}>City<input name="city" autoComplete="address-level2" className={inputClass} /></label>
-                  <label className={`${labelClass} flex-[1_1_90px]`}>ZIP<input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} /></label>
+                <div className="grid gap-3.5">
+                  <StreetAddressField className={labelClass} inputClassName={inputClass} />
+                  <label className={`${labelClass} max-w-[11rem]`}>ZIP<input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} /></label>
                 </div>
                 <button className={buttonPrimary} disabled={nav.state === "submitting"}>{nav.state === "submitting" ? "Finding your legislators…" : "Continue"}</button>
               </Form>

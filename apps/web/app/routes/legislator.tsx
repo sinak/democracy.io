@@ -291,13 +291,9 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </div>
             <Form method="post" action="/?index" className="flex flex-col gap-3.5">
               <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
-              <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
-              <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.6fr_1fr]">
-                <label className={labelClass}>
-                  City
-                  <input name="city" autoComplete="address-level2" className={inputClass} />
-                </label>
-                <label className={labelClass}>
+              <div className="grid gap-3.5">
+                <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
+                <label className={`${labelClass} max-w-[11rem]`}>
                   ZIP
                   <input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} />
                 </label>

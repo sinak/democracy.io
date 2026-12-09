@@ -131,25 +131,16 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                   ))}
                 </div>
               )}
-              <StreetAddressField
-                id="street"
-                className={labelClass}
-                inputClassName={inputClass}
-                placeholder="1600 Pennsylvania Ave"
-                defaultValue={values?.street}
-              />
-              <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.65fr_1fr] sm:gap-3.5">
-                <label className={labelClass}>
-                  City
-                  <input
-                    name="city"
-                    autoComplete="address-level2"
-                    placeholder="Washington"
-                    defaultValue={values?.city}
-                    className={inputClass}
-                  />
-                </label>
-                <label className={labelClass}>
+              {/* Street and ZIP are enough: Smarty finds the city and state, and the district. */}
+              <div className="grid gap-3.5 sm:grid-cols-[1fr_8.5rem] sm:gap-3">
+                <StreetAddressField
+                  id="street"
+                  className={labelClass}
+                  inputClassName={inputClass}
+                  placeholder="1600 Pennsylvania Ave"
+                  defaultValue={values?.street}
+                />
+                <label className={`${labelClass} max-w-[11rem] sm:max-w-none`}>
                   ZIP
                   <input
                     name="zip"

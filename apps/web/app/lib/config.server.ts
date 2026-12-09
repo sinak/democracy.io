@@ -17,6 +17,12 @@ export interface AppEnv {
   HERE_BASE_URL?: string;
   /** Site-wide address suggestion lookups per calendar month before they switch off (default 100,000). */
   ADDRESS_SUGGEST_MONTHLY_LIMIT?: string;
+  /** Workers AI, for voice notes (Whisper). Unset locally unless TRANSCRIBE_DEV_URL points at the stand-in. */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> } | null;
+  /** Local development only: a stand-in transcription service. */
+  TRANSCRIBE_DEV_URL?: string;
+  /** Site-wide seconds of voice-note audio per calendar month before voice notes pause (default 3,600,000). */
+  TRANSCRIBE_MONTHLY_SECONDS?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;

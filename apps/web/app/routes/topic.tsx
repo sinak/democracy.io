@@ -8,7 +8,7 @@ import { MIN_PUBLIC_COUNT } from "~/lib/constants";
 import { NewsBox } from "~/components/writing-help";
 import { briefFor } from "~/lib/news.server";
 import { campaignsForTopic, getIssue, getIssueBySlug, issuesInArea, topicStats } from "~/lib/issues.server";
-import { topicWeeks } from "~/lib/send-counts.server";
+import { topicDays } from "~/lib/send-counts.server";
 import { buildTrends, type Trends } from "~/lib/trend";
 import { TrendChart } from "~/components/trend-chart";
 
@@ -26,7 +26,7 @@ export async function loader({ params }: Route.LoaderArgs) {
     issue.kind === "policy_area" ? issuesInArea(env.DB, issue.id) : Promise.resolve([]),
     issue.policy_area_id ? getIssue(env.DB, issue.policy_area_id) : Promise.resolve(null),
     briefFor(env.DB, issue.id).catch(() => null),
-    topicWeeks(env.DB, issue)
+    topicDays(env.DB, issue)
       .then((rows) => buildTrends(rows))
       .catch(() => noTrend),
   ]);
@@ -117,6 +117,7 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
         {(d.trends.year || d.trends.all) && (
           <div className="mt-12 max-w-3xl">
             <TrendChart
+              key={topic.id}
               id="over-time"
               title="People writing about this over time"
               trends={d.trends}

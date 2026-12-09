@@ -4,7 +4,7 @@ import { Page, SITE_URL } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { topicDirectory } from "~/lib/issues.server";
 import { trendingTopics } from "~/lib/trending.server";
-import { activeTopicWeeks } from "~/lib/send-counts.server";
+import { activeTopicDays } from "~/lib/send-counts.server";
 import { addDays, mondayOf, risingTopics } from "~/lib/trend";
 import { Sparkline } from "~/components/trend-chart";
 
@@ -22,7 +22,7 @@ export async function loader() {
   const [trending, directory, rising] = await Promise.all([
     trendingTopics(env.DB, { limit: 12 }),
     topicDirectory(env.DB),
-    activeTopicWeeks(env.DB, addDays(mondayOf(now), -7 * 12))
+    activeTopicDays(env.DB, addDays(mondayOf(now), -7 * 12))
       .then((rows) => risingTopics(rows, { now }))
       .catch(() => []),
   ]);
@@ -68,8 +68,8 @@ export default function Topics({ loaderData }: Route.ComponentProps) {
         {rising.length > 0 && (
           <section className="mt-12" aria-labelledby="rising">
             <h2 id="rising" className="font-display text-2xl font-semibold">Rising</h2>
-            <p className="mt-1 text-[15px] text-muted">More people writing in the last four weeks than in the two months before.</p>
-            <ol className="mt-4 grid max-w-4xl grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-x-8">
+            <p className="mt-1 text-[15px] text-muted">More people writing each week over the last four weeks than in the two months before.</p>
+            <ol className="mt-4 grid max-w-4xl grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-8">
               {rising.map((t) => (
                 <li key={t.slug} className="border-b border-line">
                   <Link

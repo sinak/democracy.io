@@ -7,7 +7,7 @@ import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonPrimary, i
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { activeCampaignsInState, topTopicsFor } from "~/lib/seo-queries.server";
-import { legislatorWeeks } from "~/lib/send-counts.server";
+import { legislatorDays } from "~/lib/send-counts.server";
 import { buildTrends, type Trends } from "~/lib/trend";
 import { TrendChart } from "~/components/trend-chart";
 import {
@@ -38,7 +38,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const [topics, campaigns, trends] = await Promise.all([
     topTopicsFor(env.DB, legislator.bioguideId).catch(() => []),
     activeCampaignsInState(env.DB, legislator.state).catch(() => []),
-    legislatorWeeks(env.DB, legislator.bioguideId)
+    legislatorDays(env.DB, legislator.bioguideId)
       .then((rows) => buildTrends(rows))
       .catch(() => noTrend),
   ]);
@@ -189,6 +189,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
           {(trends.year || trends.all) && (
             <div className="border-t border-line pt-7">
               <TrendChart
+                key={l.bioguideId}
                 id="volume-h"
                 title={`Messages to ${shortTitle(l)} over time`}
                 trends={trends}

@@ -1,20 +1,25 @@
 // A light bar chart of how many people wrote over time: plain HTML bars (no chart
-// library), a readout that follows hover, tap and arrow keys, and the numbers as a table.
-// Bars under the public threshold arrive as null and draw nothing.
-import { useState, type KeyboardEvent } from "react";
+// library), a readout that follows the pointer, a finger dragged across, and arrow keys,
+// plus the numbers as a table. Counts arrive already rounded, with anything under the
+// public threshold as null, which draws no bar.
+import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MIN_PUBLIC_COUNT } from "~/lib/constants";
-import type { Trend, Trends } from "~/lib/trend";
+import { ROUND_TO, type Trend, type Trends } from "~/lib/trend";
 
-const GRAIN_WORD = { week: "week", month: "month", quarter: "quarter", year: "year" } as const;
+const fmt = (n: number) => n.toLocaleString("en-US");
 
 function compact(n: number) {
-  return n >= 10_000 ? `${Math.round(n / 1000).toLocaleString("en-US")}K` : n.toLocaleString("en-US");
+  return n >= 10_000 ? `${fmt(Math.round(n / 1000))}K` : fmt(n);
 }
 
 function defaultIndex(t: Trend) {
-  // The last finished period: the current one is still filling up.
-  return t.bars.length > 1 ? t.bars.length - 2 : t.bars.length - 1;
+  // The last finished period: a month, quarter or year we're still in is partial.
+  const last = t.bars.length - 1;
+  return t.bars[last].partial && last > 0 ? last - 1 : last;
 }
+
+// A partial period is hatched, so it reads differently without relying on a paler color.
+const PARTIAL_FILL = "repeating-linear-gradient(135deg, var(--color-link) 0 2px, #fff 2px 5px)";
 
 export function TrendChart({
   id,
@@ -39,27 +44,31 @@ export function TrendChart({
   const n = trend.bars.length;
   const index = active !== null && active < n ? active : defaultIndex(trend);
   const bar = trend.bars[index];
-  const grain = GRAIN_WORD[trend.grain];
+  const grain = trend.grain;
+  const value = (b: Trend["bars"][number]) =>
+    `${b.people !== null ? fmt(b.people) : `Fewer than ${MIN_PUBLIC_COUNT}`} ${noun}, ${b.label}${b.partial ? " so far" : ""}`;
+  const gridlines = Array.from({ length: Math.round(trend.max / trend.step) }, (_, k) => (k + 1) * trend.step);
+
   const pick = (r: "year" | "all") => {
     setRange(r);
     setActive(null);
   };
+  // One handler on the whole plot: works for a mouse, and for a finger dragged across bars
+  // that are only a few pixels wide on a phone.
+  const track = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" && e.type === "pointermove" && e.buttons === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setActive(Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - rect.left) / rect.width) * n))));
+  };
   const onKey = (e: KeyboardEvent) => {
-    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (step) {
-      e.preventDefault();
-      setActive(Math.min(n - 1, Math.max(0, index + step)));
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      setActive(e.key === "Home" ? 0 : n - 1);
-    }
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    const to = step ? index + step : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    setActive(Math.min(n - 1, Math.max(0, to)));
   };
   const shown = trend.bars.filter((b) => b.people !== null);
   const peak = shown.reduce((a, b) => ((b.people ?? 0) > (a?.people ?? 0) ? b : a), shown[0]);
-  const summary =
-    `Bar chart of ${noun} per ${grain}, ${trend.bars[0].label} to ${trend.bars[n - 1].label}.` +
-    (peak ? ` Highest: ${peak.people!.toLocaleString("en-US")} in ${peak.label}.` : "") +
-    " Use the left and right arrow keys to read each bar.";
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby={id}>
@@ -87,9 +96,9 @@ export function TrendChart({
         )}
       </div>
 
-      <p className="min-h-[28px] text-[16px] text-body" aria-live="polite">
+      <p className="min-h-[28px] text-[16px] text-body" aria-live="polite" aria-atomic="true">
         {bar.people !== null ? (
-          <strong className="text-[19px] font-semibold text-ink">{bar.people.toLocaleString("en-US")}</strong>
+          <strong className="text-[19px] font-semibold text-ink">{fmt(bar.people)}</strong>
         ) : (
           <strong className="font-semibold text-ink">Fewer than {MIN_PUBLIC_COUNT}</strong>
         )}{" "}
@@ -102,53 +111,60 @@ export function TrendChart({
       </p>
 
       <div>
+        {/* A slider to assistive tech: one stop per bar, so screen readers pass the arrow keys through. */}
         <div
-          role="group"
-          aria-roledescription="chart"
-          aria-label={summary}
+          role="slider"
+          aria-label={`${title}, one bar per ${grain}${peak ? `. Highest: ${fmt(peak.people!)} in ${peak.label}` : ""}`}
+          aria-valuemin={0}
+          aria-valuemax={n - 1}
+          aria-valuenow={index}
+          aria-valuetext={value(bar)}
+          aria-orientation="horizontal"
           tabIndex={0}
           onKeyDown={onKey}
-          // A finger lifting also "leaves", so only a mouse moving away resets the readout.
+          onPointerDown={track}
+          onPointerMove={track}
           onPointerLeave={(e) => e.pointerType === "mouse" && setActive(null)}
-          className="relative h-[150px] touch-pan-y rounded-[2px] outline-offset-4 focus-visible:outline-2 focus-visible:outline-ink sm:h-[190px]"
+          className="relative h-[150px] cursor-crosshair touch-pan-y outline-offset-4 select-none focus-visible:outline-2 focus-visible:outline-ink sm:h-[190px]"
         >
-          {Array.from({ length: Math.round(trend.max / trend.step) }, (_, k) => (k + 1) * trend.step).map((v) => (
-            <div key={v} aria-hidden="true" className="absolute inset-x-0 border-t border-line" style={{ bottom: `${(v / trend.max) * 100}%` }}>
-              <span className="absolute top-0.5 left-0 rounded-sm bg-white/85 pr-1 text-[12px] leading-none text-muted tabular-nums">
-                {compact(v)}
-              </span>
-            </div>
+          {gridlines.map((v) => (
+            <div key={v} aria-hidden="true" className="absolute inset-x-0 border-t border-line" style={{ bottom: `${(v / trend.max) * 100}%` }} />
           ))}
           <div aria-hidden="true" className="absolute inset-x-0 bottom-0 border-t border-field" />
-          <div aria-hidden="true" className="absolute inset-0 flex items-end gap-[2px]">
+          {/* The bar being read gets a guide line, so it doesn't rely on color alone. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 flex justify-center"
+            style={{ left: `${(index / n) * 100}%`, width: `${100 / n}%` }}
+          >
+            <div className="h-full w-px bg-ink/60" />
+          </div>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-end gap-[2px]">
             {trend.bars.map((b, i) => (
-              <div
-                key={i}
-                onPointerEnter={() => setActive(i)}
-                onPointerDown={() => setActive(i)}
-                className="flex h-full min-w-0 flex-1 cursor-default items-end justify-center"
-              >
+              <div key={i} className="flex h-full min-w-0 flex-1 items-end justify-center">
                 {b.people !== null && (
                   <div
                     className={
                       "w-full max-w-[24px] rounded-t-[4px] transition-colors " +
-                      (i === index ? "bg-link-hover" : "bg-link") +
-                      (b.partial ? " opacity-45" : "")
+                      (b.partial ? "border-[1.5px] border-b-0 border-link" : i === index ? "bg-link-hover" : "bg-link")
                     }
-                    style={{ height: `max(2px, ${(b.people / trend.max) * 100}%)` }}
+                    style={{ height: `max(2px, ${(b.people / trend.max) * 100}%)`, background: b.partial ? PARTIAL_FILL : undefined }}
                   />
                 )}
               </div>
             ))}
           </div>
-          {/* The bar being read, when it has no bar of its own to darken. */}
-          {bar.people === null && (
-            <div
+          {/* Labels go above the bars, so a tall first bar can't hide them. */}
+          {gridlines.map((v) => (
+            <span
+              key={v}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 bg-ink/[0.05]"
-              style={{ left: `${(index / n) * 100}%`, width: `${100 / n}%` }}
-            />
-          )}
+              className="pointer-events-none absolute left-0 rounded-sm bg-white/85 pr-1 text-[12px] leading-none text-muted tabular-nums"
+              style={{ bottom: `calc(${(v / trend.max) * 100}% - 15px)` }}
+            >
+              {compact(v)}
+            </span>
+          ))}
         </div>
         <div aria-hidden="true" className="relative mt-1.5 h-4 text-[12px] leading-none text-muted">
           {trend.ticks.map((t) => {
@@ -166,14 +182,15 @@ export function TrendChart({
       </div>
 
       <p className="text-[14px] text-muted">
-        {note} A {grain} with fewer than {MIN_PUBLIC_COUNT} {noun} shows no bar, so no one who wrote can be picked out.
+        {note} Numbers are rounded to the nearest {ROUND_TO}, and a {grain} with fewer than {MIN_PUBLIC_COUNT} shows no bar, so no
+        one who wrote can be picked out. Updated each Monday.
       </p>
       <details className="text-[15px]">
         <summary className="inline-flex min-h-[36px] cursor-pointer items-center font-medium text-link">Show the numbers</summary>
         <div className="mt-2 max-h-[320px] overflow-y-auto rounded-[6px] border border-line">
           <table className="w-full text-left tabular-nums">
             <caption className="sr-only">
-              {noun === "people" ? "People" : "Messages"} per {grain}
+              {noun === "people" ? "People" : "Messages"} per {grain}, rounded to the nearest {ROUND_TO}
             </caption>
             <thead className="sticky top-0 bg-sand text-[14px] text-muted">
               <tr>
@@ -188,7 +205,7 @@ export function TrendChart({
                     {b.label}
                     {b.partial ? " (so far)" : ""}
                   </td>
-                  <td className="px-3 py-1.5 text-right text-ink">{b.people !== null ? b.people.toLocaleString("en-US") : `Fewer than ${MIN_PUBLIC_COUNT}`}</td>
+                  <td className="px-3 py-1.5 text-right text-ink">{b.people !== null ? fmt(b.people) : `Fewer than ${MIN_PUBLIC_COUNT}`}</td>
                 </tr>
               ))}
             </tbody>
@@ -207,19 +224,13 @@ export function Sparkline({ values }: { values: Array<number | null> }) {
   const h = 26;
   return (
     <svg aria-hidden="true" width={values.length * (w + gap) - gap} height={h} className="shrink-0">
-      {values.map((v, i) =>
-        v === null ? null : (
-          <rect
-            key={i}
-            x={i * (w + gap)}
-            y={h - Math.max(2, (v / max) * h)}
-            width={w}
-            height={Math.max(2, (v / max) * h)}
-            rx={1.5}
-            className={i >= values.length - 4 ? "fill-link" : "fill-field"}
-          />
-        ),
-      )}
+      {values.map((v, i) => {
+        if (v === null) return null;
+        const bh = Math.max(2, (v / max) * h);
+        return (
+          <rect key={i} x={i * (w + gap)} y={h - bh} width={w} height={bh} rx={1.5} className={i >= values.length - 4 ? "fill-link" : "fill-[#8e8e96]"} />
+        );
+      })}
     </svg>
   );
 }

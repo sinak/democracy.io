@@ -26,12 +26,23 @@ describe("tidyUnit (the write page's unit field never rejects)", () => {
     ["2nd Floor", "2nd Floor"],
     ["Bldg 2, Apt 4", "Bldg 2, Apt 4"],
     ["Rear", "Rear"],
-    ["x".repeat(40), "x".repeat(32)],
+    ["Apt4B", "Apt4B"],
+    ["2nd", "2nd"],
+    ["12a", "#12A"],
+    ["Floor 2, Northeast Wing, Suite 105 Room 9", "Floor 2, Northeast Wing, Suite 105 Room"],
+    ["x".repeat(60), "x".repeat(40)],
+    ["a".repeat(39) + "\u{1F600}", "a".repeat(39)],
   ])("%s → %s", (raw, out) => expect(tidyUnit(raw)).toBe(out));
 
   it("treats nothing, none and n/a as no unit", () => {
-    for (const raw of ["", "  ", "None", "N/A", "na", "-"]) expect(tidyUnit(raw)).toBeUndefined();
+    for (const raw of ["", "  ", "None", "N/A", "na", "-", "#", "...."]) expect(tidyUnit(raw)).toBeUndefined();
   });
+});
+
+it("stays fast on a huge paste", () => {
+  const t = Date.now();
+  expect(tidyUnit(".".repeat(50_000))).toBeUndefined();
+  expect(Date.now() - t).toBeLessThan(50);
 });
 
 describe("withUnit", () => {

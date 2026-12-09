@@ -133,7 +133,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   if (joined && s("v") && s("v") !== joined.version.id) {
-    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 64) }, { status: 409 });
+    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 40) }, { status: 409 });
   }
   if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
 
@@ -152,7 +152,7 @@ export async function action({ request }: Route.ActionArgs) {
     const { forms } = await formsFor(picked.map((l) => l.bioguideId));
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
   }
-  if (errors.length) return data({ errors, unit: unit.slice(0, 64) }, { status: 400 });
+  if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const emailKey = await sha256Hex(`email:${sender.email.toLowerCase()}`);
@@ -160,7 +160,7 @@ export async function action({ request }: Route.ActionArgs) {
     ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
     hit(env.DB, `send:${emailKey}`, { limit: 10, windowSeconds: 3600 }),
   ]);
-  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 64) }, { status: 429 });
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 40) }, { status: 429 });
 
   const user = await getUser(env.DB, request);
   const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
@@ -355,7 +355,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
                       autoComplete="section-unit address-line2"
                       enterKeyHint="done"
-                      maxLength={32}
+                      maxLength={40}
                       placeholder="Apt 4B"
                       defaultValue={typedUnit}
                       aria-describedby="unit-hint"

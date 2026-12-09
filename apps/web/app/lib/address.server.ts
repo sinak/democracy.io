@@ -76,16 +76,18 @@ export async function verifyAddress(
  * Returns undefined for nothing, "none", "n/a" or "-"; "#4B" for a bare number.
  */
 export function tidyUnit(raw: string): string | undefined {
-  const text = raw
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/[.,;:]+$/, "")
-    .slice(0, 32)
-    .trim();
-  if (!text || /^(none|n\/?a|no|-+)$/i.test(text)) return undefined;
-  // "4B", "12", "#4b": a bare number gets a "#".
-  if (/^#?\s*[\p{L}\p{N}-]{1,8}$/u.test(text) && /\p{N}/u.test(text)) return `#${text.replace(/^#\s*/, "").toUpperCase()}`;
+  // Cut early, so the clean-up below only ever sees a short string.
+  let text = raw.slice(0, 200).replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().replace(/\s+/g, " ");
+  // Office forms limit the street line: keep 40 characters, cut at a space.
+  if (text.length > 40) {
+    const cut = text.slice(0, 41);
+    text = /\s/.test(cut) ? cut.replace(/\s+\S*$/, "") : cut.slice(0, 40);
+  }
+  text = text.replace(/\p{Cs}/gu, "").replace(/[\s.,;:]+$/, "").trim();
+  if (!text || /^(none|n\/?a|no|-+|#+)$/i.test(text)) return undefined;
+  // A bare number gets a "#" ("4b" → "#4B", "12A"); "Apt4B" and "2nd" are left as typed.
+  const bare = text.replace(/^#\s*/, "");
+  if (/^[\p{L}\p{N}-]{1,8}$/u.test(bare) && /\p{N}/u.test(bare) && !/\p{L}{2}/u.test(bare)) return `#${bare.toUpperCase()}`;
   return text;
 }
 

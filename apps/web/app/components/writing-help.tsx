@@ -7,7 +7,8 @@ import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
 
 type Tab = "words" | "ai";
-export type MessageNote = "edits" | "fuller";
+/** The note under the Message box: "added" (new words, no edits), "edits" (with an undo list), "fuller" (an AI draft). */
+export type MessageNote = "added" | "edits" | "fuller";
 
 /** Notes this short can get an optional fuller version (matches THIN_WORDS on the server). */
 const THIN_WORDS = 90;
@@ -117,7 +118,7 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply }: Parameters<typeof WritingHelp>[0]) {
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply, hidden }: Parameters<typeof WritingHelp>[0]) {
   const hasDraft = draft.trim().length >= 10 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
@@ -136,12 +137,23 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   // The Message box as it is now, for code that runs after an await.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // The limit can drop while we work (an office with a shorter one is picked).
+  const maxRef = useRef(maxLength);
+  maxRef.current = maxLength;
+  // Bumped whenever an answer still on its way should be ignored: Start over, or the campaign
+  // letter shown as written (which hides this helper).
+  const generation = useRef(0);
+  useEffect(() => {
+    if (hidden) generation.current++;
+  }, [hidden]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
   // A short note can also get a fuller version, which can swap places with theirs in the Message box.
   const [fuller, setFuller] = useState<string | null>(null);
+  // The fuller version exactly as the AI wrote it, to tell whether they've edited it.
+  const generatedFuller = useRef<string | null>(null);
   const [fullerState, setFullerState] = useState<"none" | "offer" | "loading" | "ready" | "failed">("none");
   // The request the fuller version is built from, kept until the person asks for it.
   const fullerBody = useRef<Record<string, unknown> | null>(null);
@@ -150,15 +162,19 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [voiceBusy, setVoiceBusy] = useState(false);
   const ventRef = useRef<HTMLTextAreaElement>(null);
   const resultsRef = useRef<HTMLHeadingElement>(null);
+  const questionsRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
 
-  // Screen readers and keyboards land on the result when the stage changes.
+  // The button that was pressed goes away when the stage changes: move keyboard and screen
+  // reader focus to the start of the new stage.
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
       return;
     }
     if (stage === "edits") resultsRef.current?.focus();
+    else if (stage === "questions") questionsRef.current?.focus();
+    else ventRef.current?.focus();
   }, [stage]);
 
   async function askQuestions() {
@@ -183,6 +199,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const room = keep ? maxLength - keep.length - 2 : maxLength;
     if (room < 150) return setError("Your message is close to the length limit, so there's no room to add more. Shorten it first, or clear it to start fresh.");
     setBusy(true);
+    const gen = generation.current;
     const body = {
       draft: fromDraft ? draft : "",
       vent,
@@ -194,6 +211,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     };
     const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean; news?: NewsBrief | null }>({ step: "tighten", ...body }).catch(() => null);
     setBusy(false);
+    if (gen !== generation.current) return; // Started over, or switched to the campaign letter.
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
     // Tightening their own draft without the AI would change nothing: say so and stay here.
     if (fromDraft && (r.error || r.aiOff)) {
@@ -204,13 +222,17 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const { text: edited, applied } = applyEdits(fromDraft ? r.draft : r.draft.trim(), r.edits);
     // A new story goes above a campaign letter, and after anything else already in the Message box.
     const next = fromDraft || !keep ? edited : campaignLetter ? `${edited.trim()}\n\n${keep}` : `${keep}\n\n${edited.trim()}`;
+    if (next.length > maxRef.current && next.length > started.length) {
+      return setError("One of your offices takes shorter messages, so this no longer fits. Try again.");
+    }
     setBefore(started);
     setRestoredFrom(null);
     // Contexts are read from the text that actually goes in the Message box.
     setEdits(refreshContexts(next, applied));
     placed.current = next;
-    if (next !== started) onApply(next, "edits");
+    if (fromDraft ? applied.length > 0 : next !== started) onApply(next, applied.length ? "edits" : "added");
     if (r.news) setNews(r.news);
+    generatedFuller.current = null;
     setFuller(null);
     setView("own");
     // Not on a campaign: there the story goes above a full campaign letter already.
@@ -234,6 +256,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const current = draftRef.current;
     if (!fullerBody.current || !current.trim()) return;
     const id = ++fullerRequest.current;
+    const gen = generation.current;
     setFullerState("loading");
     // Built from the Message box as it is now, so corrections made since count. If they've
     // rewritten it, the answers we asked about may no longer fit, so leave them out.
@@ -247,8 +270,11 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       maxLength,
       address: addressToken ?? null,
     }).catch(() => null);
-    if (id !== fullerRequest.current) return; // Started over meanwhile.
+    if (id !== fullerRequest.current || gen !== generation.current) return; // Started over meanwhile.
+    // Focus was on the button that just went away.
+    requestAnimationFrame(() => resultsRef.current?.focus());
     if (!f?.fuller) return setFullerState("failed");
+    generatedFuller.current = f.fuller;
     setFuller(f.fuller);
     setFullerState("ready");
     if (draftRef.current !== current) {
@@ -295,16 +321,20 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   }
 
   function undoRestore() {
-    if (restoredFrom === null) return;
-    onApply(restoredFrom);
+    // Only offered while the restored message is untouched, so nothing typed since is lost.
+    if (restoredFrom === null || draftRef.current !== before) return;
+    onApply(restoredFrom, view === "fuller" ? "fuller" : edits.length ? "edits" : "added");
     setRestoredFrom(null);
     setStatus("Restore undone. Your message is as it was.");
   }
 
   /** Resets the helper. Leaves the Message box alone, except an untouched fuller version goes back to theirs. */
   function startOver() {
-    if (view === "fuller" && fuller !== null && draftRef.current === fuller) onApply(text, null);
+    const untouchedFuller = view === "fuller" && generatedFuller.current !== null && draftRef.current === generatedFuller.current;
+    onApply(untouchedFuller ? text : draftRef.current, null);
+    generatedFuller.current = null;
     fullerRequest.current++;
+    generation.current++;
     setError(null);
     setStatus("");
     setNews(null);
@@ -328,15 +358,17 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   if (stage === "edits") {
     const showingFuller = view === "fuller" && fuller !== null;
     const restored = restoredFrom !== null;
+    // Undo restore only while the restored message is as we left it, so it can't wipe new typing.
+    const canUndoRestore = restored && draft === before;
     // The offer follows the Message box: not for an empty note, a long one, or a tight limit.
     const n = words(draft);
     const canOffer = !restored && n > 0 && n < THIN_WORDS && maxLength >= MIN_FULLER_LIMIT;
     return (
       <div className="flex flex-col gap-3.5">
-        <h3 ref={resultsRef} tabIndex={-1} className="text-[15px] font-semibold text-ink outline-none">
+        <h3 ref={resultsRef} tabIndex={-1} aria-describedby="words-status" className="text-[15px] font-semibold text-ink outline-none">
           Your message
         </h3>
-        <p role="status" className="-mt-2 text-[15px] leading-relaxed text-body">
+        <p id="words-status" role="status" className="-mt-2 text-[15px] leading-relaxed text-body">
           {status}
         </p>
         <p className="-mt-2 text-[15px]">
@@ -414,9 +446,11 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
             Start over
           </button>
           {restored ? (
-            <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={undoRestore}>
-              Undo restore
-            </button>
+            canUndoRestore && (
+              <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={undoRestore}>
+                Undo restore
+              </button>
+            )
           ) : (
             before.trim() &&
             before !== draft && (
@@ -434,7 +468,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   if (stage === "questions") {
     return (
       <div className="flex flex-col gap-3.5">
-        <p className="text-[15px] font-semibold">A few questions</p>
+        <h3 ref={questionsRef} tabIndex={-1} className="text-[15px] font-semibold outline-none">
+          A few questions
+        </h3>
         <p className="text-sm text-muted">Answer what you can, in a sentence or two. Skip any.</p>
         {news && <NewsBox news={news} />}
         {questions.map((q, i) => (

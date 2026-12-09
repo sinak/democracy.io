@@ -500,14 +500,15 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   aria-invalid={over || undefined}
                   className={`${inputClass} mt-1 leading-relaxed ${editable ? "" : "bg-sand"}`}
                 />
-                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note ? "" : "sr-only"}`}>
-                  {note === "edits" && (
+                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note && editable ? "" : "sr-only"}`}>
+                  {editable && note === "added" && <>Writing help added this to your message. Read it through and edit anything.</>}
+                  {editable && note === "edits" && (
                     <>
                       Writing help put this in your message. Read it through and edit anything;{" "}
                       <a href="#writing-help" className="underline">Writing help</a> lists each change, with undo.
                     </>
                   )}
-                  {note === "fuller" && (
+                  {editable && note === "fuller" && (
                     <>
                       This is an AI draft. Check every fact and that it says what you mean.{" "}
                       <a href="#writing-help" className="underline">Writing help</a> can switch back to your version.

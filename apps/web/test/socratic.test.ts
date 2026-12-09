@@ -129,12 +129,16 @@ describe("edits made directly, with undo", () => {
     expect(toggleEdit("something else entirely", applied[0])).toBeNull();
   });
   it("finds each edit in the text as written, not in words an earlier edit put in", () => {
-    const { text, applied } = applyEdits("The bill is bad. Vote no on the bill.", [
-      { original: "bad", replacement: "a bad bill", reason: "" },
-      { original: "bill", replacement: "measure", reason: "" },
+    const { text, applied } = applyEdits("The plan is bad.", [
+      { original: "bad", replacement: "a bad plan", reason: "" },
+      { original: "plan", replacement: "proposal", reason: "" },
     ]);
-    expect(text).toBe("The measure is a bad bill. Vote no on the bill.");
-    expect(applied.map((e) => e.original)).toEqual(["bad", "bill"]);
+    expect(text).toBe("The proposal is a bad plan.");
+    expect(applied.map((e) => e.original)).toEqual(["bad", "plan"]);
+    // Wording that appears twice is left alone rather than guessed at.
+    expect(applyEdits("I oppose a ban. We can ban dumping.", [{ original: "ban", replacement: "prohibit", reason: "" }]).text).toBe(
+      "I oppose a ban. We can ban dumping.",
+    );
     // Overlapping edits: the second doesn't land inside the first.
     const o = applyEdits("please take action now", [
       { original: "take action now", replacement: "act now", reason: "" },
@@ -149,6 +153,29 @@ describe("edits made directly, with undo", () => {
     expect(toggleEdit("Honestly. We need roads. Also more.", applied[0])).toBeNull();
     // One side of the context is enough when it's unique.
     expect(toggleEdit("We need the funding. Thanks!", applied[0])).toBe("I think we need the funding. Thanks!");
+  });
+  it("doesn't undo on a full stop's worth of context", () => {
+    const { text, applied } = applyEdits("Please act. We need help. Please do take action.", [
+      { original: "Please do take action", replacement: "Please act", reason: "" },
+    ]);
+    expect(text).toBe("Please act. We need help. Please act.");
+    // They rewrote the edited sentence; the first one must stay as it is.
+    expect(toggleEdit("Please act. We need help. Please vote.", applied[0])).toBeNull();
+  });
+  it("doesn't put a removed phrase back into new words typed at its spot", () => {
+    const { text, applied } = applyEdits("The road is really very dangerous for kids.", [{ original: " really very", replacement: "", reason: "" }]);
+    expect(text).toBe("The road is dangerous for kids.");
+    expect(toggleEdit("The road is now dangerous for kids.", applied[0])).toBeNull();
+  });
+  it("undoes removals side by side in their own order", () => {
+    const { text, applied } = applyEdits("Please really truly act.", [
+      { original: " really", replacement: "", reason: "" },
+      { original: " truly", replacement: "", reason: "" },
+    ]);
+    expect(text).toBe("Please act.");
+    const a = toggleAt(text, applied, 1)!;
+    expect(a.text).toBe("Please truly act.");
+    expect(toggleAt(a.text, a.edits, 0)!.text).toBe("Please really truly act.");
   });
   it("keeps neighbouring undos working after one is toggled", () => {
     const { text, applied } = applyEdits("It is very very bad and very sad.", [

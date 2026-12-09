@@ -26,6 +26,7 @@ const CASES = [
     answers: ["my son waited 3 weeks to see one", "support the counselor bill", ""],
     news: { id: "edu", topic: "School counselor funding", summary: "The House Education and Workforce Committee scheduled a markup of H.R. 4821, the School Counselor Workforce Act, for December 10, 2026. The Senate has no companion bill yet." },
   },
+  { place: "Fresno, CA", to: ["Representative Valadao"], vent: "I'm a nurse and we are so short staffed", answers: ["", "pass safe staffing ratios", ""] },
   { place: "Tucson, AZ", to: ["Senator Kelly"], vent: "what is going on with the border, I don't know what to think", answers: [] },
 ];
 

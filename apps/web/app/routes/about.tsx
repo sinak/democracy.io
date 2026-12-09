@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { Page } from "~/components/site";
-import { WAVEFORM_URL } from "~/components/from-sina";
+import { LINKEDIN_URL, WAVEFORM_URL } from "~/components/from-sina";
 
 export function meta() {
   return [
@@ -19,7 +19,7 @@ export default function About() {
         <h1 className="font-display text-4xl font-bold">About democracy.io</h1>
         <div className="mt-8 flex flex-col gap-4 text-[17px] leading-relaxed text-body [&_h2]:mt-6 [&_h2]:font-display [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:text-ink">
           <p className="text-lg text-ink">
-            Hi, I'm Sina Khanifar. I built democracy.io, and I still run it. It's a simple way to write to your senators and
+            Hi, I'm <a href={LINKEDIN_URL}>Sina Khanifar</a>. I built democracy.io, and I still run it. It's a simple way to write to your senators and
             representative at once, without hunting down three different contact forms.
           </p>
 
@@ -59,7 +59,7 @@ export default function About() {
           </p>
 
           <p>
-            When I'm not working on democracy.io, I run <a href={WAVEFORM_URL}>Waveform</a>.
+            When I'm not working on democracy.io, I'm CEO at <a href={WAVEFORM_URL}>Waveform</a>.
           </p>
           {/* Room for an optional "help keep democracy.io running" note, once Sina decides on one. */}
         </div>

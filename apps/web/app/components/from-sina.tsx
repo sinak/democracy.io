@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 
+export const LINKEDIN_URL = "https://www.linkedin.com/in/sinakhanifar/";
 export const WAVEFORM_URL = "https://www.waveform.com/?utm_source=democracy.io&utm_medium=referral";
 
 /** A short, personal thank-you shown after a message goes out. */
@@ -18,7 +19,7 @@ export function NoteFromSina() {
           myself.
         </p>
         <p>
-          When I'm not working on this, I run <a href={WAVEFORM_URL}>Waveform</a>. And if you're curious how your message gets
+          When I'm not working on this, I'm CEO at <a href={WAVEFORM_URL}>Waveform</a>. And if you're curious how your message gets
           delivered, there's more <Link to="/about">about democracy.io</Link>.
         </p>
         <p className="text-ink">Sina</p>

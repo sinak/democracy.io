@@ -1,0 +1,28 @@
+import { Link } from "react-router";
+
+export const WAVEFORM_URL = "https://www.waveform.com/?utm_source=democracy.io&utm_medium=referral";
+
+/** A short, personal thank-you shown after a message goes out. */
+export function NoteFromSina() {
+  return (
+    <section className="flex gap-4 rounded-xl border border-line p-6" aria-labelledby="note-h">
+      <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-tint font-display text-lg font-bold text-link">
+        S
+      </span>
+      <div className="flex flex-col gap-2 text-[15px] leading-relaxed text-body">
+        <h2 id="note-h" className="font-display text-xl font-semibold text-ink">
+          Hi, I'm Sina
+        </h2>
+        <p>
+          Thanks for writing to Congress. I started democracy.io while I was at EFF, and I still build and run it
+          myself.
+        </p>
+        <p>
+          When I'm not working on this, I run <a href={WAVEFORM_URL}>Waveform</a>. And if you're curious how your message gets
+          delivered, there's more <Link to="/about">about democracy.io</Link>.
+        </p>
+        <p className="text-ink">Sina</p>
+      </div>
+    </section>
+  );
+}

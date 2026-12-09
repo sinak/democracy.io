@@ -30,6 +30,7 @@ export default [
   route("account/export", "routes/account.export.ts"),
   route("u/:handle", "routes/profile.tsx"),
   route("privacy", "routes/privacy.tsx"),
+  route("about", "routes/about.tsx"),
   // Feedback and error tracking
   route("feedback", "routes/feedback.tsx"),
   route("api/errors", "routes/api.errors.ts"),

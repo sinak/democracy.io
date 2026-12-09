@@ -174,7 +174,7 @@ export async function fullerDraft(
       "Paragraph 2: their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar).",
       "Then add two or three sentences of general, widely known background that explain why the subject matters: what a program, policy or place is for, who it affects, and what is at stake for people in their city or state.",
       "Keep that background factual and uncontroversial, the kind any encyclopedia would state, never an argument for a side.",
-      "If the subject is a local place or project you don't know, don't guess what it is: name it, and speak in general terms about why places like it matter to the people nearby and to future generations.",
+      "If the subject is a local place or project you don't know, don't guess what it is: name it, and speak in general terms about why places like it matter to the people nearby.",
       "Paragraph 3: one clear, specific request that follows from the note, then ask the legislator to reply with their position.",
       "If the note doesn't make their position clear, don't pick one: ask the legislator what they plan to do and why.",
       "Never invent anything about the writer: no job, family, age, health, history, experiences or feelings they didn't express.",

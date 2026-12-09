@@ -23,6 +23,11 @@ describe("parseUnit (the unit field on the write page)", () => {
     ["apt. 4b", "Apt", "4B"],
     ["Apt 4B.", "Apt", "4B"],
     ["Apt-4B", "Apt", "4B"],
+    ["Apt4B", "Apt", "4B"],
+    ["Apt # 4B", "Apt", "4B"],
+    ["# 4B", undefined, "4B"],
+    ["2nd Floor", "Fl", "2"],
+    ["Unit PH", "Unit", "PH"],
     ["Suite 300", "Ste", "300"],
     ["Unit #12", "Unit", "12"],
     ["#4B", undefined, "4B"],
@@ -40,22 +45,30 @@ describe("parseUnit (the unit field on the write page)", () => {
   });
 
   it("refuses what isn't a unit", () => {
-    for (const raw of ["Apt", "#Apt 4B", "FLA", "<script>", "constructor 1", "toString", "Apt Apt 4", "x".repeat(40), "hello there"]) {
+    for (const raw of [
+      "Apt", "#Apt 4B", "FLA", "<script>", "constructor 1", "toString", "Apt Apt 4", "x".repeat(40), "hello there",
+      "4 B", "No 4", "4-", "Apartment 104, Building 2, Ste 305",
+    ]) {
       expect(parseUnit(raw)).toBeNull();
     }
   });
 });
 
 describe("withUnit", () => {
-  it("adds the unit to the label and components, and drops the building's ZIP+4", () => {
+  it("adds the unit to the label and components, and keeps the ZIP+4 offices may require", () => {
     const a = withUnit(base, "apt. 4b")!;
-    expect(a.address).toBe("2000 Grand Concourse Apt 4B, Bronx NY 10457");
-    expect(a.components).toMatchObject({ secondaryDesignator: "Apt", secondaryNumber: "4B", plus4Code: undefined });
+    expect(a.address).toBe("2000 Grand Concourse Apt 4B, Bronx NY 10457-6302");
+    expect(a.components).toMatchObject({ secondaryDesignator: "Apt", secondaryNumber: "4B", plus4Code: "6302" });
     expect(a.district).toBe("15");
     const f = street(a);
     expect(f.$ADDRESS_STREET).toBe("2000 Grand Concourse Apt 4B");
-    expect(f.$ADDRESS_ZIP_PLUS_4).toBe("10457");
-    expect(f).not.toHaveProperty("$ADDRESS_ZIP4");
+    expect(f.$ADDRESS_ZIP4).toBe("6302");
+  });
+
+  it("doesn't count a bare 'Apt' from Smarty as a unit, or send it", () => {
+    const bare = { ...base, components: { ...base.components, secondaryDesignator: "Apt" } };
+    expect(street(bare).$ADDRESS_STREET).toBe("2000 Grand Concourse");
+    expect(withUnit(bare, "Apt 9")?.components.secondaryNumber).toBe("9");
   });
 
   it("leaves the address alone when blank or when it already has a unit; null for junk", () => {

@@ -3,6 +3,15 @@
 // details (UUID, tag, organization) are passed in by the server from the
 // database, never taken from the user's request.
 
+/** USPS unit designators that need no number ("Rear", "Ph"); "Apt" alone is not a unit. */
+export const STANDALONE_UNITS = new Set(['Bsmt', 'Frnt', 'Lbby', 'Lowr', 'Ofc', 'Ph', 'Rear', 'Side', 'Uppr']);
+
+/** The unit part of a street line: "Apt 4B", "#4B", "Rear", or undefined. */
+export function unitLine(c: Pick<AddressComponents, 'secondaryDesignator' | 'secondaryNumber'>): string | undefined {
+  if (c.secondaryNumber) return c.secondaryDesignator ? `${c.secondaryDesignator} ${c.secondaryNumber}` : `#${c.secondaryNumber}`;
+  return c.secondaryDesignator && STANDALONE_UNITS.has(c.secondaryDesignator) ? c.secondaryDesignator : undefined;
+}
+
 export interface AddressComponents {
   primaryNumber?: string;
   streetName?: string;
@@ -75,8 +84,7 @@ export function makePOTCMessage(
     components.streetPostdirection,
     components.streetSuffix,
     // The apartment or suite, so a reply can reach the person.
-    // A designator alone ("Rear") counts too.
-    components.secondaryNumber ? (components.secondaryDesignator ? `${components.secondaryDesignator} ${components.secondaryNumber}` : `#${components.secondaryNumber}`) : components.secondaryDesignator,
+    unitLine(components),
   ]
     .filter(Boolean)
     .join(' ');

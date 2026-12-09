@@ -116,7 +116,7 @@ export async function action({ request }: Route.ActionArgs) {
   const s = (k: string) => String(form.get(k) ?? "");
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
-  const unit = s("unit").trim().slice(0, 32);
+  const unit = s("unit").trim();
   const withIt = withUnit(verified, unit);
   const unitError = withIt ? null : "Check your apartment or unit: something like Apt 4B, Suite 300 or #12. Or leave it blank.";
   const address = withIt ?? verified;
@@ -135,7 +135,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   if (joined && s("v") && s("v") !== joined.version.id) {
-    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."] }, { status: 409 });
+    return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 64) }, { status: 409 });
   }
   if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
 
@@ -155,7 +155,7 @@ export async function action({ request }: Route.ActionArgs) {
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
   }
   // The unit error shows under its field (which gets focus), not again in the summary.
-  if (errors.length || unitError) return data({ errors, unitError, unit, at: Date.now() }, { status: 400 });
+  if (errors.length || unitError) return data({ errors, unitError, unit: unit.slice(0, 64), at: Date.now() }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const emailKey = await sha256Hex(`email:${sender.email.toLowerCase()}`);
@@ -163,7 +163,7 @@ export async function action({ request }: Route.ActionArgs) {
     ip ? hit(env.DB, `send:${ip}`, { limit: 20, windowSeconds: 3600 }) : { ok: true },
     hit(env.DB, `send:${emailKey}`, { limit: 10, windowSeconds: 3600 }),
   ]);
-  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
+  if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 64) }, { status: 429 });
 
   const user = await getUser(env.DB, request);
   const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
@@ -323,6 +323,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
           >
             <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
             <div className="flex flex-col gap-6 p-5 sm:p-8">
+              {/* The form's default button, disabled: Enter in a field (the unit, the subject)
+                  never sends the letter, with or without JavaScript. Only the Send button does. */}
+              <button type="submit" disabled hidden aria-hidden="true" tabIndex={-1} />
               <input type="hidden" name="a" value={d.token} />
               {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
               {d.campaign && <input type="hidden" name="mode" value={mode} />}
@@ -363,22 +366,17 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
                       autoComplete="section-unit address-line2"
                       enterKeyHint="done"
-                      maxLength={32}
+                      maxLength={64}
                       placeholder="Apt 4B"
                       defaultValue={unitState.unit}
                       aria-invalid={unitError ? true : undefined}
                       aria-describedby={unitError ? "unit-error unit-hint" : "unit-hint"}
-                      // Enter here shouldn't send the letter before the rest of the page is read.
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
+                      // After a full page load (no JavaScript yet) the effect above can't run.
+                      autoFocus={Boolean(unitError)}
                       className={`${inputClass} max-w-[14rem] ${unitError ? "border-[#B3261E]" : ""}`}
                     />
                     {unitError && (
-                      <p id="unit-error" key={unitState.at} className="text-[14px] font-medium text-[#B3261E]">
+                      <p id="unit-error" role="alert" key={unitState.at} className="text-[14px] font-medium text-[#B3261E]">
                         {unitError}
                       </p>
                     )}

@@ -4,7 +4,7 @@ import { env } from "~/lib/config.server";
 import { hashIp } from "~/lib/crypto.server";
 import { clientIp } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
-import { DEFAULT_QUESTIONS, assembleOwnWords, groundingQuestions, tightenSuggestions } from "~/lib/socratic.server";
+import { DEFAULT_QUESTIONS, assembleOwnWords, fullerDraft, groundingQuestions, isThin, tightenSuggestions } from "~/lib/socratic.server";
 import { briefFor, currentBriefs, type TopicBrief } from "~/lib/news.server";
 
 const publicBrief = (b: TopicBrief | null) => (b ? { name: b.name, slug: b.slug, summary: b.summary, sources: b.sources, generatedAt: b.generatedAt } : null);
@@ -19,6 +19,10 @@ export async function action({ request }: Route.ActionArgs) {
     topicSlug?: string | null;
     recipients?: string[];
     maxLength?: number;
+    /** City and state from the person's verified address, e.g. "Oakland, CA". Never the street. */
+    place?: string | null;
+    /** True on a campaign, where the person's story goes above the campaign letter. */
+    campaign?: boolean;
   } | null;
   if (!body) return Response.json({ error: "bad_request" }, { status: 400 });
   const llm = { baseUrl: env.OPENROUTER_BASE_URL, apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL };
@@ -52,8 +56,17 @@ export async function action({ request }: Route.ActionArgs) {
       const tid = body.topicId ? String(body.topicId) : slugId;
       const brief = tid ? await briefFor(env.DB, tid) : null;
       const news = brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
-      const edits = await tightenSuggestions(llm, { draft, recipients, maxLength: Math.min(Number(body.maxLength) || 10_000, 10_000), news });
-      return Response.json({ draft, edits }, { headers });
+      const maxLength = Math.min(Number(body.maxLength) || 10_000, 10_000);
+      const place = typeof body.place === "string" ? body.place.slice(0, 80) : null;
+      // A thin note also gets a fuller version to use or ignore. Not on a campaign: there the
+      // story sits above a full campaign letter already.
+      const [edits, fuller] = await Promise.allSettled([
+        tightenSuggestions(llm, { draft, recipients, maxLength, news }),
+        !body.campaign && isThin(draft) ? fullerDraft(llm, { draft, recipients, place, maxLength, news }) : Promise.resolve(null),
+      ]);
+      const fullerText = fuller.status === "fulfilled" ? fuller.value : null;
+      if (edits.status === "rejected" && !fullerText) throw edits.reason;
+      return Response.json({ draft, edits: edits.status === "fulfilled" ? edits.value : [], fuller: fullerText }, { headers });
     } catch {
       return Response.json({ draft, edits: [], error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
     }

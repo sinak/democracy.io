@@ -36,7 +36,8 @@ export default function Privacy() {
       <h2>AI features</h2>
       <p>
         Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. Notes and voice notes you type into
-        "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
+        "Find your words" are used only to answer you and are not stored by us. To suggest a fuller version of a short message, "Find your
+        words" also sends your city and state (never your street) and the names of the legislators you're writing to. We ask providers not to train on this data.
       </p>
       <p>
         Voice notes use your browser's built-in speech recognition. Your browser may send the audio to its maker's speech service (Google

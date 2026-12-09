@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleOwnWords, DEFAULT_QUESTIONS, groundingQuestions, tightenSuggestions, validEdits } from "../app/lib/socratic.server";
+import { assembleOwnWords, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
 import { promptForOwnAi } from "../app/lib/own-ai-prompt";
 
 const reply = (content: unknown) =>
@@ -40,5 +40,33 @@ describe("Find your words", () => {
     expect(p).toContain("Senator Schiff");
     expect(p).toContain("Interview me first");
     expect(p).toContain("4,000 characters");
+  });
+
+  it("offers a fuller version only for short notes", () => {
+    expect(isThin("Protect Poker Flat. Don't let them build there.")).toBe(true);
+    expect(isThin("word ".repeat(120))).toBe(false);
+  });
+
+  it("rejects fuller versions that invent numbers, add a greeting, run long or barely grow", () => {
+    const note = "Keep the 2 parks open.";
+    const filler = " It matters to the people who live here, and I hope you will act on it soon.".repeat(2);
+    const ok = `I live in Oakland, CA and I'm writing as your constituent. Please keep the 2 parks open.${filler}`;
+    expect(validFuller(note, ok, 2000, ["Oakland, CA"])).toBe(ok);
+    expect(validFuller(note, ok.replace("2 parks", "2 parks that 40,000 people use"), 2000)).toBeNull();
+    expect(validFuller(note, `Dear Senator Padilla,\n\n${ok}`, 2000)).toBeNull();
+    expect(validFuller(note, ok, 50)).toBeNull();
+    expect(validFuller(note, "Please keep the 2 parks open, thank you.", 2000)).toBeNull();
+    expect(validFuller(note, 42, 2000)).toBeNull();
+  });
+
+  it("allows numbers from the news brief", async () => {
+    const note = "Please support the counselor bill.";
+    const fuller = "I live in Oakland, CA and write as your constituent. Please support H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and the bill is up for a vote soon. Please tell me where you stand on it and what you plan to do.";
+    const out = await fullerDraft(
+      { apiKey: "k" },
+      { draft: note, recipients: ["Senator Padilla"], place: "Oakland, CA", maxLength: 3000, news: { id: "edu", topic: "Counselors", summary: "The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act." } },
+      reply({ message: fuller }),
+    );
+    expect(out).toBe(fuller);
   });
 });

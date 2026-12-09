@@ -5,6 +5,7 @@ import { arr, chatJson, nullable, obj, str, type LlmConfig } from "./openrouter.
 
 const QUESTIONS_SCHEMA = { name: "questions", schema: obj({ questions: arr(str), topicId: nullable(str) }) };
 const EDITS_SCHEMA = { name: "edits", schema: obj({ edits: arr(obj({ original: str, replacement: str, reason: str })) }) };
+const FULLER_SCHEMA = { name: "fuller", schema: obj({ message: str }) };
 
 export const DEFAULT_QUESTIONS = [
   "How does this affect you, your family or your work here?",
@@ -115,6 +116,81 @@ export async function tightenSuggestions(
     { maxTokens: 900, temperature: 0.2, fetchImpl, schema: EDITS_SCHEMA },
   );
   return validEdits(input.draft, out.edits);
+}
+
+/** Under this many words, a message is thin enough that we also offer a fuller version. */
+export const THIN_WORDS = 90;
+
+export function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+export function isThin(draft: string): boolean {
+  return wordCount(draft) < THIN_WORDS;
+}
+
+const numbersIn = (text: string) => (text.match(/\d[\d,.]*\d|\d/g) ?? []).map((n) => n.replace(/,/g, ""));
+
+/**
+ * Checks a fuller version before we offer it: it must be longer than the note, fit the
+ * limit, and every number in it must come from the note or the news brief (a cheap guard
+ * against made-up statistics, ages or dates).
+ */
+export function validFuller(draft: string, fuller: unknown, maxLength: number, sources: string[] = []): string | null {
+  if (typeof fuller !== "string") return null;
+  const text = fuller
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!text || text.length > maxLength) return null;
+  if (wordCount(text) < wordCount(draft) + 15) return null;
+  // The site adds the greeting and signature; a model that adds its own would double them.
+  if (/^(dear|to the honorable)\b/i.test(text)) return null;
+  const known = new Set([draft, ...sources].flatMap(numbersIn));
+  if (numbersIn(text).some((n) => !known.has(n))) return null;
+  return text;
+}
+
+/**
+ * For a short note, a fuller version of the same message: the person's own points and
+ * opinions, plus where they live, who they're writing to, a clear request and (when a
+ * news brief matches) the sourced facts. It adds nothing about the person. Offered as a
+ * whole, to use or ignore; null when the model's answer fails the checks.
+ */
+export async function fullerDraft(
+  llm: LlmConfig,
+  input: { draft: string; recipients: string[]; place?: string | null; maxLength: number; news?: NewsContext | null },
+  fetchImpl?: typeof fetch,
+): Promise<string | null> {
+  const limit = Math.min(input.maxLength, 2000);
+  const out = await chatJson<{ message?: unknown }>(
+    llm,
+    [
+      "A constituent wrote a short note to their members of Congress and asked for help making it a complete message.",
+      "Write that message in the first person, in their voice: plain, sincere, and a little more polished than the note, never flowery.",
+      "Aim for 3 short paragraphs and about 130 to 200 words.",
+      "First, say they live in place (if given) and are writing as a constituent about the subject of the note.",
+      "Then their concern: keep every point, detail and opinion they gave and their exact position; you may smooth the grammar.",
+      "Where it helps, say plainly why it matters to the people who live there or to the country, but only in general terms that follow from what they wrote.",
+      "End with a clear, specific request that follows from the note, and ask the legislator to reply with where they stand.",
+      "If the note doesn't make their position clear, don't pick one: ask the legislator what they plan to do.",
+      "Never invent anything about the writer: no job, family, age, health, history, experiences or feelings they didn't express.",
+      "No statistics, numbers, dates, quotes, bill names or facts about the place or the legislator unless they appear in the note or in news.",
+      "Never add arguments or opinions they didn't give, never make their position stronger or weaker, and never take a political side.",
+      input.news ? "news is a sourced brief on what is happening in Congress now. You may use its facts, such as a bill's name, if the note is clearly about it." : "",
+      `Don't include a greeting ("Dear …") or a signature; the site adds those. Stay under ${limit} characters.`,
+      'Return JSON {"message":string}.',
+    ].join(" "),
+    {
+      note: input.draft.slice(0, 4000),
+      writingTo: input.recipients,
+      ...(input.place ? { place: input.place } : {}),
+      ...(input.news ? { news: input.news.summary } : {}),
+    },
+    { maxTokens: 900, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA },
+  );
+  return validFuller(input.draft, out.message, limit, [input.place ?? "", input.news?.summary ?? ""]);
 }
 
 export { promptForOwnAi } from "./own-ai-prompt";

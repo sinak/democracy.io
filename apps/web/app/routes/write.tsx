@@ -68,6 +68,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     token: token!,
     address: { label: address.address, state: address.state },
+    // City and state only, for the writing helper's fuller version. Never the street.
+    place: [address.components?.cityName, address.state].filter(Boolean).join(", ") || null,
     offices: legislators.map((l) => {
       const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
       return {
@@ -584,6 +586,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               facts={d.facts}
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
+              place={d.place}
               onApply={(text) => {
                 // On a campaign, the person's story goes above the campaign letter rather than replacing it.
                 setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);

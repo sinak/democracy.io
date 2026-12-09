@@ -21,6 +21,8 @@ export function WritingHelp(props: {
   campaignLetter: string | null;
   /** The topic the page already knows: a campaign's, or one chosen on a topic page. */
   topicSlug?: string | null;
+  /** City and state ("Oakland, CA"), used only for the fuller version of a short note. */
+  place?: string | null;
   onApply: (text: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
@@ -102,7 +104,7 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, onApply }: Parameters<typeof WritingHelp>[0]) {
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, place, onApply }: Parameters<typeof WritingHelp>[0]) {
   const hasDraft = draft.trim().length > 40 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
@@ -114,6 +116,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
+  // A fuller version of a short note, and the text it replaced while it's in use.
+  const [fuller, setFuller] = useState<string | null>(null);
+  const [beforeFuller, setBeforeFuller] = useState<string | null>(null);
 
   async function askQuestions() {
     setBusy(true);
@@ -131,7 +136,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   async function tighten(fromDraft: boolean) {
     setBusy(true);
     setError(null);
-    const r = await post<{ draft: string; edits: Edit[]; aiOff?: boolean }>({
+    const r = await post<{ draft: string; edits: Edit[]; fuller?: string | null; aiOff?: boolean }>({
       step: "tighten",
       draft: fromDraft ? draft : "",
       vent,
@@ -140,14 +145,18 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       maxLength,
       topicId,
       topicSlug,
+      place: place ?? null,
+      campaign: Boolean(campaignLetter),
     }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
     setText(r.draft);
     setEdits(r.edits.map((e) => ({ ...e, state: "open" as const })));
+    setFuller(r.fuller ?? null);
+    setBeforeFuller(null);
     if (r.error) setError(r.error);
     else if (r.aiOff) setError("Suggestions are off on this server. Your words are below.");
-    else if (!r.edits.length) setError("No changes to suggest. It reads well as it is.");
+    else if (!r.edits.length && !r.fuller) setError("No changes to suggest. It reads well as it is.");
     setStage("edits");
   }
 
@@ -158,12 +167,57 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   }
 
   if (stage === "edits") {
+    // Edits were suggested for the person's own text; once the fuller version is in, hide the ones that no longer apply.
+    const shown = edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
     return (
       <div className="flex flex-col gap-3.5">
         <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>
         {error && <p role="status" className="text-sm text-muted">{error}</p>}
+        {fuller && (
+          <section aria-labelledby="fuller-h" className="flex flex-col gap-2.5 rounded-lg border border-line bg-sand p-3.5" aria-live="polite">
+            {beforeFuller === null ? (
+              <>
+                <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Your message is short. Want a fuller version?</h3>
+                <p className="text-[13.5px] leading-normal text-muted">
+                  We built it from your words, where you live and who you're writing to. It adds nothing about you. Read it, and change anything that doesn't sound like you.
+                </p>
+                <p className="rounded-md border border-line bg-white p-3 text-sm leading-relaxed whitespace-pre-wrap text-body">{fuller}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={buttonDark + " !px-3 !py-1.5 !text-sm"}
+                    onClick={() => {
+                      setBeforeFuller(text);
+                      setText(fuller);
+                    }}
+                  >
+                    Use the fuller version
+                  </button>
+                  <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={() => setFuller(null)}>Keep mine</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Using the fuller version</h3>
+                <p className="text-[13.5px] leading-normal text-muted">It's in the box below. Edit it as much as you like.</p>
+                <div>
+                  <button
+                    type="button"
+                    className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
+                    onClick={() => {
+                      setText(beforeFuller);
+                      setBeforeFuller(null);
+                    }}
+                  >
+                    Go back to mine
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        )}
         <ul className="flex flex-col gap-2.5" aria-live="polite">
-          {edits.map((e, i) => (
+          {shown.map(({ e, i }) => (
             <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.state !== "open" ? "opacity-60" : ""}`}>
               <p>
                 <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span> <ins className="text-[#1F6B3A] no-underline">{e.replacement}</ins>
@@ -205,7 +259,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           </label>
         ))}
         {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
-        <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me tighten my words"}</button>
+        <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me shape my message"}</button>
         <p className="text-[13px] leading-normal text-muted">Suggestions show as edits you accept or reject. Your notes aren't stored.</p>
       </div>
     );
@@ -214,7 +268,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   return (
     <div className="flex flex-col gap-3.5">
       <p className="text-[15.5px] leading-relaxed text-body">
-        Not sure what to say? Start messy. We'll ask a few questions and help you tighten <em>your</em> words. We won't write it for you.
+        Not sure what to say? Start messy. We'll ask a few questions and help you shape <em>your</em> words into a message. We never make anything up about you.
       </p>
       {hasDraft && (
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">

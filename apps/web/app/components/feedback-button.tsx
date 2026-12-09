@@ -1,7 +1,8 @@
 // The floating Feedback button, bottom right on every page, and the panel it
-// opens. Reports go to the /feedback route's action, the same place as the
-// full /feedback page (the button is a link there until the page's JavaScript
-// is running), and from there through hourly triage to the private issue
+// opens. Reports go to /api/feedback as JSON (the same handler as the full
+// /feedback page, which the button links to until the page's JavaScript is
+// running), so a failure stays in the panel and the page isn't reloaded; from
+// there they go through hourly triage to the private issue
 // tracker the AI fixer works from (docs/feedback-loop.md). With "Include
 // technical details" on (the default), the report carries a snapshot from
 // lib/feedback-context.ts, taken when the panel opens; "See exactly what's
@@ -11,7 +12,7 @@
 // closes it, and focus returns to where it was. On phones it's a bottom sheet
 // that stays above the on-screen keyboard.
 import { useEffect, useId, useRef, useState } from "react";
-import { useFetcher, useLocation } from "react-router";
+import { useLocation, useRouteLoaderData } from "react-router";
 import { buttonPrimary } from "~/components/site";
 import { MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
 import {
@@ -19,6 +20,7 @@ import {
   currentProblem,
   onProblemChange,
   OPEN_EVENT,
+  resetFeedbackContext,
   technicalDetails,
   type OpenFeedbackDetail,
   type PageProblem,
@@ -62,7 +64,9 @@ function isTextField(el: Element | null): boolean {
 
 export function FeedbackButton() {
   const { pathname } = useLocation();
-  const fetcher = useFetcher<ActionResult>();
+  const signedIn = Boolean(useRouteLoaderData<{ user: { signedIn: boolean } | null }>("root")?.user?.signedIn);
+  const [sending, setSending] = useState(false);
+  const [serverErrors, setServerErrors] = useState<string[] | null>(null);
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<PageProblem | null>(null);
   const [kind, setKind] = useState<FeedbackKind>("problem");
@@ -71,7 +75,6 @@ export function FeedbackButton() {
   const [include, setInclude] = useState(true);
   const [snapshot, setSnapshot] = useState<TechnicalDetails | null>(null);
   const [localError, setLocalError] = useState<{ field: "message" | "email"; text: string } | null>(null);
-  const [showServerErrors, setShowServerErrors] = useState(false);
   const [done, setDone] = useState<{ kind: FeedbackKind; withEmail: boolean } | null>(null);
   const [typingElsewhere, setTypingElsewhere] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -81,7 +84,7 @@ export function FeedbackButton() {
   const emailRef = useRef<HTMLInputElement>(null);
   const doneButton = useRef<HTMLButtonElement>(null);
   const firstPath = useRef(pathname);
-  const submitted = useRef<{ kind: FeedbackKind; withEmail: boolean } | null>(null);
+  const wasSignedIn = useRef(signedIn);
   const id = useId();
   const hidden = pathname === "/feedback";
 
@@ -95,6 +98,19 @@ export function FeedbackButton() {
     if (pathname !== firstPath.current) setOpen(false);
     firstPath.current = pathname;
   }, [pathname]);
+
+  // Signing out (or deleting the account) forgets the unsent draft and the recent steps, so the next person on this browser can't open them.
+  useEffect(() => {
+    if (wasSignedIn.current && !signedIn) {
+      setOpen(false);
+      setMessage("");
+      setEmail("");
+      setDone(null);
+      setServerErrors(null);
+      resetFeedbackContext();
+    }
+    wasSignedIn.current = signedIn;
+  }, [signedIn]);
 
   // On a phone, the round button steps out of the way while someone types into the page.
   useEffect(() => {
@@ -116,7 +132,7 @@ export function FeedbackButton() {
     setDone(null);
     setLocalError(null);
     // A report still sending keeps its answer visible.
-    if (fetcher.state === "idle") setShowServerErrors(false);
+    if (!sending) setServerErrors(null);
     setKind(want ?? (p ? "problem" : kind));
     // One snapshot, taken now: it's what the preview shows and what's sent (only if the box is ticked).
     const failed = (offices?.length ? offices : p?.offices ?? []).filter((o) => /^[A-Z]\d{6}$/.test(o)).slice(0, 5);
@@ -186,25 +202,12 @@ export function FeedbackButton() {
   // Close on a click in the dimmed area only when the press started there too (not a text selection dragged out).
   const pressedOutside = useRef(false);
 
-  // The server's answer to what was sent. The fields are read-only meanwhile, so nothing typed later is lost.
-  useEffect(() => {
-    if (fetcher.state !== "idle" || !fetcher.data || !submitted.current) return;
-    if (fetcher.data.sent) {
-      setDone(submitted.current);
-      setMessage("");
-      setEmail("");
-      clearPageProblem();
-    }
-    submitted.current = null;
-  }, [fetcher.state, fetcher.data]);
   useEffect(() => {
     if (done && open) doneButton.current?.focus();
   }, [done, open]);
 
   if (hidden) return null;
 
-  const sending = fetcher.state !== "idle";
-  const serverErrors = showServerErrors && fetcher.state === "idle" && fetcher.data && !fetcher.data.sent ? fetcher.data.errors : null;
   const status = sending ? "Sending…" : localError ? localError.text : serverErrors ? serverErrors.join(" ") : "";
   const bad = !sending && Boolean(localError || serverErrors);
   const heading = problem ? "Report a problem" : "Send feedback";
@@ -228,14 +231,29 @@ export function FeedbackButton() {
     const form = new FormData(ev.currentTarget);
     form.set("from", routeTemplate(location.pathname));
     if (include && snapshot) form.set("details", JSON.stringify(snapshot));
-    submitted.current = { kind, withEmail: Boolean(email.trim()) };
-    setShowServerErrors(true);
-    fetcher.submit(form, { method: "post", action: "/feedback" });
+    const sent = { kind, withEmail: Boolean(email.trim()) };
+    setServerErrors(null);
+    setSending(true);
+    // The fields are read-only meanwhile, so nothing typed later is lost; on any failure the draft stays.
+    fetch("/api/feedback", { method: "POST", body: form, headers: { Accept: "application/json" } })
+      .then(async (res) => {
+        const result = (await res.json().catch(() => null)) as ActionResult | null;
+        if (result?.sent) {
+          setDone(sent);
+          setMessage("");
+          setEmail("");
+          clearPageProblem();
+        } else {
+          setServerErrors(result?.errors?.length ? result.errors : ["We couldn’t send that just now. Please try again in a minute."]);
+        }
+      })
+      .catch(() => setServerErrors(["We couldn’t send that. Check your connection and try again; what you wrote is still here."]))
+      .finally(() => setSending(false));
   }
 
   const clearError = (which: "message" | "email") => {
     if (localError?.field === which) setLocalError(null);
-    setShowServerErrors(false);
+    setServerErrors(null);
   };
 
   const doneText =
@@ -398,6 +416,8 @@ export function FeedbackButton() {
                 {EMAIL_HINTS[kind]}
               </p>
 
+              {/* The email hint above says we'll email them when it's fixed. */}
+              <input type="hidden" name="notify_when_fixed" value="1" />
               {/* Bots fill every field; people never see this one. */}
               <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
                 <label>

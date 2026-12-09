@@ -23,6 +23,7 @@ interface CronEnv {
   TRIAGE_GITHUB_TOKEN?: string;
   TRIAGE_REPO?: string;
   SITE_URL?: string;
+  IP_SALT?: string;
   OPENROUTER_RESEARCH_MODEL?: string;
 }
 
@@ -99,6 +100,7 @@ export async function runTriage(env: CronEnv) {
         const r = await emailFixedReports(env.DB, gh, {
           buildCommits: (typeof __BUILD_COMMITS__ === "string" ? __BUILD_COMMITS__ : "").split(" ").filter(Boolean),
           siteUrl: env.SITE_URL,
+          keySalt: env.IP_SALT,
           send: (m) => email.send({ ...m, from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>") }),
         });
         // One failure doesn't stop the rest; each is recorded (without addresses).

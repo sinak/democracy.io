@@ -2,7 +2,7 @@
 // browser attaches, putting them in the triage issue, and emailing people once
 // the fix for their report is live.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cleanDetails, saveFeedback } from "../app/lib/feedback.server";
+import { cleanDetails, cleanErrorText, saveFeedback } from "../app/lib/feedback.server";
 import { routeTemplate } from "../app/lib/route-template";
 import { emailFixedReports, fixedEmail, triageFeedback } from "../app/lib/triage.server";
 import { freshDb } from "./helpers/d1";
@@ -44,7 +44,8 @@ describe("routeTemplate", () => {
     expect(routeTemplate("/U/Jane-Doe")).toBe("/u/[handle]");
     expect(routeTemplate("//c//my-draft/")).toBe("/c/[campaign]");
     expect(routeTemplate("/auth/verify/abcdefghijklmnopqrstuvwxyz012345")).toBe("/auth/verify");
-    expect(routeTemplate("/senator/alex-padilla")).toBe("/senator/alex-padilla");
+    expect(routeTemplate("/senator/alex-padilla")).toBe("/senator/[name]");
+    expect(routeTemplate("/topics/123-example-lane")).toBe("/topics/[topic]");
     expect(routeTemplate("/write.data")).toBe("/write.data");
     expect(routeTemplate("/jane-doe-typed-this")).toBe("[other]");
   });
@@ -73,6 +74,8 @@ describe("cleanDetails", () => {
       "Error: lookup failed for [email] at /write see [link]",
       "Error: no campaign at /c/[campaign] for <value>",
     ]);
+    expect(cleanErrorText("Error: no saved address for Jane Doe in Oakland")).toBe("Error: no saved address for <name> in <name>");
+    expect(cleanErrorText("Minified React error #418; visit https://react.dev/errors/418")).toBe("Minified React error #418; visit [link]");
   });
 
   it("refuses junk and oversized input, and stays small and fast on hostile input", () => {
@@ -238,6 +241,24 @@ describe("emailFixedReports", () => {
     close(gh, 1, "completed", `Fixed in sinak/democracy.io@${FIX}`);
     await emailFixedReports(db, gh.cfg, opts);
     expect(sent.map((m) => m.to).sort()).toEqual(["a@example.com", "b@example.com"]);
+  });
+
+  it("doesn't email the same person twice when their duplicate is moved onto an issue already fixed", async () => {
+    const gh = fakeGitHub();
+    await report(gh, "same@example.com");
+    await report(gh, "Same@example.com");
+    close(gh, 1, "completed", `Fixed in sinak/democracy.io@${FIX}`);
+    const { sent, send } = sentTo();
+    const opts = { siteUrl: "https://democracy.io", send, buildCommits: [FIX], keySalt: "s" };
+    await emailFixedReports(db, gh.cfg, opts);
+    expect(sent).toHaveLength(1);
+    close(gh, 2, "not_planned", "Duplicate of #1");
+    await emailFixedReports(db, gh.cfg, opts);
+    await emailFixedReports(db, gh.cfg, opts);
+    expect(sent).toHaveLength(1);
+    const rows = (await db.prepare("SELECT reply_email, notified_at FROM feedback ORDER BY created_at").all<{ reply_email: string | null; notified_at: string }>()).results;
+    expect(rows.every((r) => r.reply_email === null)).toBe(true);
+    expect(rows[1].notified_at).toMatch(/^already told /);
   });
 
   it("marks a failed send instead of retrying it, and carries on with the rest", async () => {

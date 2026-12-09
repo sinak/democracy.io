@@ -2,24 +2,12 @@ import { useState } from "react";
 import { data, Form, Link, useNavigation } from "react-router";
 import type { Route } from "./+types/feedback";
 import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/components/site";
-import { env } from "~/lib/config.server";
-import { getUser } from "~/lib/auth.server";
-import { hashIp } from "~/lib/crypto.server";
-import { clientIp } from "~/lib/flow.server";
-import { hit } from "~/lib/rate-limit.server";
-import { cleanDetails, safePage, saveFeedback, validateFeedback } from "~/lib/feedback.server";
+import { safePage } from "~/lib/feedback.server";
+import { handleFeedbackPost, officesFrom } from "~/lib/feedback-post.server";
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
 
 export function meta() {
   return [{ title: "Report a problem or suggest an idea · Democracy.io" }, { name: "robots", content: "noindex" }];
-}
-
-const BIOGUIDE = /^[A-Z]\d{6}$/;
-
-/** Context a page can attach through the link, e.g. ?offices=S001150,P000197 from a failed send. */
-function contextFrom(params: URLSearchParams): Record<string, unknown> {
-  const offices = (params.get("offices") ?? "").split(",").filter((o) => BIOGUIDE.test(o)).slice(0, 5);
-  return offices.length ? { failedOffices: offices } : {};
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -28,80 +16,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     kind: FEEDBACK_KINDS.includes(kind as FeedbackKind) ? (kind as FeedbackKind) : null,
     from: safePage(url.searchParams.get("from")),
-    offices: (contextFrom(url.searchParams).failedOffices as string[] | undefined) ?? [],
+    offices: officesFrom(url.searchParams),
   };
-}
-
-const MAX_BODY = 64_000;
-
-/** The form, read with a hard byte cap (a request without Content-Length could otherwise be any size). Null if too big. */
-async function readForm(request: Request): Promise<FormData | null> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY || !request.body) return request.body ? null : new FormData();
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    body.set(c, at);
-    at += c.byteLength;
-  }
-  return new Response(body, { headers: { "Content-Type": request.headers.get("Content-Type") ?? "" } }).formData();
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  // The rate limit comes first, before the body is read.
-  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  if (!(await hit(env.DB, ip ? `feedback:${ip}` : "feedback:no-ip", { limit: ip ? 10 : 50, windowSeconds: 3600 })).ok) {
-    return data({ sent: false as const, errors: ["You've sent a lot of feedback this hour. Please try again later."], values: null }, { status: 429 });
-  }
-  const form = await readForm(request).catch(() => null);
-  if (!form) return data({ sent: false as const, errors: ["That's too long to send. Please shorten it."], values: null }, { status: 413 });
-  const input = {
-    kind: String(form.get("kind") ?? ""),
-    message: String(form.get("message") ?? ""),
-    page: String(form.get("from") ?? "") || null,
-    replyEmail: String(form.get("email") ?? "").trim() || null,
-  };
-  const errors = validateFeedback(input);
-  const values = { ...input, kind: FEEDBACK_KINDS.includes(input.kind as FeedbackKind) ? (input.kind as FeedbackKind) : null, message: input.message.slice(0, MAX_FEEDBACK) };
-  if (errors.length) return data({ sent: false as const, errors, values }, { status: 400 });
-  const user = await getUser(env.DB, request).catch(() => null);
-  try {
-    await saveFeedback(env.DB, {
-      ...input,
-      userId: user?.id ?? null,
-      ipHash: ip,
-      userAgent: request.headers.get("User-Agent"),
-      context: {
-        ...contextFrom(new URLSearchParams(String(form.get("context") ?? ""))),
-        // From the floating Feedback button, when "Include technical details" is on.
-        ...(() => {
-          const technical = cleanDetails(form.get("details"));
-          if (!technical) return {};
-          const offices = technical.failed_offices as string[] | undefined;
-          return offices?.length ? { technical, failedOffices: offices } : { technical };
-        })(),
-      },
-      // Both forms say "we'll email you when it's fixed" for problems and ideas.
-      notifyWhenFixed: true,
-      // Bots fill every field; people never see this one. Kept (as spam) rather than dropped, in case autofill filled it.
-      spam: Boolean(String(form.get("dio_extra_field") ?? "")),
-    });
-  } catch {
-    return data({ sent: false as const, errors: ["We couldn't save that just now. Please try again in a minute."], values }, { status: 503 });
-  }
-  return { sent: true as const, kind: input.kind as FeedbackKind };
+  const r = await handleFeedbackPost(request);
+  return r.status === 200 ? r.body : data(r.body, { status: r.status });
 }
 
 const KINDS: Array<{ value: FeedbackKind; label: string; hint: string }> = [
@@ -160,6 +81,8 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
         <Form method="post" className="flex flex-col gap-5">
           <ErrorList errors={actionData && !actionData.sent ? actionData.errors : null} />
           <input type="hidden" name="from" value={loaderData.from ?? ""} />
+          {/* This form says we email them when it's fixed (see the email hint below). */}
+          <input type="hidden" name="notify_when_fixed" value="1" />
           <input type="hidden" name="context" value={loaderData.offices.length ? `offices=${loaderData.offices.join(",")}` : ""} />
           <div aria-hidden="true" className="absolute -left-[9999px]">
             <label>

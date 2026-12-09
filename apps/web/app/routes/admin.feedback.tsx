@@ -165,7 +165,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                               ? "Closed without a fix: reply by hand if it helps"
                             : f.notified_at.startsWith("sending")
                               ? "\"It's fixed\" email may not have gone out"
-                              : `Told it's fixed ${f.notified_at.slice(0, 10)}`}
+                              : `Told it's fixed ${f.notified_at.replace(/^already told /, "").slice(0, 10)}`}
                       </span>
                     )}
                     <Form method="post" className="flex gap-2">

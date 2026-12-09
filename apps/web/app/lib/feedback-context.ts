@@ -71,6 +71,12 @@ function sameSite(url: string): URL | null {
 }
 
 /** The failure the page is showing, if any; the button then says "Report a problem". */
+/** Forgets the recent steps and errors (on sign-out), so the next person on this browser doesn't send them. */
+export function resetFeedbackContext() {
+  trail.length = 0;
+  errors.length = 0;
+}
+
 export function currentProblem(): PageProblem | null {
   return problem;
 }

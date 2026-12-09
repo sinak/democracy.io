@@ -5,7 +5,7 @@
 // the browser (feedback-context.ts) and again on the server (feedback.server.ts).
 
 // Pages whose path holds nothing private: kept as they are.
-const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|confirm|topics|topics\/[a-z0-9-]{1,80}|legislators|legislators\/[a-z]{2}|senator\/[a-z0-9-]{1,80}|representative\/[a-z0-9-]{1,80}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors)|mcp)$/;
+const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|confirm|topics|legislators|legislators\/[a-z]{2}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors|feedback)|mcp)$/;
 
 // Pages whose path names a person, a campaign (maybe a private draft) or a token.
 const DYNAMIC: Array<[RegExp, string]> = [
@@ -13,6 +13,10 @@ const DYNAMIC: Array<[RegExp, string]> = [
   [/^\/c\/[^/]+$/, "/c/[campaign]"],
   [/^\/c\/[^/]+\/edit$/, "/c/[campaign]/edit"],
   [/^\/auth\/verify(?:\/.*)?$/, "/auth/verify"],
+  // Public pages, but a mistyped or made-up slug could hold anything (a 404 still lands here).
+  [/^\/topics\/[^/]+$/, "/topics/[topic]"],
+  [/^\/senator\/[^/]+$/, "/senator/[name]"],
+  [/^\/representative\/[^/]+$/, "/representative/[name]"],
 ];
 
 export function routeTemplate(path: string): string {

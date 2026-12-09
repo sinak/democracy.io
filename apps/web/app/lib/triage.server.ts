@@ -475,6 +475,8 @@ export interface FixedEmailOptions {
   siteUrl: string;
   send: (m: { to: string; subject: string; text: string }) => Promise<unknown>;
   now?: number;
+  /** Secret for notified_key (IP_SALT), so the stored hash can't be matched to an address without it. */
+  keySalt?: string;
   /** Issues checked per run. */
   limit?: number;
 }
@@ -533,15 +535,31 @@ export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: 
         await db.prepare(`SELECT DISTINCT lower(reply_email) AS email FROM feedback WHERE github_issue = ? AND ${pending}`).bind(number).all<{ email: string }>()
       ).results.map((r) => r.email);
       for (const address of addresses) {
-        // Claim this address's rows for this issue; a run that already did gets nothing back.
+        const key = await notifiedKey(opts.keySalt ?? "", number, address);
+        // Claim this address's rows for this issue, unless this address was already emailed (or is
+        // being emailed) about it: a run that already did gets nothing back. One statement, so atomic.
         const claim = `sending ${crypto.randomUUID()}`;
         const rows = (
           await db
-            .prepare(`UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending} RETURNING created_at, category, reply_email`)
-            .bind(claim, number, address)
+            .prepare(
+              `UPDATE feedback SET notified_at = ?, notified_key = ? WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending}
+               AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.github_issue = ? AND f.notified_key = ?)
+               RETURNING created_at, category, reply_email`,
+            )
+            .bind(claim, key, number, address, number, key)
             .all<{ created_at: string; category: string | null; reply_email: string }>()
         ).results;
-        if (!rows.length) continue;
+        if (!rows.length) {
+          // Already told about this issue (a duplicate moved here later): no second email; the address goes.
+          await db
+            .prepare(
+              `UPDATE feedback SET notified_at = ?, notified_key = ?, reply_email = NULL WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending}
+               AND EXISTS (SELECT 1 FROM feedback f WHERE f.github_issue = ? AND f.notified_key = ?)`,
+            )
+            .bind(`already told ${stamp}`, key, number, address, number, key)
+            .run();
+          continue;
+        }
         const first = rows.reduce((a, b) => (a.created_at <= b.created_at ? a : b));
         try {
           await opts.send({ to: first.reply_email, ...fixedEmail(first, opts.siteUrl) });
@@ -560,6 +578,12 @@ export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: 
     }
   }
   return out;
+}
+
+async function notifiedKey(salt: string, issue: number, address: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(`fixed-email:${salt}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${issue}:${address.toLowerCase()}`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** A fixed text: no words from the report, so a mistyped or misused address gets nothing of anyone else's. */

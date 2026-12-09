@@ -75,6 +75,8 @@ function templated(raw: unknown): string | undefined {
 }
 
 /** Error text from a browser: links, paths, quoted values and personal details out, length capped. */
+const CODE_WORDS = /^(?:React|Response|Request|Promise|Element|Node|Document|Window|Object|Array|Function|Symbol|Map|Set|Date|Error|Worker|Chrome|Safari|Firefox|Android|Error|Type|Range|Reference|Syntax|Network|Abort|Timeout|Invalid|Failed|Cannot|Unexpected|Uncaught|Minified|Hydration|Script)$/;
+
 export function cleanErrorText(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   // Cut before scrubbing, so a huge string can't make the regexes slow.
@@ -85,6 +87,9 @@ export function cleanErrorText(raw: unknown): string | undefined {
       .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
       // Quoted values can be anything a person typed.
       .replace(/(["'`]).{0,120}?\1/g, "<value>")
+      // A capitalised word after the first reads like a name or a place (error text from code
+      // rarely has one), except a few that are code. Runs of them become one <name>.
+      .replace(/(?<=\S\s+)[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*\b/g, (w) => (CODE_WORDS.test(w) ? w : "<name>"))
       .replace(/(^|[\s(])(\/[^\s)]*)/g, (_, pre: string, path: string) => pre + routeTemplate(path)),
   )
     .replace(/@(?=\w)/g, "@​")

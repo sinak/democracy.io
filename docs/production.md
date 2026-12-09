@@ -40,13 +40,14 @@ droplet whose IP Action Network allowlists (`democracy-new`, 209.38.77.171), in 
 the legacy site without touching it. Cloudflare Tunnel publishes it, so no port is opened on the
 droplet and nothing about the legacy site's web server changes.
 
-1. Cloudflare → Zero Trust → Networks → Tunnels → **Create a tunnel** (Cloudflared), name `dio-relay`.
-   Choose Docker and copy the token. Add a public hostname: `relay.democracy.io` → `HTTP` → `relay:8787`.
-2. On the droplet: `mkdir -p /opt/dio-relay`, then create `/opt/dio-relay/relay.env` from
-   `apps/relay/deploy/relay.env.example` (relay secret, Phantom URL and debug key from the legacy
-   config, tunnel token). `chmod 600` it.
+1. On a Mac with `cloudflared` (`brew install cloudflared`): run `cloudflared tunnel login` once (a
+   browser opens: pick democracy.io, Authorize), then `apps/relay/deploy/make-tunnel.sh` from the repo
+   root. It creates the tunnel `dio-relay`, points `relay.democracy.io` at it and writes
+   `apps/relay/deploy/cloudflared/` (gitignored).
+2. Create `apps/relay/deploy/relay.env` from `relay.env.example` (relay secret, Phantom URL and debug
+   key from the legacy config). It's gitignored.
 3. From the repo root: `apps/relay/deploy/push.sh root@209.38.77.171`. It builds the relay, copies
-   it over, starts it with `docker compose`, and checks `/health`.
+   it and the tunnel files over, starts both with `docker compose`, and checks `/health`.
 4. Check: `curl https://relay.democracy.io/health` → `{"status":"ok"}`. Ask Action Network to confirm
    the droplet's IP is still allowlisted.
 

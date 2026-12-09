@@ -1,15 +1,19 @@
 // Browser-side error reporting. Sends at most a few distinct errors per page
 // load to /api/errors, which strips personal details and groups them.
+import { noteError } from "./feedback-context";
+
 let sent = 0;
 const seen = new Set<string>();
 
 export function reportError(error: unknown, extra?: { route?: string }) {
-  if (typeof window === "undefined" || sent >= 5) return;
+  if (typeof window === "undefined") return;
   const e = error instanceof Error ? error : new Error(typeof error === "string" ? error : "Non-Error thrown");
   // Server errors are recorded on the server; the browser only sees this placeholder.
   if (e.message === "Unexpected Server Error") return;
   const key = `${e.name}:${e.message}`;
-  if (seen.has(key)) return;
+  // Kept for the Feedback panel's technical details, even past the send limit.
+  noteError(key);
+  if (seen.has(key) || sent >= 5) return;
   seen.add(key);
   sent++;
   const body = JSON.stringify({

@@ -7,7 +7,7 @@ import { getUser } from "~/lib/auth.server";
 import { hashIp } from "~/lib/crypto.server";
 import { clientIp } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
-import { safePage, saveFeedback, validateFeedback } from "~/lib/feedback.server";
+import { cleanDetails, safePage, saveFeedback, validateFeedback } from "~/lib/feedback.server";
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
 
 export function meta() {
@@ -57,7 +57,14 @@ export async function action({ request }: Route.ActionArgs) {
       userId: user?.id ?? null,
       ipHash: ip,
       userAgent: request.headers.get("User-Agent"),
-      context: contextFrom(new URLSearchParams(String(form.get("context") ?? ""))),
+      context: {
+        ...contextFrom(new URLSearchParams(String(form.get("context") ?? ""))),
+        // From the floating Feedback button, when "Include technical details" is on.
+        ...(() => {
+          const technical = cleanDetails(form.get("details"));
+          return technical ? { technical } : {};
+        })(),
+      },
       // Bots fill every field; people never see this one. Kept (as spam) rather than dropped, in case autofill filled it.
       spam: Boolean(String(form.get("dio_extra_field") ?? "")),
     });
@@ -161,7 +168,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
           </label>
           <label className={labelClass}>
             <span>
-              Email <span className="font-normal text-muted">(optional, only if you'd like a reply)</span>
+              Email <span className="font-normal text-muted">(optional: for a reply, or to hear when it's fixed)</span>
             </span>
             <input name="email" type="email" autoComplete="email" defaultValue={values?.replyEmail ?? ""} className={inputClass} />
           </label>

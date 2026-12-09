@@ -65,6 +65,65 @@ export function safePage(raw: unknown): string | null {
   return s.split(/[?#]/)[0].slice(0, 200);
 }
 
+const MAX_DETAILS = 12_000;
+
+/**
+ * The technical details the Feedback button attaches (lib/feedback-context.ts),
+ * rebuilt from known fields only: anything else is dropped, text is scrubbed
+ * and clipped, and paths lose their query strings. Null if nothing usable.
+ */
+export function cleanDetails(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "string" || !raw || raw.length > MAX_DETAILS * 2) return null;
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  const text = (v: unknown, n: number) => (typeof v === "string" ? scrub(v.replace(/\s+/g, " ").trim()).slice(0, n) : undefined);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : undefined);
+  const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
+  const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) ? v.map(Math.round) : undefined);
+  const page = (d.page ?? {}) as Record<string, unknown>;
+  const b = (d.browser ?? {}) as Record<string, unknown>;
+  const out = {
+    page: {
+      path: safePage(page.path) ?? undefined,
+      title: text(page.title, 120),
+      seconds_on_site: num(page.seconds_on_site),
+      came_from: safePage(page.came_from) ?? undefined,
+    },
+    browser: {
+      viewport: pair(b.viewport),
+      screen: pair(b.screen),
+      pixel_ratio: num(b.pixel_ratio),
+      language: typeof b.language === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(b.language) ? b.language : undefined,
+      online: bool(b.online),
+      touch: bool(b.touch),
+      dark_mode: bool(b.dark_mode),
+      reduced_motion: bool(b.reduced_motion),
+      connection: typeof b.connection === "string" && /^(slow-2g|2g|3g|4g)$/.test(b.connection) ? b.connection : undefined,
+    },
+    errors: (Array.isArray(d.errors) ? d.errors : []).slice(-5).map((e) => text(e, 200)).filter(Boolean),
+    trail: (Array.isArray(d.trail) ? d.trail : [])
+      .slice(-30)
+      .map((t) => {
+        const item = (t ?? {}) as Record<string, unknown>;
+        const type = ["click", "page", "request", "tab", "net"].includes(item.type as string) ? (item.type as string) : null;
+        const said = type === "page" || type === "request" ? text(item.text, 120)?.replace(/\?\S*/g, "") : text(item.text, 120);
+        return type && said ? { t: num(item.t), type, text: said } : null;
+      })
+      .filter(Boolean),
+    problem_shown: bool(d.problem_shown),
+  };
+  const json = JSON.stringify(out);
+  if (json === "{\"page\":{},\"browser\":{},\"errors\":[],\"trail\":[]}") return null;
+  // Too big even after clipping: keep the page, browser and errors, and the newest steps that fit.
+  while (JSON.stringify(out).length > MAX_DETAILS && out.trail.length) out.trail.shift();
+  return out;
+}
+
 export interface FeedbackInput {
   kind: string;
   message: string;
@@ -90,7 +149,9 @@ export function validateFeedback(i: FeedbackInput): string[] {
 
 export async function saveFeedback(db: D1Database, i: FeedbackInput): Promise<string> {
   const id = crypto.randomUUID();
-  const context = i.context && Object.keys(i.context).length ? JSON.stringify(i.context).slice(0, 2000) : null;
+  // Small context from the page (failed offices) plus the technical details, each already capped.
+  const json = i.context && Object.keys(i.context).length ? JSON.stringify(i.context) : null;
+  const context = json && json.length <= MAX_DETAILS + 2000 ? json : null;
   await db
     .prepare(
       `INSERT INTO feedback (id, kind, message, page, reply_email, user_id, ip_hash, browser, context, status)

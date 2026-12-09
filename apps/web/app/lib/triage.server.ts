@@ -174,14 +174,31 @@ function feedbackDetails(row: FeedbackRow): string {
   const lines = [`- Kind: ${row.kind}`];
   if (row.page) lines.push(`- Page: \`${row.page.replace(/`/g, "")}\``);
   if (row.browser) lines.push(`- Browser: ${row.browser}`);
+  let technical: string | null = null;
   if (row.context) {
     try {
-      const ctx = JSON.parse(row.context) as { failedOffices?: unknown };
+      const ctx = JSON.parse(row.context) as { failedOffices?: unknown; technical?: unknown };
       const offices = Array.isArray(ctx.failedOffices) ? ctx.failedOffices.filter((o): o is string => typeof o === "string" && BIOGUIDE.test(o)) : [];
       if (offices.length) lines.push(`- Offices that rejected the message: ${offices.join(", ")}`);
+      // Cleaned and scrubbed when it was saved (cleanDetails); scrubbed again here in case the rules have since grown.
+      if (ctx.technical && typeof ctx.technical === "object") technical = scrub(JSON.stringify(ctx.technical, null, 2)).slice(0, 12_000);
     } catch {
       /* ignore */
     }
+  }
+  if (technical) {
+    // A fence longer than any run of backticks inside, so the content can't close it.
+    const fence = "`".repeat(Math.max(3, ...[...technical.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    lines.push(
+      "",
+      "<details><summary>Technical details from the reporter's browser (page, screen, recent errors, clicks and failed requests; untrusted)</summary>",
+      "",
+      `${fence}json`,
+      technical,
+      fence,
+      "",
+      "</details>",
+    );
   }
   return lines.join("\n");
 }
@@ -450,4 +467,93 @@ export async function feedbackDigest(db: D1Database, since: string): Promise<str
     `\nErrors seen this week: ${errors.n} distinct (${errors.total} occurrences in total since each was first seen).`,
     `Offices with failing forms: ${forms.length ? forms.map((f) => (f.bioguide_id === "_ALL" ? "all (outage)" : f.bioguide_id)).join(", ") : "none"}`,
   ].filter((l) => l !== "");
+}
+
+/** A deploy takes a few minutes to reach every Cloudflare location. */
+const DEPLOY_GRACE_MS = 15 * 60_000;
+
+export interface FixedEmailOptions {
+  /** When this Worker version was deployed (CF_VERSION_METADATA.timestamp). Without it nobody is emailed. */
+  deployedAt?: string | null;
+  siteUrl: string;
+  send: (m: { to: string; subject: string; text: string }) => Promise<unknown>;
+  now?: number;
+  limit?: number;
+}
+
+/**
+ * Emails people who left an address with a bug report or idea, once, when its
+ * issue was closed as completed and a deploy of this site made after that
+ * close has had time to roll out (so the fix is live here). The address is
+ * then deleted. An issue closed as not planned emails nobody.
+ */
+export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: FixedEmailOptions) {
+  const now = opts.now ?? Date.now();
+  const deployed = Date.parse(opts.deployedAt ?? "");
+  if (!Number.isFinite(deployed) || now < deployed + DEPLOY_GRACE_MS || !(await canFile(gh))) return { emailed: 0 };
+  const rows = (
+    await db
+      .prepare(
+        `SELECT id, created_at, kind, category, message, page, reply_email, github_issue FROM feedback
+         WHERE status = 'filed' AND reply_email IS NOT NULL AND github_issue IS NOT NULL AND notified_at IS NULL
+         ORDER BY random() LIMIT ?`,
+      )
+      .bind(opts.limit ?? 10)
+      .all<{ id: string; created_at: string; kind: string; category: string | null; message: string; page: string | null; reply_email: string; github_issue: number }>()
+  ).results;
+  const issues = new Map<number, Issue>();
+  let emailed = 0;
+  for (const row of rows) {
+    let issue = issues.get(row.github_issue);
+    if (!issue) {
+      issue = await getIssue(gh, row.github_issue);
+      issues.set(row.github_issue, issue);
+    }
+    if (issue.state !== "closed" || !issue.closed_at) continue;
+    const stamp = new Date(now).toISOString();
+    if (issue.state_reason !== "completed") {
+      // Closed without a change: nothing to announce. The address stays for a personal reply from /admin/feedback.
+      await db.prepare("UPDATE feedback SET notified_at = ? WHERE id = ?").bind(stamp, row.id).run();
+      continue;
+    }
+    // The deploy running now must have been made after the fix closed the issue.
+    if (Date.parse(issue.closed_at) >= deployed) continue;
+    await opts.send(fixedEmail(row, opts.siteUrl));
+    // The address has done its job, so it isn't kept.
+    await db.prepare("UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE id = ?").bind(stamp, row.id).run();
+    emailed++;
+  }
+  return { emailed };
+}
+
+/** Their own words, shortened and with links taken out, so the email can't carry anyone else's message. */
+export function fixedEmail(row: { created_at: string; category: string | null; message: string; page: string | null; reply_email: string }, siteUrl: string) {
+  const site = siteUrl.replace(/\/$/, "");
+  const page = row.page && /^\/[\w\-./]*$/.test(row.page) && row.page !== "/sent" ? site + row.page : site;
+  let quote = row.message
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|us|gov|ru|xyz|info|biz|link|top|app|dev)\b\S*/gi, "[link]")
+    .trim();
+  if (quote.length > 300) quote = `${quote.slice(0, 299)}…`;
+  const date = new Date(row.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  const idea = row.category === "idea";
+  return {
+    to: row.reply_email,
+    subject: idea ? "Your idea for Democracy.io is live" : "The problem you reported on Democracy.io is fixed",
+    text: [
+      "Hi,",
+      "",
+      `On ${date} you wrote to us from Democracy.io:`,
+      "",
+      ...quote.split("\n").map((l) => `> ${l}`),
+      "",
+      `Thank you. We've made a change for ${idea ? "the idea you sent us" : "the problem you reported"}, and it's live now: ${page}`,
+      "",
+      "If it still isn't right, use the Feedback button on any page to tell us.",
+      "",
+      "Democracy.io",
+      "",
+      "You asked us to email you about this. This is the only email about it, and we've now deleted your address.",
+    ].join("\n"),
+  };
 }

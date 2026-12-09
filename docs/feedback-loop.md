@@ -3,10 +3,12 @@
 How problems on democracy.io get found and fixed, mostly without a person in the loop.
 
 ```
-people ──/feedback──┐
-browsers ─/api/errors┤                      hourly Worker cron         private triage repo        daily AI fixer
+Feedback button ────┐
+people ──/feedback──┤
+browsers ─/api/errors┤                      hourly Worker cron         private triage repo        AI fixer, every 6 hours
 Worker errors ───────┼──► D1 (private) ──► AI triage + redaction ──► GitHub issues ──────────► fix PRs, merged when CI is green
-failed deliveries ───┘                                                    ▲                       contact-congress YAML PRs
+failed deliveries ───┘        ▲                                           ▲                       contact-congress YAML PRs
+                              └── "it's fixed" email to the reporter ◄────┤ (closed as completed, fix deployed)
 daily Form check (GitHub Action) ─────────────────────────────────────────┘
 ```
 
@@ -14,11 +16,20 @@ daily Form check (GitHub Action) ───────────────�
 
 | Source | Where it lands | Code |
 |---|---|---|
-| "Report a problem or suggest an idea" (footer, error pages, failed sends) | `feedback` table | `apps/web/app/routes/feedback.tsx` |
+| The floating **Feedback** button, bottom right on every page | `feedback` table (through the `/feedback` action) | `app/components/feedback-button.tsx`, `app/lib/feedback-context.ts` |
+| "Report a problem or suggest an idea" (footer, failed sends; works without JavaScript) | `feedback` table | `apps/web/app/routes/feedback.tsx` |
 | Browser errors (`window.onerror`, unhandled rejections, error boundaries) | `error_groups`, grouped by fingerprint | `app/lib/report-error.ts`, `app/routes/api.errors.ts` |
 | Server errors (loaders, actions, rendering), queue and cron failures | `error_groups` | `app/entry.server.tsx`, `workers/app.ts` |
 | Offices whose real deliveries keep failing | `form_health` | `app/lib/triage.server.ts` (`checkFormHealth`) |
 | Office forms that no longer match their YAML | issues directly | `apps/form-check`, `.github/workflows/form-check.yml` |
+
+### The Feedback button
+
+Modelled on the one on netsnaplab.com. A pill at the bottom right ("Feedback"; an icon-only circle on phones) opens a small panel: what it's about (something's wrong, idea, other), the message, an optional email, and **Include technical details** (on by default) with **See exactly what's sent**. On an error page the pill turns into "Report a problem" and the panel says the error was already logged.
+
+Technical details are the page path and title, viewport/screen/pixel ratio, language, online/touch/dark-mode/reduced-motion, connection type, up to 5 errors seen on the page, and the last 30 steps: page changes, clicks (the button or link's label, never a field's value) and same-site requests that failed (method, path, status). Never form input, cookies, storage, query strings or the full user agent. `cleanDetails` in `feedback.server.ts` rebuilds them from known fields only, scrubs them, and caps them at 12 KB; they're stored in `feedback.context.technical` and put in the triage issue in a collapsed block.
+
+If someone leaves an email with a bug or idea, `emailFixedReports` (hourly) emails them once, after its issue is **closed as completed** and a deploy of that site made after the close has been live for 15 minutes (the Worker's `CF_VERSION_METADATA` timestamp). The address is then deleted. An issue closed as not planned emails nobody, and the address stays for a personal reply from /admin/feedback. So: close an issue as completed only when a fix for it has merged.
 
 Errors are scrubbed before they're stored: emails, phone numbers, street addresses, ZIP codes, long numbers and URL query strings are replaced. Feedback is stored as written (it's private), deleted after a year, exported with an account and deleted with it.
 
@@ -52,9 +63,9 @@ npm run form-check -- --repo ../contact-congress --members S001150 --artifacts /
 
 House offices aren't checked: their messages go through the House's CWC API, not web forms.
 
-## The AI fixer (daily scheduled Claude session)
+## The AI fixer (scheduled Claude session, every 6 hours)
 
-Instructions: [docs/ai-fixer.md](ai-fixer.md). It works through open triage issues and opens fix PRs against `revamp`. It merges a PR itself (which deploys to staging) only when CI is green, the diff is small, it stays out of protected files (auth, privacy, CI, dependencies, migrations, the triage code itself), and an independent review of the diff alone finds no problem; otherwise it leaves the PR for Sina. For broken YAMLs it opens PRs to unitedstates/contact-congress, which Action Network merges.
+Instructions: [docs/ai-fixer.md](ai-fixer.md). It runs at 00:23, 06:23, 12:23 and 18:23 UTC, a few minutes after the hourly triage. It works through open triage issues and opens fix PRs against `revamp`. It merges a PR itself (which deploys to staging) only when CI is green, the diff is small, it stays out of protected files (auth, privacy, CI, dependencies, migrations, the triage code itself), and an independent review of the diff alone finds no problem; otherwise it leaves the PR for Sina. For broken YAMLs it opens PRs to unitedstates/contact-congress, which Action Network merges.
 
 ## Setup
 

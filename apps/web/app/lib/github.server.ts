@@ -14,6 +14,8 @@ export interface Issue {
   body: string | null;
   state: "open" | "closed";
   closed_at: string | null;
+  /** Why it was closed: "completed" (fixed or done), "not_planned" (won't fix, duplicate) or null. */
+  state_reason?: "completed" | "not_planned" | "reopened" | null;
   labels: Array<{ name: string }>;
 }
 

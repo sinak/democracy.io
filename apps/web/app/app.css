@@ -117,3 +117,11 @@ details.capitol-faq > summary::-webkit-details-marker {
     text-decoration-line: underline;
   }
 }
+
+/* The Feedback panel (components/feedback-button.tsx) rises in when it opens. */
+@keyframes feedback-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

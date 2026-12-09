@@ -16,6 +16,8 @@ import "./app.css";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
+import { FeedbackButton } from "~/components/feedback-button";
+import { installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await getUser(env.DB, request).catch(() => null);
@@ -55,17 +57,39 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Starts the error reporter and the Feedback button's record of recent steps (once, in the browser). */
+function useReporting() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const stopErrors = installErrorReporter();
+    const stopContext = installFeedbackContext();
+    return () => {
+      stopErrors();
+      stopContext();
+    };
+  }, []);
+  useEffect(() => notePageChange(pathname), [pathname]);
+}
+
 export default function App() {
-  useEffect(() => installErrorReporter(), []);
-  return <Outlet />;
+  useReporting();
+  return (
+    <>
+      <Outlet />
+      <FeedbackButton />
+    </>
+  );
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   const { pathname } = useLocation();
+  useReporting();
   useEffect(() => {
     if (!isRouteErrorResponse(error)) reportError(error);
-  }, [error]);
+    // The Feedback button turns into "Report a problem" on an error page (not on a 404).
+    if (!notFound) notePageProblem(isRouteErrorResponse(error) ? `Error ${error.status}` : "Something went wrong");
+  }, [error, notFound]);
   let message = "Something went wrong";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
@@ -94,7 +118,15 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
         {!notFound && (
           <p className="mt-6 text-[15px] text-muted">
             We log errors like this automatically. If you can tell us what you were doing,{" "}
-            <Link to={`/feedback?kind=problem&from=${encodeURIComponent(pathname)}`} reloadDocument>
+            <Link
+              to={`/feedback?kind=problem&from=${encodeURIComponent(pathname)}`}
+              reloadDocument
+              onClick={(e) => {
+                // With JavaScript running, the Feedback panel opens right here instead.
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                if (openFeedback("problem")) e.preventDefault();
+              }}
+            >
               report the problem
             </Link>
             .
@@ -106,6 +138,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
           </pre>
         )}
       </main>
+      <FeedbackButton />
     </Page>
   );
 }

@@ -10,7 +10,7 @@ import { hashIp } from "~/lib/crypto.server";
 import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
-import { StreetAddressField, UnitAndZipFields } from "~/components/street-address-field";
+import { StreetAddressField, ZipField } from "~/components/street-address-field";
 
 export function meta({}: Route.MetaArgs) {
   const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
@@ -137,7 +137,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 placeholder="1600 Pennsylvania Ave"
                 defaultValue={values?.street}
               />
-              <UnitAndZipFields labelClassName={labelClass} inputClassName={inputClass} defaultUnit={values?.unit} defaultZip={values?.zip} zipPlaceholder="20500" />
+              <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={values?.zip} placeholder="20500" />
               <button type="submit" className={buttonPrimary + " mt-1 w-full"} disabled={busy}>
                 {busy ? "Finding your legislators…" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
               </button>

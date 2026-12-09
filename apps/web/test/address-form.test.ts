@@ -33,25 +33,23 @@ describe("normalizeZip", () => {
 });
 
 describe("readAddressForm", () => {
-  it("needs only a street and ZIP; unit and a picked city are optional", () => {
+  it("needs only a street and ZIP; a picked city is optional", () => {
     expect(readAddressForm(form({ street: "1600 Pennsylvania Ave", zip: "20500 " })).lookup).toEqual({
       street: "1600 Pennsylvania Ave",
-      secondary: undefined,
       city: undefined,
       zip: "20500",
     });
-    expect(readAddressForm(form({ street: "350 5th Ave", unit: "Ste 300", city: "New York", zip: "10118" })).lookup).toEqual({
-      street: "350 5th Ave",
-      secondary: "Ste 300",
+    expect(readAddressForm(form({ street: "350 5th Ave Ste 300", city: "New York", zip: "10118" })).lookup).toEqual({
+      street: "350 5th Ave Ste 300",
       city: "New York",
       zip: "10118",
     });
   });
 
   it("refuses a missing street or a bad ZIP but keeps what was typed", () => {
-    const r = readAddressForm(form({ street: "1600 Pennsylvania Ave", unit: "2", zip: "205" }));
+    const r = readAddressForm(form({ street: "1600 Pennsylvania Ave", zip: "205" }));
     expect(r.lookup).toBeNull();
-    expect(r.values).toEqual({ street: "1600 Pennsylvania Ave", unit: "2", city: "", zip: "205" });
+    expect(r.values).toEqual({ street: "1600 Pennsylvania Ave", city: "", zip: "205" });
     expect(readAddressForm(form({ zip: "20500" })).lookup).toBeNull();
   });
 });

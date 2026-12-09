@@ -7,6 +7,9 @@ import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonPrimary, i
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { activeCampaignsInState, topTopicsFor } from "~/lib/seo-queries.server";
+import { legislatorDays } from "~/lib/send-counts.server";
+import { buildTrends, type Trends } from "~/lib/trend";
+import { TrendChart } from "~/components/trend-chart";
 import {
   displayName,
   faqFor,
@@ -31,9 +34,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const requested = new URL(request.url).pathname.replace(/\.data$/, "");
   if (requested !== canonicalPath) throw redirect(canonicalPath, 301);
 
-  const [topics, campaigns] = await Promise.all([
+  const noTrend: Trends = { year: null, all: null };
+  const [topics, campaigns, trends] = await Promise.all([
     topTopicsFor(env.DB, legislator.bioguideId).catch(() => []),
     activeCampaignsInState(env.DB, legislator.state).catch(() => []),
+    legislatorDays(env.DB, legislator.bioguideId)
+      .then((rows) => buildTrends(rows))
+      .catch(() => noTrend),
   ]);
   const st = stateByCode(legislator.state);
   return data(
@@ -42,6 +49,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       offices: officesFor(legislator, offices.get(legislator.bioguideId)),
       topics,
       campaigns,
+      trends,
       state: st ? { name: st.name, slug: st.slug } : null,
     },
     { headers: { "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" } },
@@ -70,7 +78,7 @@ export function meta({ loaderData: data }: Route.MetaArgs) {
 }
 
 export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
-  const { legislator: l, offices, topics, campaigns, state } = loaderData;
+  const { legislator: l, offices, topics, campaigns, trends, state } = loaderData;
   const name = displayName(l);
   const faq = faqFor(l);
   const pronoun = `${shortTitle(l)}'s`;
@@ -176,6 +184,19 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               </ul>
               <p className="text-[14px] text-muted">Based on messages sent through Democracy.io in the last 30 days.</p>
             </section>
+          )}
+
+          {(trends.year || trends.all) && (
+            <div className="border-t border-line pt-7">
+              <TrendChart
+                key={l.bioguideId}
+                id="volume-h"
+                title={`Messages to ${shortTitle(l)} over time`}
+                trends={trends}
+                noun="messages"
+                note={`Messages people sent to ${shortTitle(l)} through Democracy.io.`}
+              />
+            </div>
           )}
 
           {offices.length > 0 && (

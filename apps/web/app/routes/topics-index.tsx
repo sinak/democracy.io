@@ -4,6 +4,9 @@ import { Page, SITE_URL } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { topicDirectory } from "~/lib/issues.server";
 import { trendingTopics } from "~/lib/trending.server";
+import { activeTopicDays } from "~/lib/send-counts.server";
+import { addDays, mondayOf, risingTopics } from "~/lib/trend";
+import { Sparkline } from "~/components/trend-chart";
 
 export function meta() {
   const description = "What people are writing to Congress about this week, and every policy area Congress works on.";
@@ -15,8 +18,15 @@ export function meta() {
 }
 
 export async function loader() {
-  const [trending, directory] = await Promise.all([trendingTopics(env.DB, { limit: 12 }), topicDirectory(env.DB)]);
-  return { trending, directory };
+  const now = new Date();
+  const [trending, directory, rising] = await Promise.all([
+    trendingTopics(env.DB, { limit: 12 }),
+    topicDirectory(env.DB),
+    activeTopicDays(env.DB, addDays(mondayOf(now), -7 * 12))
+      .then((rows) => risingTopics(rows, { now }))
+      .catch(() => []),
+  ]);
+  return { trending, directory, rising };
 }
 
 export function headers() {
@@ -24,7 +34,7 @@ export function headers() {
 }
 
 export default function Topics({ loaderData }: Route.ComponentProps) {
-  const { trending, directory } = loaderData;
+  const { trending, directory, rising } = loaderData;
   return (
     <Page>
       <main className="mx-auto max-w-[1180px] px-6 pt-12 pb-20">
@@ -54,6 +64,37 @@ export default function Topics({ loaderData }: Route.ComponentProps) {
             </ol>
           )}
         </section>
+
+        {rising.length > 0 && (
+          <section className="mt-12" aria-labelledby="rising">
+            <h2 id="rising" className="font-display text-2xl font-semibold">Rising</h2>
+            <p className="mt-1 text-[15px] text-muted">More people writing each week over the last four weeks than in the two months before.</p>
+            <ol className="mt-4 grid max-w-4xl grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-8">
+              {rising.map((t) => (
+                <li key={t.slug} className="border-b border-line">
+                  <Link
+                    to={`/topics/${t.slug}`}
+                    className="flex min-h-[56px] items-center gap-4 py-2 text-ink no-underline hover:[&_.name]:underline"
+                  >
+                    <span className="name min-w-0 flex-1 text-[16px] font-medium">{t.name}</span>
+                    <Sparkline values={t.spark} />
+                    <span className="w-[64px] shrink-0 text-right text-[14px] font-semibold text-ink tabular-nums">
+                      {t.change === null ? (
+                        "New"
+                      ) : (
+                        <>
+                          <span aria-hidden="true">↑ </span>
+                          <span className="sr-only">up </span>
+                          {t.change.toLocaleString("en-US")}%
+                        </>
+                      )}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         <section className="mt-12" aria-labelledby="all">
           <h2 id="all" className="font-display text-2xl font-semibold">All policy areas</h2>

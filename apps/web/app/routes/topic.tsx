@@ -8,6 +8,9 @@ import { MIN_PUBLIC_COUNT } from "~/lib/constants";
 import { NewsBox } from "~/components/writing-help";
 import { briefFor } from "~/lib/news.server";
 import { campaignsForTopic, getIssue, getIssueBySlug, issuesInArea, topicStats } from "~/lib/issues.server";
+import { topicDays } from "~/lib/send-counts.server";
+import { buildTrends, type Trends } from "~/lib/trend";
+import { TrendChart } from "~/components/trend-chart";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const issue = await getIssueBySlug(env.DB, params.slug);
@@ -16,12 +19,16 @@ export async function loader({ params }: Route.LoaderArgs) {
     if (target) throw redirect(`/topics/${target.slug}`, 301);
   }
   if (!issue || issue.status !== "active") throw new Response("Not found", { status: 404 });
-  const [stats, campaigns, children, area, brief] = await Promise.all([
+  const noTrend: Trends = { year: null, all: null };
+  const [stats, campaigns, children, area, brief, trends] = await Promise.all([
     topicStats(env.DB, issue),
     campaignsForTopic(env.DB, issue),
     issue.kind === "policy_area" ? issuesInArea(env.DB, issue.id) : Promise.resolve([]),
     issue.policy_area_id ? getIssue(env.DB, issue.policy_area_id) : Promise.resolve(null),
     briefFor(env.DB, issue.id).catch(() => null),
+    topicDays(env.DB, issue)
+      .then((rows) => buildTrends(rows))
+      .catch(() => noTrend),
   ]);
   return {
     topic: { id: issue.id, slug: issue.slug, name: issue.name, kind: issue.kind },
@@ -29,6 +36,7 @@ export async function loader({ params }: Route.LoaderArgs) {
     stats: { ...stats, topStates: stats.topStates.map((s) => ({ ...s, name: stateByCode(s.state)?.name ?? s.state })) },
     campaigns,
     children,
+    trends,
     news: brief ? { name: brief.name, slug: brief.slug, summary: brief.summary, sources: brief.sources, generatedAt: brief.generatedAt } : null,
   };
 }
@@ -105,6 +113,19 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
           <Link to={`/?topic=${topic.slug}#start`} className={buttonPrimary}>Write to your legislators</Link>
           <Link to={`/campaigns/new?topic=${topic.id}`} className={buttonOutline}>Start a campaign on this</Link>
         </div>
+
+        {(d.trends.year || d.trends.all) && (
+          <div className="mt-12 max-w-3xl">
+            <TrendChart
+              key={topic.id}
+              id="over-time"
+              title="People writing about this over time"
+              trends={d.trends}
+              noun="people"
+              note={`Everyone who wrote to Congress about ${topic.name.toLowerCase()} through Democracy.io.`}
+            />
+          </div>
+        )}
 
         {children.length > 0 && (
           <section className="mt-12" aria-labelledby="specific">

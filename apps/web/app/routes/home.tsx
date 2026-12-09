@@ -13,7 +13,7 @@ import { CampaignCard } from "~/components/campaign-card";
 export function meta({}: Route.MetaArgs) {
   const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
   return [
-    { title: "democracy.io: write to Congress in two minutes" },
+    { title: "Democracy.io: write to Congress in two minutes" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/` },
     { property: "og:title", content: "Write to Congress in two minutes" },
@@ -78,7 +78,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const values = actionData?.values;
   return (
     <Page>
-      <section className="relative overflow-hidden border-b border-line bg-sand">
+      <section id="start" className="relative overflow-hidden border-b border-line bg-sand">
         <Hemicycle className="pointer-events-none absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
         <div className="relative mx-auto max-w-[760px] px-5 pt-5 pb-10 sm:px-6 md:pt-11 md:pb-16">
           <div className="text-center">
@@ -174,7 +174,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 <rect x="2.5" y="8" width="11" height="8" rx="1.5" />
                 <path d="M5 8V5a3 3 0 0 1 6 0v3m-3 3v2" />
               </svg>
-              No account needed. We never sell your data.
+              <span className="text-balance">No account needed. We never sell your data.</span>
             </p>
           </Form>
         </div>
@@ -182,7 +182,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
 
       <section className="capitol-fill" aria-label="How delivery works">
         <p className="mx-auto max-w-[760px] px-5 py-6 text-center font-display text-[clamp(1.25rem,3vw,1.6rem)] leading-snug text-white text-balance sm:px-6 md:py-8">
-          democracy.io delivers your message to official congressional inboxes.
+          Democracy.io delivers your message to official congressional inboxes.
         </p>
       </section>
 
@@ -190,7 +190,8 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
         <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
           {[
             {
-              to: "#street",
+              // Scroll to the whole hero, not the street field, so the heading and form top stay in view.
+              to: "#start",
               title: "Send one message",
               body: "Write about anything. Not sure what to say? We'll ask a few questions to help you find your words.",
             },

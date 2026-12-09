@@ -8,7 +8,7 @@ import { trendingTopics } from "~/lib/trending.server";
 export function meta() {
   const description = "What people are writing to Congress about this week, and every policy area Congress works on.";
   return [
-    { title: "Topics: what people are writing to Congress about · democracy.io" },
+    { title: "Topics: what people are writing to Congress about · Democracy.io" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/topics` },
   ];

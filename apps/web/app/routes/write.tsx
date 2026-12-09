@@ -27,7 +27,7 @@ import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { honorific } from "~/lib/legislator-page";
 
 export function meta() {
-  return [{ title: "Write your message · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Write your message · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 
@@ -191,8 +191,8 @@ export async function action({ request }: Route.ActionArgs) {
     await sendEmail({
       to: sender.email,
       subject: `Your message to Congress: ${subject}`,
-      text: `Here is a copy of the message you sent to ${delivered.join(", ")} through democracy.io.\n\nSubject: ${subject}\n\n${message}\n\n— democracy.io`,
-      html: simpleHtml([`Here is a copy of the message you sent to ${delivered.join(", ")} through democracy.io.`, `Subject: ${subject}`, ...message.split(/\n{2,}/)]),
+      text: `Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.\n\nSubject: ${subject}\n\n${message}\n\n— Democracy.io`,
+      html: simpleHtml([`Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.`, `Subject: ${subject}`, ...message.split(/\n{2,}/)]),
     }).catch(() => {});
   }
 

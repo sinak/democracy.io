@@ -27,7 +27,7 @@ interface SentResult {
 }
 
 export function meta() {
-  return [{ title: "Message sent · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Message sent · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

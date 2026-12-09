@@ -45,9 +45,9 @@ function describe(d: Route.ComponentProps["loaderData"]) {
 }
 
 export function meta({ loaderData: d }: Route.MetaArgs) {
-  if (!d) return [{ title: "Topic not found · democracy.io" }];
+  if (!d) return [{ title: "Topic not found · Democracy.io" }];
   return [
-    { title: `Write to Congress about ${d.topic.name} · democracy.io` },
+    { title: `Write to Congress about ${d.topic.name} · Democracy.io` },
     { name: "description", content: describe(d) },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/topics/${d.topic.slug}` },
     { property: "og:title", content: `Write to Congress about ${d.topic.name}` },
@@ -102,7 +102,7 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
         )}
 
         <div className="mt-7 flex flex-wrap gap-3">
-          <Link to={`/?topic=${topic.slug}#street`} className={buttonPrimary}>Write to your legislators</Link>
+          <Link to={`/?topic=${topic.slug}#start`} className={buttonPrimary}>Write to your legislators</Link>
           <Link to={`/campaigns/new?topic=${topic.id}`} className={buttonOutline}>Start a campaign on this</Link>
         </div>
 

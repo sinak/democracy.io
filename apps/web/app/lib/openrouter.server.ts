@@ -1,5 +1,5 @@
 // Minimal OpenRouter chat client returning parsed JSON. Message text sent here is
-// never logged or stored by democracy.io.
+// never logged or stored by Democracy.io.
 export interface LlmConfig {
   baseUrl?: string;
   apiKey?: string;
@@ -69,7 +69,7 @@ async function chatJsonRequest<T>(
       "content-type": "application/json",
       authorization: `Bearer ${cfg.apiKey}`,
       "HTTP-Referer": "https://democracy.io",
-      "X-Title": "democracy.io",
+      "X-Title": "Democracy.io",
     },
     body: JSON.stringify({
       model: model ?? cfg.model ?? "openai/gpt-6-luna",

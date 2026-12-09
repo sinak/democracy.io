@@ -11,7 +11,7 @@ import { officeErrors, prefixOptions } from "~/lib/potc.server";
 import { hit } from "~/lib/rate-limit.server";
 
 export function meta() {
-  return [{ title: "Review and send your message · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Review and send your message · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 export function headers() {

@@ -47,9 +47,9 @@ export async function loader({ params }: Route.LoaderArgs) {
 }
 
 export function meta({ loaderData: d }: Route.MetaArgs) {
-  if (!d) return [{ title: "Profile not found · democracy.io" }];
+  if (!d) return [{ title: "Profile not found · Democracy.io" }];
   return [
-    { title: `${d.name} on democracy.io` },
+    { title: `${d.name} on Democracy.io` },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/u/${d.handle}` },
     // Profiles aren't search-indexed until the AI review approves them.
     ...(d.limited ? [{ name: "robots", content: "noindex" }] : []),

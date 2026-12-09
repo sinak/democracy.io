@@ -27,7 +27,7 @@ export async function sendEmail(msg: Email): Promise<void> {
   }
   // Never fall back to logging: the text holds personal details and live sign-in links.
   if (!env.EMAIL) throw new EmailUnavailableError("Email sending is not configured.");
-  await env.EMAIL.send({ from: senderAddress(env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>"), ...msg });
+  await env.EMAIL.send({ from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"), ...msg });
 }
 
 export function escapeHtml(s: string): string {
@@ -40,5 +40,5 @@ export function simpleHtml(paragraphs: string[], button?: { label: string; url: 
   const btn = button
     ? `<p style="margin:24px 0"><a href="${escapeHtml(button.url)}" style="background:#D23C17;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">${escapeHtml(button.label)}</a></p>`
     : "";
-  return `<!doctype html><html><body style="font-family:system-ui,sans-serif;color:#15171C;max-width:560px;margin:0 auto;padding:24px">${body}${btn}<p style="font-size:13px;color:#5A5F6B">democracy.io · free and nonpartisan</p></body></html>`;
+  return `<!doctype html><html><body style="font-family:system-ui,sans-serif;color:#15171C;max-width:560px;margin:0 auto;padding:24px">${body}${btn}<p style="font-size:13px;color:#5A5F6B">Democracy.io · free and nonpartisan</p></body></html>`;
 }

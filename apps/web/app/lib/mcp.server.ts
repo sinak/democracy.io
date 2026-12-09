@@ -1,4 +1,4 @@
-// democracy.io's remote MCP server: assistants can look up legislators, read
+// Democracy.io's remote MCP server: assistants can look up legislators, read
 // campaigns and topics, and prepare a message. They can never send one: the
 // person gets an email and has to open it and press Send themselves.
 import { McpServer } from "@modelcontextprotocol/server";
@@ -59,9 +59,9 @@ function maskEmail(e: string) {
 }
 
 const INSTRUCTIONS = [
-  "democracy.io delivers messages from US residents to their own senators and representative through each office's official contact form.",
+  "Democracy.io delivers messages from US residents to their own senators and representative through each office's official contact form.",
   "Workflow: call find_legislators with the person's street address and ZIP, help them write the message in their own words, then call prepare_message.",
-  "prepare_message never sends anything. democracy.io emails the person a link; the message goes out only after they open it and press Send.",
+  "prepare_message never sends anything. Democracy.io emails the person a link; the message goes out only after they open it and press Send.",
   "Ask the person for their real name, email and address. Never invent or guess personal details, and only write to the person's own legislators.",
   "Encourage the person's own words and experience over generic text: offices give more weight to personal, specific messages.",
 ].join(" ");
@@ -121,7 +121,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
     "list_campaigns",
     {
       title: "List campaigns",
-      description: "List active democracy.io campaigns: letters others wrote that people can send to their own legislators. Optionally filter by topic slug (see list_topics).",
+      description: "List active Democracy.io campaigns: letters others wrote that people can send to their own legislators. Optionally filter by topic slug (see list_topics).",
       inputSchema: z.object({ topic: z.string().max(80).optional(), limit: z.number().int().min(1).max(30).optional() }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -192,7 +192,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       title: "Prepare a message for the person to send",
       description: [
         "Prepare a message to the person's own legislators. This does NOT send it.",
-        "democracy.io emails the person a link; the message is delivered only after they open it, review it and press Send.",
+        "Democracy.io emails the person a link; the message is delivered only after they open it, review it and press Send.",
         "Use the address_token from find_legislators. Ask the person for their real first name, last name and email; never make them up.",
         "To join a campaign, pass campaign_slug; leave message empty to send the campaign letter as written, or pass the letter with the person's own story added.",
       ].join(" "),
@@ -278,7 +278,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
             "",
             "If you didn't ask an assistant to do this, ignore this email and nothing will be sent.",
             "",
-            "— democracy.io",
+            "— Democracy.io",
           ].join("\n"),
           html: simpleHtml(
             [
@@ -290,7 +290,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
           ),
         });
       } catch {
-        return fail("democracy.io couldn't send the confirmation email just now. Try again in a few minutes.");
+        return fail("Democracy.io couldn't send the confirmation email just now. Try again in a few minutes.");
       }
       const data = { status: "awaiting_confirmation", emailed: maskEmail(sender.email), recipients: picked.map(describeLegislator), expires_in_hours: PENDING_TTL_HOURS };
       return ok(

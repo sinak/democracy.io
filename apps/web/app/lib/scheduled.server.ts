@@ -103,7 +103,7 @@ export async function sendWeeklyDigest(env: CronEnv) {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
   const d = await reviewsSince(env.DB, since);
   const lines = [
-    "democracy.io moderation, last 7 days. Nothing here needs action unless something looks wrong.",
+    "Democracy.io moderation, last 7 days. Nothing here needs action unless something looks wrong.",
     "",
     ...d.counts.map((c) => `${c.item_type}: ${c.verdict} ${c.n}`),
     `User reports: ${d.reports}`,
@@ -113,5 +113,5 @@ export async function sendWeeklyDigest(env: CronEnv) {
     "",
     ...(await feedbackDigest(env.DB, since).catch(() => [])),
   ];
-  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: senderAddress(env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>"), subject: "democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
+  await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"), subject: "Democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
 }

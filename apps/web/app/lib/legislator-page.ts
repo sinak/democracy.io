@@ -45,7 +45,7 @@ export function pageTitle(l: Legislator): string {
 
 export function metaDescription(l: Legislator): string {
   const who = `${honorific(l)} ${displayName(l)}`;
-  return `Write to ${who} (${seatLabel(l)}) in two minutes. democracy.io fills in the official contact form for you. Free and nonpartisan, and we never sell your information. Office addresses and phone numbers included.`;
+  return `Write to ${who} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan, and we never sell your information. Office addresses and phone numbers included.`;
 }
 
 export function roleLine(l: Legislator): string {
@@ -71,7 +71,7 @@ export function faqFor(l: Legislator): Faq[] {
   const faq: Faq[] = [
     {
       q: `What is ${who}'s email address?`,
-      a: `Members of Congress don't publish a plain email address. Messages go through the official contact form${site ? ` on ${site}` : ""}, which is what democracy.io fills in for you.`,
+      a: `Members of Congress don't publish a plain email address. Messages go through the official contact form${site ? ` on ${site}` : ""}, which is what Democracy.io fills in for you.`,
     },
     {
       q: l.chamber === "senate" ? `Do I have to live in ${stateName(l)}?` : `Do I have to live in ${where}?`,
@@ -92,7 +92,7 @@ export function faqFor(l: Legislator): Faq[] {
     });
   }
   faq.push({
-    q: "Is democracy.io free?",
+    q: "Is Democracy.io free?",
     a: "Yes. It's free and nonpartisan. We never sell your information or add you to a mailing list unless you ask for updates. Your message and contact details go to the office you write to, which may reply or add you to its own newsletter.",
   });
   return faq;

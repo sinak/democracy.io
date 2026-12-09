@@ -88,7 +88,7 @@ async function sendOnce(env: AlertEnv, key: string, subject: string, text: strin
   if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
   await env.EMAIL.send({
     to: env.ADMIN_EMAIL,
-    from: senderAddress(env.EMAIL_FROM ?? "democracy.io <hello@democracy.io>"),
+    from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"),
     subject,
     text,
   });
@@ -115,7 +115,7 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
     spend = await sendOnce(
       env,
       `openrouter-${site}-${periodKey(s.reset)}`,
-      `democracy.io: AI spending at ${Math.round((100 * s.usage) / s.limit)}% of its limit`,
+      `Democracy.io: AI spending at ${Math.round((100 * s.usage) / s.limit)}% of its limit`,
       [
         `${site || "democracy.io"} has used $${s.usage.toFixed(2)} of its $${s.limit.toFixed(2)} OpenRouter limit${s.reset ? ` (resets ${s.reset})` : ""}.`,
         "When the limit is reached, AI help, topic suggestions and moderation switch off or fall back. Sending still works.",
@@ -131,7 +131,7 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
       delivery = await sendOnce(
         env,
         "delivery",
-        "democracy.io: messages to Congress are failing",
+        "Democracy.io: messages to Congress are failing",
         [problem, `Failing offices: ${site.replace(/\/$/, "")}/admin/feedback`, "Relay check: https://relay.democracy.io/health"].join("\n\n"),
         ALERT_RULES.repeatHours,
       );

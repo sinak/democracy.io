@@ -70,12 +70,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 }
 
 export function meta({ loaderData: d }: Route.MetaArgs) {
-  if (!d) return [{ title: "Campaign not found · democracy.io" }];
+  if (!d) return [{ title: "Campaign not found · Democracy.io" }];
   const description = d.c.summary ?? `Write to your legislators: ${d.c.title}`;
   const url = `${SITE_URL}/c/${d.c.slug}`;
   const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
   return [
-    { title: `${d.c.title} · democracy.io` },
+    { title: `${d.c.title} · Democracy.io` },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: url },
     { property: "og:type", content: "website" },

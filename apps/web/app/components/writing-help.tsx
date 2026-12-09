@@ -384,7 +384,7 @@ function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof Writ
       </p>
       <p className="mt-2 text-sm font-semibold">Connect your assistant (MCP)</p>
       <p className="text-sm leading-normal text-body">
-        Add democracy.io to Claude or another MCP client to find legislators and prepare messages. You confirm every send with one click from an email we send you.
+        Add Democracy.io to Claude or another MCP client to find legislators and prepare messages. You confirm every send with one click from an email we send you.
       </p>
       <Link to="/assistants" className="text-sm">Setup instructions</Link>
     </div>

@@ -23,7 +23,7 @@ export function WritingHelp(props: {
   topicSlug?: string | null;
   /** The signed address token; the server reads only its city and state, for the fuller version of a short note. */
   addressToken?: string | null;
-  onApply: (text: string) => void;
+  onApply: (text: string, opts?: { scroll?: boolean }) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
   return (
@@ -119,7 +119,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   // A short note can also get a fuller version: an editable draft of its own, shown in place of
   // the person's text while they look at it. Edits always apply to the person's own text.
   const [fuller, setFuller] = useState<string | null>(null);
-  const [fullerState, setFullerState] = useState<"none" | "loading" | "ready" | "failed">("none");
+  const [fullerState, setFullerState] = useState<"none" | "offer" | "loading" | "ready" | "failed">("none");
+  // The request the fuller version is built from, kept until the person asks for it.
+  const fullerBody = useRef<Record<string, unknown> | null>(null);
   const [view, setView] = useState<"own" | "fuller">("own");
   const fullerRequest = useRef(0);
 
@@ -148,29 +150,36 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       topicId: fromDraft ? null : topicId,
       topicSlug,
     };
-    const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean }>({ step: "tighten", ...body }).catch(() => null);
+    const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean; news?: NewsBrief | null }>({ step: "tighten", ...body }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
     setText(r.draft);
     setEdits(r.edits.map((e) => ({ ...e, state: "open" as const })));
+    if (r.news) setNews(r.news);
     setFuller(null);
     setView("own");
     // Not on a campaign: there the story goes above a full campaign letter already.
-    const wantFuller = Boolean(r.thin) && !r.aiOff && !campaignLetter;
-    setFullerState(wantFuller ? "loading" : "none");
+    const offer = Boolean(r.thin) && !r.aiOff && !campaignLetter;
+    fullerBody.current = offer ? { ...body, draft: r.draft } : null;
+    setFullerState(offer ? "offer" : "none");
     if (r.error) setError(r.error);
     else if (r.aiOff) setError("Suggestions are off on this server. Your words are below.");
-    else if (!r.edits.length && !wantFuller) setError("No changes to suggest. It reads well as it is.");
+    else if (!r.edits.length && !offer) setError("No changes to suggest. It reads well as it is.");
     setStage("edits");
-    if (wantFuller) {
-      const id = ++fullerRequest.current;
-      const f = await post<{ fuller: string | null }>({ step: "fuller", ...body, draft: r.draft, address: addressToken ?? null }).catch(() => null);
-      if (id !== fullerRequest.current) return; // Started over meanwhile.
-      if (f?.fuller) {
-        setFuller(f.fuller);
-        setFullerState("ready");
-      } else setFullerState("failed");
-    }
+  }
+
+  // Only on a click: this is when the city and state go to the AI.
+  async function writeFuller() {
+    if (!fullerBody.current) return;
+    const id = ++fullerRequest.current;
+    setFullerState("loading");
+    const f = await post<{ fuller: string | null }>({ step: "fuller", ...fullerBody.current, address: addressToken ?? null }).catch(() => null);
+    if (id !== fullerRequest.current) return; // Started over meanwhile.
+    if (f?.fuller) {
+      setFuller(f.fuller);
+      setFullerState("ready");
+      setView("fuller");
+    } else setFullerState("failed");
   }
 
   function decide(i: number, accept: boolean) {
@@ -186,6 +195,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     setTopicId(null);
     setFuller(null);
     setFullerState("none");
+    fullerBody.current = null;
     setView("own");
     setStage("vent");
   }
@@ -196,30 +206,51 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const shown = showingFuller ? [] : edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
     return (
       <div className="flex flex-col gap-3.5">
-        {fullerState === "loading" && (
-          <p role="status" className="rounded-lg border border-line bg-sand p-3.5 text-sm text-muted">Your message is short. Writing a fuller version you can use if you like…</p>
+        {(fullerState === "offer" || fullerState === "loading") && (
+          <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
+            <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Your message is short. Want a fuller version?</h3>
+            <p className="text-[13.5px] leading-normal text-muted">
+              AI can draft one from your words, your city and state, and general background on the issue. You check it and decide.
+            </p>
+            <div>
+              <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} disabled={fullerState === "loading"} onClick={writeFuller}>
+                {fullerState === "loading" ? "Writing…" : "Write a fuller version"}
+              </button>
+            </div>
+          </section>
         )}
         {fullerState === "failed" && (
-          <p role="status" className="text-sm text-muted">Your message is short, and we couldn't write a fuller version right now. A sentence or two on why this matters to you will help.</p>
+          <p role="status" className="text-sm text-muted">We couldn't write a fuller version right now. A sentence or two on why this matters to you will help.</p>
         )}
         {fullerState === "ready" && fuller !== null && (
           <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
             <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">
-              {showingFuller ? "You're looking at the fuller version" : "Your message is short. Want a fuller version?"}
+              {showingFuller ? "You're looking at the fuller version" : "You're looking at your version"}
             </h3>
             <p className="text-[13.5px] leading-normal text-muted">
               {showingFuller
-                ? "It's an AI draft, in the box below. Check that it says what you mean and change anything that doesn't sound like you."
-                : "An AI draft built from your words, your city and state, and general background on the issue. It adds nothing about you."}
+                ? "An AI draft, in the box below. Check every fact and that it says what you mean, and change anything that doesn't sound like you."
+                : "Your own words, with the suggested edits below."}
             </p>
             <div>
-              <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} aria-controls="fyw-text" onClick={() => setView(showingFuller ? "own" : "fuller")}>
+              <button
+                type="button"
+                className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
+                aria-controls="fyw-text"
+                onClick={() => {
+                  const next = showingFuller ? "own" : "fuller";
+                  // If the fuller version is already in the message, switching back puts theirs back too.
+                  if (next === "own" && draft === fuller) onApply(text, { scroll: false });
+                  setView(next);
+                }}
+              >
                 {showingFuller ? "Back to my version" : "Show the fuller version"}
               </button>
             </div>
-            <p role="status" className="sr-only">{showingFuller ? "The box below now shows the fuller version." : ""}</p>
+            <p role="status" className="sr-only">{showingFuller ? "The box below now shows the fuller version." : "The box below now shows your version."}</p>
           </section>
         )}
+        {news && <NewsBox news={news} />}
         {shown.length > 0 && <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>}
         {error && <p role="status" className="text-sm text-muted">{error}</p>}
         {shown.length > 0 && (

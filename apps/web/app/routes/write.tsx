@@ -585,10 +585,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
               addressToken={d.token}
-              onApply={(text) => {
+              onApply={(text, opts) => {
                 // On a campaign, the person's story goes above the campaign letter rather than replacing it.
                 setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
                 setApplied(true);
+                if (opts?.scroll === false) return;
                 messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
                 messageRef.current?.focus({ preventScroll: true });
               }}

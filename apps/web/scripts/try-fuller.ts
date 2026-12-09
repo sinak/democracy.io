@@ -2,7 +2,7 @@
 // Usage (from apps/web): npx tsx scripts/try-fuller.ts [model-id]
 // Reads OPENROUTER_API_KEY from .dev.vars or the environment; never prints it.
 import { readFileSync } from "node:fs";
-import { DEFAULT_QUESTIONS, assembleOwnWords, fullerDraft, isThin, tightenSuggestions, wordCount } from "../app/lib/socratic.server";
+import { DEFAULT_QUESTIONS, assembleOwnWords, canOfferFuller, fullerDraft, tightenSuggestions, wordCount } from "../app/lib/socratic.server";
 
 function key(): string {
   try {
@@ -37,7 +37,7 @@ for (const c of CASES) {
   const t0 = Date.now();
   const [edits, fuller] = await Promise.all([
     tightenSuggestions(llm, { draft, recipients: c.to, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`),
-    isThin(draft) ? fullerDraft(llm, { draft, answers, recipients: c.to, place: c.place, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`) : null,
+    canOfferFuller(draft, 3000) ? fullerDraft(llm, { onReject: (why, text) => console.log(`\n[REJECTED: ${why}]\n${text}`), draft, answers, recipients: c.to, place: c.place, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`) : null,
   ]);
   console.log("=".repeat(80));
   console.log(`NOTE (${wordCount(draft)} words, ${c.place}):\n${draft}`);

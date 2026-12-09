@@ -131,56 +131,86 @@ export function isThin(draft: string): boolean {
 }
 
 const NUMBER_WORDS: Record<string, string> = {
-  two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
-  eleven: "11", twelve: "12", fifteen: "15", twenty: "20", thirty: "30", forty: "40", fifty: "50", hundred: "100",
+  two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12",
+  thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20",
+  thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90", hundred: "100",
 };
-/** Numbers in a text, as digits ("three" and "3" are the same number). "One" is left out: "one of", "no one". */
+/**
+ * Numbers in a text, as digits ("three" and "3" are the same number), with a % or $ kept
+ * on so "2 parks" doesn't vouch for "2%". "One" counts only as a digit: "one of", "no one".
+ */
 function numbersIn(text: string): string[] {
-  const digits = (text.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, ""));
+  const digits = [...text.matchAll(/(\$?)(\d+(?:,\d{3})*(?:\.\d+)?)(\s*%|\s*percent\b)?/gi)].map(
+    (m) => `${m[1]}${m[2].replace(/,/g, "")}${m[3] ? "%" : ""}`,
+  );
   const words = (text.toLowerCase().match(/\b[a-z]+\b/g) ?? []).filter((w) => w in NUMBER_WORDS).map((w) => NUMBER_WORDS[w]);
-  return [...digits, ...words];
+  const ones = /\bone\b/i.test(text) ? ["1"] : [];
+  return [...digits, ...words, ...ones];
 }
 
 // Words that make a statistic without a digit: allowed only if the note or brief uses them.
-const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|trillion|thousand|thousands|hundreds|dozens|half|majority|most americans)\b/gi;
-// Personal details we must never add, like "As a nurse", "I'm a veteran" or "my son".
+const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|trillion|thousand|thousands|hundreds|dozen|dozens|half|majority|most americans)\b/gi;
+// Personal details we must never add, like "As a nurse", "I'm a retired teacher" or "my son".
 const IDENTITY =
-  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|driver|small";
-const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i work as an?)\\s+(?:[a-z-]+\\s+)?(${IDENTITY})\\b`, "gi");
-const FAMILY = /\bmy\s+(son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage)\b/gi;
-const words = (re: RegExp, text: string) => [...text.matchAll(re)].map((m) => (m[1] ?? m[0]).toLowerCase());
+  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|driver|taxpayer|voter|union member|member";
+const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[a-z-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
+const FAMILY = /\bmy\s+(son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage|town|neighborhood)\b/gi;
+const matchWords = (re: RegExp, text: string) => [...text.matchAll(re)].flatMap((m) => m.slice(1).filter(Boolean)).map((w) => w.toLowerCase());
+const hasWord = (w: string, text: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
+// A note that says nothing in the first person ("Pay teachers more") vouches for no "As a teacher".
+const FIRST_PERSON = /\b(i|i'm|i’m|i've|i’ve|my|me|we|our|us)\b/i;
 
 /**
- * Checks a fuller version before we offer it. It must be longer than the note and fit the
- * limit; have no greeting, sign-off or [placeholder]; and use no number, quantity word,
- * "as a …" identity or "my son"-style detail that isn't in the note or the news brief.
- * A cheap guard against made-up statistics and personal facts, on top of the prompt.
+ * Checks a fuller version before we offer it. Returns why it was rejected, or null if it's
+ * fine. It must be longer than the note and fit the limit; have no greeting, sign-off or
+ * [placeholder]; and use no number, amount, quantity word, "as a …" identity or "my son"
+ * detail that isn't in the note (or, for numbers, the news brief). A cheap guard against
+ * made-up statistics and personal facts, on top of the prompt.
  */
-export function validFuller(draft: string, fuller: unknown, maxLength: number, sources: string[] = []): string | null {
-  if (typeof fuller !== "string") return null;
-  const text = fuller
+export function fullerProblem(draft: string, text: string, maxLength: number, sources: string[] = []): string | null {
+  if (!text) return "empty";
+  if (text.length > maxLength) return "too long";
+  if (wordCount(text) < wordCount(draft) + 15) return "too short";
+  // The site adds the greeting and signature; a model that adds its own would double them.
+  if (/^(?:dear|to the honorable|(?:senator|representative|congress(?:man|woman|member)|rep\.|sen\.)\s+\S+,)/i.test(text)) return "greeting";
+  if (/\n\s*(?:sincerely|respectfully|(?:best|warm|kind)\s+regards|yours\s+truly|thank you,)\s*[,.]?\s*(\n|$)/i.test(text)) return "sign-off";
+  if (/\[[^\]]{1,40}\]/.test(text)) return "placeholder";
+  const known = [draft, ...sources].join("\n");
+  const knownNumbers = new Set(numbersIn(known));
+  const newNumber = numbersIn(text).find((n) => !knownNumbers.has(n));
+  if (newNumber) return `number ${newNumber}`;
+  const newQuantity = matchWords(QUANTITY_WORDS, text).find((w) => !hasWord(w, known));
+  if (newQuantity) return `quantity "${newQuantity}"`;
+  const firstPerson = FIRST_PERSON.test(draft);
+  const claim = [...matchWords(SELF_CLAIM, text), ...matchWords(FAMILY, text)].find((w) => !firstPerson || !hasWord(w, draft));
+  if (claim) return `personal detail "${claim}"`;
+  return null;
+}
+
+export function cleanFuller(fuller: string): string {
+  return fuller
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  if (!text || text.length > maxLength) return null;
-  if (wordCount(text) < wordCount(draft) + 15) return null;
-  // The site adds the greeting and signature; a model that adds its own would double them.
-  if (/^(?:dear|to the honorable|(?:senator|representative|congress(?:man|woman|member)|rep\.|sen\.)\s+\S+,)/i.test(text)) return null;
-  if (/\n\s*(?:sincerely|respectfully|(?:best|warm|kind)\s+regards|yours\s+truly|thank you,)\s*[,.]?\s*(\n|$)/i.test(text)) return null;
-  if (/\[[^\]]{1,40}\]/.test(text)) return null;
-  const known = [draft, ...sources].join("\n");
-  const knownLower = known.toLowerCase();
-  const knownNumbers = new Set(numbersIn(known));
-  if (numbersIn(text).some((n) => !knownNumbers.has(n))) return null;
-  if (words(QUANTITY_WORDS, text).some((w) => !knownLower.includes(w))) return null;
-  const claimed = [...words(SELF_CLAIM, text), ...words(FAMILY, text)];
-  if (claimed.some((w) => !new RegExp(`\\b${w}`, "i").test(draft))) return null;
-  return text;
+}
+
+/** The fuller version, cleaned up, or null if it fails the checks in fullerProblem. */
+export function validFuller(draft: string, fuller: unknown, maxLength: number, sources: string[] = []): string | null {
+  if (typeof fuller !== "string") return null;
+  const text = cleanFuller(fuller);
+  return fullerProblem(draft, text, maxLength, sources) ? null : text;
 }
 
 /** Shortest limit (characters) worth writing a fuller version for. */
 const MIN_FULLER_LIMIT = 600;
+const fullerMaxWords = (limit: number) => Math.min(170, Math.floor(limit / 7));
+
+/** A fuller version is offered for a short note, when the office's limit leaves room for one. */
+export function canOfferFuller(draft: string, maxLength: number): boolean {
+  const limit = Math.min(maxLength, 2000);
+  return isThin(draft) && limit >= MIN_FULLER_LIMIT && fullerMaxWords(limit) >= wordCount(draft) + 25;
+}
 
 /**
  * For a short note, a fuller version of the same message: the person's own points and
@@ -199,25 +229,27 @@ export async function fullerDraft(
     place?: string | null;
     maxLength: number;
     news?: NewsContext | null;
+    /** For testing prompts: told why an answer was rejected. */
+    onReject?: (reason: string, text: string) => void;
   },
   fetchImpl?: typeof fetch,
 ): Promise<string | null> {
   const limit = Math.min(input.maxLength, 2000);
-  if (limit < MIN_FULLER_LIMIT) return null;
-  const maxWords = Math.min(170, Math.floor(limit / 7));
+  if (!canOfferFuller(input.draft, input.maxLength)) return null;
+  const maxWords = fullerMaxWords(limit);
   const answers = (input.answers ?? []).filter((a) => a.answer.trim()).slice(0, 5);
   const out = await chatJson<{ message?: unknown }>(
     llm,
     [
       "A constituent wrote a short note to their members of Congress and asked for help making it a complete message.",
       "Write that message in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
-      `Write 3 paragraphs and about ${Math.min(110, maxWords - 20)} to ${maxWords} words. Every sentence must add something new: never restate a point in other words.`,
+      `Write 3 short paragraphs, at most ${maxWords} words. Every sentence must add something new: never restate a point in other words, and write less rather than pad.`,
       "Paragraph 1: they live in place (if given) and write as a constituent about the subject, in a sentence or two.",
       "Paragraph 2: their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar).",
       answers.length
         ? "answers holds the questions they were asked and what they answered: read each answer with its question. An answer to a compromise question is a fallback they could accept, not their main request."
         : "",
-      "Then add one to three sentences of general background that explain what the subject is: what a federal program, law or issue does and who it affects.",
+      "When the subject is a known federal program, law or national issue, add one or two sentences of general background on what it is or does and who it affects. Add none for a local subject that news doesn't describe.",
       "Keep that background factual and uncontroversial, the kind any encyclopedia would state. Never argue for a side, and never say who wins or loses in a contested debate.",
       "Make no claims about any specific local place, facility, project or street unless the note or news describes it: name it, say it matters to them and the people who live near it,",
       "and ask the legislator a concrete question, such as whether any federal decision, funding or permit affects it and what they can do. Never describe or speculate about it.",
@@ -227,7 +259,7 @@ export async function fullerDraft(
       "No statistics, numbers, amounts, dates, quotes, bill names, or claims about the place or the legislator unless they appear in the note, answers or news.",
       "Never add opinions they didn't give, never make their position stronger or weaker, and never take a political side.",
       "The same text goes separately to each person in writingTo: address one reader as \"you\", never name a legislator, and don't assume whether the reader sits in the House or the Senate.",
-      "Never mention the note, its length, or this request, and never comment on your own wording (no \"my note is brief\", no \"my position is simple\", no \"I don't want to assume\"). Don't thank them more than once.",
+      "Never mention the note, its length, or this request, never say what the writer did or didn't say, specify or know, and never comment on your own wording (no \"my note is brief\", no \"my position is simple\", no \"I haven't specified\", no \"I don't know whether\"). Don't thank them more than once.",
       input.news ? "news is a sourced brief on what is happening in Congress now. You may use its facts, such as a bill's name, if the note is clearly about it." : "",
       `Don't include a greeting ("Dear …"), a sign-off, a signature or placeholders; the site adds the greeting and their name. Stay under ${limit} characters.`,
       'Return JSON {"message":string}.',
@@ -242,7 +274,10 @@ export async function fullerDraft(
     { maxTokens: 900, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA },
   );
   const sources = [...answers.map((a) => a.question), input.news?.summary ?? ""];
-  return validFuller(input.draft, out.message, limit, sources);
+  const text = typeof out.message === "string" ? cleanFuller(out.message) : "";
+  const problem = fullerProblem(input.draft, text, limit, sources);
+  if (problem) input.onReject?.(problem, text);
+  return problem ? null : text;
 }
 
 export { promptForOwnAi } from "./own-ai-prompt";

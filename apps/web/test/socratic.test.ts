@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleOwnWords, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
+import { assembleOwnWords, canOfferFuller, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
 import { promptForOwnAi } from "../app/lib/own-ai-prompt";
 
 const reply = (content: unknown) =>
@@ -42,9 +42,12 @@ describe("Find your words", () => {
     expect(p).toContain("4,000 characters");
   });
 
-  it("offers a fuller version only for short notes", () => {
+  it("offers a fuller version only for short notes, when the office's limit leaves room", () => {
     expect(isThin("Protect Poker Flat. Don't let them build there.")).toBe(true);
     expect(isThin("word ".repeat(120))).toBe(false);
+    expect(canOfferFuller("Protect Poker Flat.", 4000)).toBe(true);
+    expect(canOfferFuller("Protect Poker Flat.", 500)).toBe(false);
+    expect(canOfferFuller("word ".repeat(85), 700)).toBe(false);
   });
 
   it("rejects fuller versions that invent numbers, add a greeting, run long or barely grow", () => {
@@ -69,6 +72,9 @@ describe("Find your words", () => {
     expect(validFuller(note, base.replace("They matter", "My kids play there. They matter"), 2000)).toBeNull();
     expect(validFuller(note, `${base}\n\nSincerely,\n[Your Name]`, 2000)).toBeNull();
     expect(validFuller(note, `Senator Padilla, ${base}`, 2000)).toBeNull();
+    expect(validFuller(note, base.replace("They matter", "Only 2% of residents have a park. They matter"), 2000)).toBeNull();
+    expect(validFuller("Please support nurses.", base.replace("Please keep the 2 parks open.", "As a nurse, I ask you to support nurses."), 2000)).toBeNull();
+    expect(validFuller(note, base.replace("Please keep", "As a retired public school teacher, I ask you to keep"), 2000)).toBeNull();
     // Their own details and spelled-out numbers stay allowed.
     expect(validFuller("I'm a nurse. Keep the 2 parks open.", base.replace("Please keep the 2 parks", "As a nurse, I ask you to keep the two parks"), 2000)).not.toBeNull();
     expect(validFuller(note, base.replace("As a result", ""), 2000)).toBe(base);

@@ -4,7 +4,7 @@ import { env } from "~/lib/config.server";
 import { hashIp } from "~/lib/crypto.server";
 import { clientIp, readAddress } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
-import { DEFAULT_QUESTIONS, assembleOwnWords, fullerDraft, groundingQuestions, isThin, tightenSuggestions } from "~/lib/socratic.server";
+import { DEFAULT_QUESTIONS, assembleOwnWords, canOfferFuller, fullerDraft, groundingQuestions, tightenSuggestions } from "~/lib/socratic.server";
 import { briefFor, currentBriefs, type TopicBrief } from "~/lib/news.server";
 
 const publicBrief = (b: TopicBrief | null) => (b ? { name: b.name, slug: b.slug, summary: b.summary, sources: b.sources, generatedAt: b.generatedAt } : null);
@@ -51,21 +51,25 @@ export async function action({ request }: Route.ActionArgs) {
     if (!draft) return Response.json({ error: "Write a few words first." }, { status: 400 });
     const maxLength = Math.min(Number(body.maxLength) || 10_000, 10_000);
     if (body.step === "tighten") {
-      // A thin note can also get a fuller version; the page asks for it separately so the edits aren't held up.
-      const thin = isThin(draft);
+      // A short note can also get a fuller version, which the page asks for separately (on a click).
+      const thin = canOfferFuller(draft, maxLength);
       if (!llm.apiKey) return Response.json({ draft, edits: [], thin: false, aiOff: true }, { headers });
+      const tid = await topicIdFor(body);
+      const brief = tid ? await briefFor(env.DB, tid).catch(() => null) : null;
+      const news = brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
       try {
-        const edits = await tightenSuggestions(llm, { draft, recipients, maxLength, news: await newsFor(body) });
-        return Response.json({ draft, edits, thin }, { headers });
+        const edits = await tightenSuggestions(llm, { draft, recipients, maxLength, news });
+        return Response.json({ draft, edits, thin, news: publicBrief(brief) }, { headers });
       } catch {
-        return Response.json({ draft, edits: [], thin, error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
+        return Response.json({ draft, edits: [], thin, news: publicBrief(brief), error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
       }
     }
-    if (!llm.apiKey || !isThin(draft)) return Response.json({ fuller: null }, { headers });
+    if (!llm.apiKey || !canOfferFuller(draft, maxLength)) return Response.json({ fuller: null }, { headers });
     try {
       const fuller = await fullerDraft(llm, {
         draft,
-        answers: fromDraft ? [] : answers,
+        // The page sends answers only when the draft came from them, so a bare "Yes" keeps its question.
+        answers,
         recipients,
         place: await placeFor(body.address),
         maxLength,
@@ -79,10 +83,16 @@ export async function action({ request }: Route.ActionArgs) {
   return Response.json({ error: "bad_request" }, { status: 400 });
 }
 
-/** The news brief for the topic the page knows or the questions step picked, if any. */
+/** The topic the page knows or the questions step picked, if any. */
+async function topicIdFor(body: { topicId?: string | null; topicSlug?: string | null }): Promise<string | null> {
+  if (body.topicId) return String(body.topicId);
+  if (!body.topicSlug) return null;
+  return (await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>())?.id ?? null;
+}
+
+/** The news brief for that topic, in the shape the AI prompts take. */
 async function newsFor(body: { topicId?: string | null; topicSlug?: string | null }) {
-  const slugId = !body.topicId && body.topicSlug ? (await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>())?.id : null;
-  const tid = body.topicId ? String(body.topicId) : slugId;
+  const tid = await topicIdFor(body);
   const brief = tid ? await briefFor(env.DB, tid) : null;
   return brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
 }

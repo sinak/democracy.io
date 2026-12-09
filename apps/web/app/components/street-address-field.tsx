@@ -5,12 +5,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AddressSuggestion } from "~/lib/constants";
 
-const DEBOUNCE_MS = 180;
+// Long enough to skip lookups between keystrokes of a typist, short enough to feel live.
+const DEBOUNCE_MS = 250;
 
 /** Only ask once the text looks like the start of a street address (mirrors the server's check). */
 function worthSuggesting(q: string) {
   const t = q.trim();
-  return t.length >= 4 && t.length <= 200 && /\d/.test(t) && /\p{L}{2}/u.test(t);
+  return t.length >= 5 && t.length <= 200 && /\d/.test(t) && /\p{L}{3}/u.test(t);
 }
 
 // Typing, deleting, pasting, dictating, spellcheck, undo. Browser autofill sends
@@ -325,7 +326,7 @@ export function StreetAddressField({
       <div
         ref={popupRef}
         hidden={!expanded}
-        // Keep focus in the field while using the list or its link.
+        // Keep focus in the field while using the list (or its scrollbar).
         onMouseDown={(e) => e.preventDefault()}
         className="absolute top-full right-0 left-0 z-30 mt-1 overflow-hidden rounded-[6px] border border-field bg-white font-normal shadow-[0_14px_34px_-12px_rgba(43,43,46,0.28)]"
       >
@@ -352,10 +353,8 @@ export function StreetAddressField({
             </li>
           ))}
         </ul>
-        <p className="border-t border-line bg-[#F9F9FA] px-3.5 py-1.5 text-right text-[12px] text-muted">
-          <a href="https://www.geoapify.com/" target="_blank" rel="noopener" tabIndex={-1} className="text-muted underline-offset-2 hover:underline">
-            Powered by Geoapify
-          </a>
+        <p className="border-t border-line bg-[#F9F9FA] px-3.5 py-1.5 text-right text-[12px] text-muted" aria-hidden="true">
+          Suggestions by HERE
         </p>
       </div>
       <p className="sr-only" role="status" aria-live="polite">

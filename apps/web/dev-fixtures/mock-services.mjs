@@ -1,12 +1,12 @@
 // Local stand-ins for the services the Worker calls, for development and UI tests:
 //   - congress-legislators JSON (this folder's fixture files)
 //   - Smarty US Street API (/street-address)
-//   - Geoapify address autocomplete (/v1/geocode/autocomplete)
+//   - HERE address autocomplete (/v1/autocomplete)
 //   - the POTC relay (/retrieve-form-elements, /fill-out-form, /fill-out-captcha)
 // Run: node dev-fixtures/mock-services.mjs   (listens on :8799)
 // .dev.vars: LEGISLATOR_DATA_BASE=http://localhost:8799  SMARTY_BASE_URL=http://localhost:8799
 //            SMARTY_AUTH_ID=dev SMARTY_AUTH_TOKEN=dev RELAY_URL=http://localhost:8799
-//            GEOAPIFY_BASE_URL=http://localhost:8799 GEOAPIFY_API_KEY=dev
+//            HERE_BASE_URL=http://localhost:8799 HERE_API_KEY=dev
 //            RELAY_SECRET=<32+ chars> SESSION_SECRET=<32+ chars> EMAIL_MODE=log
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -60,18 +60,21 @@ createServer(async (req, res) => {
       },
     ]);
   }
-  if (p === "/v1/geocode/autocomplete") {
+  if (p === "/v1/autocomplete") {
     // Each mock address whose street starts like what was typed after the
     // house number, with a few neighbouring numbers so the list has choices.
-    const q = (url.searchParams.get("text") ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+    const q = (url.searchParams.get("q") ?? "").toLowerCase().replace(/\s+/g, " ").trim();
     const typedStreet = q.replace(/^\d+\s*/, "");
     const results = Object.entries(ADDRESSES)
       .filter(([, a]) => typedStreet && a.line1.toLowerCase().replace(/^\d+ /, "").startsWith(typedStreet.slice(0, 20)))
       .flatMap(([zip, a]) => {
         const [num, ...rest] = a.line1.split(" ");
-        return [0, 2, 4].map((d) => ({ housenumber: String(Number(num) + d), street: rest.join(" "), city: a.city, state_code: a.state, postcode: zip, country_code: "us" }));
+        return [0, 2, 4].map((d) => ({
+          resultType: "houseNumber",
+          address: { houseNumber: String(Number(num) + d), street: rest.join(" "), city: a.city, stateCode: a.state, postalCode: zip, countryCode: "USA" },
+        }));
       });
-    return json(res, 200, { results });
+    return json(res, 200, { items: results });
   }
   if (p === "/retrieve-form-elements") {
     const { bio_ids } = JSON.parse(body);

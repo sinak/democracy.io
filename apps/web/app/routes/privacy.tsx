@@ -13,7 +13,7 @@ export default function Privacy() {
       <h2>What happens when you send a message</h2>
       <ul>
         <li>
-          As you type your street address, what you've typed so far is sent to Geoapify, an address search service, to suggest
+          As you type your street address, what you've typed so far is sent to HERE, an address search service, to suggest
           matching addresses. So that nearby addresses come first, we also send your rough area (to within about 10 km, estimated from
           your IP address), but never the IP address itself.
         </li>

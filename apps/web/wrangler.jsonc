@@ -12,7 +12,7 @@
 		{ "binding": "DB", "database_name": "democracy-io", "database_id": "3b7bc713-0540-48cf-b16d-c14a995ce667", "migrations_dir": "migrations" }
 	],
 	// Secrets (wrangler secret put): RELAY_SECRET, SMARTY_AUTH_ID, SMARTY_AUTH_TOKEN,
-	// OPENROUTER_API_KEY, SESSION_SECRET, IP_SALT, GEOAPIFY_API_KEY. See docs/configuration.md.
+	// OPENROUTER_API_KEY, SESSION_SECRET, IP_SALT, HERE_API_KEY. See docs/configuration.md.
 	"vars": {
 		"SITE_URL": "https://democracy.io",
 		"RELAY_URL": "https://relay.democracy.io",

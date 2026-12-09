@@ -24,7 +24,11 @@ export function WritingHelp(props: {
   topicSlug?: string | null;
   /** The write page's signed address token: for voice notes, and the server reads only its city and state for the fuller version of a short note. */
   addressToken: string;
-  onApply: (text: string, opts?: { scroll?: boolean }) => void;
+  /**
+   * Puts text into the Message box. raw: exactly this text (an undo); otherwise, on a campaign,
+   * it goes above the campaign letter. scroll: false keeps the page where it is.
+   */
+  onApply: (text: string, opts?: { scroll?: boolean; raw?: boolean }) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
   return (
@@ -111,14 +115,15 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [vent, setVent] = useState("");
   const [questions, setQuestions] = useState<string[]>([]);
   const [answers, setAnswers] = useState<string[]>([]);
+  // The person's own version, with our edits in it, and what the Message box held before we touched it.
   const [text, setText] = useState("");
-  const [edits, setEdits] = useState<Array<Edit & { state: "open" | "accepted" | "rejected" }>>([]);
+  const [before, setBefore] = useState("");
+  const [edits, setEdits] = useState<Array<Edit & { undone: boolean }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
-  // A short note can also get a fuller version: an editable draft of its own, shown in place of
-  // the person's text while they look at it. Edits always apply to the person's own text.
+  // A short note can also get a fuller version, which can swap places with theirs in the Message box.
   const [fuller, setFuller] = useState<string | null>(null);
   const [fullerState, setFullerState] = useState<"none" | "offer" | "loading" | "ready" | "failed">("none");
   // The request the fuller version is built from, kept until the person asks for it.
@@ -156,8 +161,18 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean; news?: NewsBrief | null }>({ step: "tighten", ...body }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
-    setText(r.draft);
-    setEdits(r.edits.map((e) => ({ ...e, state: "open" as const })));
+    // Make the edits right away; each one stays listed with an Undo.
+    let edited = r.draft;
+    const made: Edit[] = [];
+    for (const e of r.edits) {
+      if (!edited.includes(e.original)) continue;
+      edited = edited.replace(e.original, e.replacement);
+      made.push(e);
+    }
+    setBefore(draft);
+    setText(edited);
+    setEdits(made.map((e) => ({ ...e, undone: false })));
+    onApply(edited);
     if (r.news) setNews(r.news);
     setFuller(null);
     setView("own");
@@ -166,8 +181,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     fullerBody.current = offer ? { ...body, draft: r.draft } : null;
     setFullerState(offer ? "offer" : "none");
     if (r.error) setError(r.error);
-    else if (r.aiOff) setError("Suggestions are off on this server. Your words are below.");
-    else if (!r.edits.length && !offer) setError("No changes to suggest. It reads well as it is.");
+    else if (r.aiOff) setError("Suggestions are off on this server, so your words went in as you wrote them.");
     setStage("edits");
   }
 
@@ -181,14 +195,31 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     if (f?.fuller) {
       setFuller(f.fuller);
       setFullerState("ready");
-      setView("fuller");
+      switchTo("fuller", f.fuller);
     } else setFullerState("failed");
   }
 
-  function decide(i: number, accept: boolean) {
+  /** Swaps the Message box between their version and the fuller one, keeping edits made to either. */
+  function switchTo(next: "own" | "fuller", fullerText = fuller) {
+    if (next === "fuller" && fullerText !== null) {
+      setText(draft);
+      onApply(fullerText, { raw: true, scroll: false });
+    } else if (next === "own") {
+      setFuller(draft);
+      onApply(text, { raw: true, scroll: false });
+    }
+    setView(next);
+  }
+
+  /** Undoes (or redoes) one edit in the Message box as it is now, so their own changes survive. */
+  function toggleEdit(i: number) {
     const e = edits[i];
-    if (accept) setText((t) => t.replace(e.original, e.replacement));
-    setEdits((all) => all.map((x, j) => (j === i ? { ...x, state: accept ? "accepted" : "rejected" } : x)));
+    const [from, to] = e.undone ? [e.original, e.replacement] : [e.replacement, e.original];
+    if (!draft.includes(from)) return;
+    const next = draft.replace(from, to);
+    setText(next);
+    onApply(next, { raw: true, scroll: false });
+    setEdits((all) => all.map((x, j) => (j === i ? { ...x, undone: !x.undone } : x)));
   }
 
   function startOver() {
@@ -205,15 +236,49 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
 
   if (stage === "edits") {
     const showingFuller = view === "fuller" && fuller !== null;
-    // Edits were suggested for the person's own text: show them only with it, and only while they still apply.
-    const shown = showingFuller ? [] : edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
+    const live = edits.filter((e) => !e.undone).length;
     return (
       <div className="flex flex-col gap-3.5">
+        <p role="status" className="text-[15px] leading-relaxed text-body">
+          {showingFuller
+            ? "The fuller version is in your Message box. It's an AI draft: check every fact and that it says what you mean, and change anything that doesn't sound like you."
+            : edits.length
+              ? `Your message is in the Message box, with ${live === 1 ? "1 change" : `${live} changes`} to make it clearer. Edit it there as much as you like.`
+              : "Your message is in the Message box. Edit it there as much as you like."}
+        </p>
+        {error && <p role="status" className="text-sm text-muted">{error}</p>}
+        {!showingFuller && edits.length > 0 && (
+          <section aria-labelledby="changes-h" className="flex flex-col gap-2">
+            <h3 id="changes-h" className="text-sm font-semibold text-ink">What we changed</h3>
+            <ul className="flex flex-col gap-2">
+              {edits.map((e, i) => {
+                const canToggle = draft.includes(e.undone ? e.original : e.replacement);
+                return (
+                  <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.undone ? "opacity-70" : ""}`}>
+                    <p>
+                      <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span>{" "}
+                      <ins className={`no-underline ${e.undone ? "text-muted line-through" : "text-[#1F6B3A]"}`}>{e.replacement}</ins>
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                      {e.reason && <p className="text-[13px] text-muted">{e.reason}</p>}
+                      {canToggle && (
+                        <button type="button" onClick={() => toggleEdit(i)} className="min-h-[32px] cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-link underline">
+                          {e.undone ? "Redo" : "Undo"}
+                          <span className="sr-only"> this change</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
         {(fullerState === "offer" || fullerState === "loading") && (
           <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
             <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Your message is short. Want a fuller version?</h3>
             <p className="text-[13.5px] leading-normal text-muted">
-              AI can draft one from your words, your city and state, and general background on the issue. You check it and decide.
+              AI can draft one from your words, your city and state, and general background on the issue. You can switch back any time.
             </p>
             <div>
               <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} disabled={fullerState === "loading"} onClick={writeFuller}>
@@ -226,71 +291,24 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           <p role="status" className="text-sm text-muted">We couldn't write a fuller version right now. A sentence or two on why this matters to you will help.</p>
         )}
         {fullerState === "ready" && fuller !== null && (
-          <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
-            <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">
-              {showingFuller ? "You're looking at the fuller version" : "You're looking at your version"}
-            </h3>
-            <p className="text-[13.5px] leading-normal text-muted">
-              {showingFuller
-                ? "An AI draft, in the box below. Check every fact and that it says what you mean, and change anything that doesn't sound like you."
-                : "Your own words, with the suggested edits below."}
-            </p>
-            <div>
-              <button
-                type="button"
-                className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
-                aria-controls="fyw-text"
-                onClick={() => {
-                  const next = showingFuller ? "own" : "fuller";
-                  // If the fuller version is already in the message, switching back puts theirs back too.
-                  if (next === "own" && draft === fuller) onApply(text, { scroll: false });
-                  setView(next);
-                }}
-              >
-                {showingFuller ? "Back to my version" : "Show the fuller version"}
-              </button>
-            </div>
-            <p role="status" className="sr-only">{showingFuller ? "The box below now shows the fuller version." : "The box below now shows your version."}</p>
-          </section>
+          <div>
+            <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={() => switchTo(showingFuller ? "own" : "fuller")}>
+              {showingFuller ? "Back to my version" : "Use the fuller version"}
+            </button>
+          </div>
         )}
         {news && <NewsBox news={news} />}
-        {shown.length > 0 && <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>}
-        {error && <p role="status" className="text-sm text-muted">{error}</p>}
-        {shown.length > 0 && (
-          <ul className="flex flex-col gap-2.5" aria-live="polite">
-            {shown.map(({ e, i }) => (
-              <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.state !== "open" ? "opacity-60" : ""}`}>
-                <p>
-                  <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span> <ins className="text-[#1F6B3A] no-underline">{e.replacement}</ins>
-                </p>
-                {e.reason && <p className="mt-1 text-[13px] text-muted">{e.reason}</p>}
-                {e.state === "open" ? (
-                  <div className="mt-2 flex gap-2">
-                    <button type="button" onClick={() => decide(i, true)} className={buttonDark + " !px-3 !py-1.5 !text-sm"}>Accept</button>
-                    <button type="button" onClick={() => decide(i, false)} className={buttonOutline + " !px-3 !py-1.5 !text-sm"}>Skip</button>
-                  </div>
-                ) : (
-                  <p className="mt-1 text-[13px] font-medium">{e.state === "accepted" ? "Accepted" : "Skipped"}</p>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        <label className="flex flex-col gap-1.5 text-sm font-semibold">
-          {showingFuller ? "Fuller version (AI draft)" : "Your message so far"}
-          <textarea
-            id="fyw-text"
-            value={showingFuller ? fuller : text}
-            onChange={(ev) => (showingFuller ? setFuller(ev.target.value) : setText(ev.target.value))}
-            rows={showingFuller ? 12 : 8}
-            className="rounded-lg border border-field bg-white p-3 text-base leading-normal font-normal sm:text-[15px]"
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={buttonDark} onClick={() => onApply(showingFuller ? fuller : text)}>
-            {showingFuller ? "Use the fuller version as my message" : "Use this as my message"}
+        <div className="flex flex-wrap gap-2 border-t border-line pt-3.5">
+          <button
+            type="button"
+            className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
+            onClick={() => {
+              onApply(before, { raw: true, scroll: false });
+              startOver();
+            }}
+          >
+            Undo all and start over
           </button>
-          <button type="button" className={buttonOutline} onClick={startOver}>Start over</button>
         </div>
       </div>
     );
@@ -310,7 +328,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         ))}
         {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me shape my message"}</button>
-        <p className="text-[13px] leading-normal text-muted">Next you'll see edits to accept or skip, and for a short message, an optional fuller version. Your notes aren't stored.</p>
+        <p className="text-[13px] leading-normal text-muted">We'll put your message in the Message box with a few edits to make it clearer. You can undo any of them. Your notes aren't stored.</p>
       </div>
     );
   }
@@ -323,7 +341,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       {hasDraft && (
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
           <p className="text-sm font-medium text-ink">Already have a draft?</p>
-          <button type="button" className={buttonOutline} disabled={busy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Suggest edits to my message"}</button>
+          <button type="button" className={buttonOutline} disabled={busy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Tighten my message"}</button>
         </div>
       )}
       <label htmlFor="vent" className="text-[15px] font-semibold text-ink">What's on your mind?</label>

@@ -499,7 +499,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 />
                 {applied && (
                   <span role="status" className="text-[14px] font-medium text-[#186032]">
-                    Added to your message. Read it through and edit anything.
+                    Added to your message. Read it through and edit anything; Writing help lists each change, with undo.
                   </span>
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-[#A3201A]" : "text-muted"}`}>
@@ -638,8 +638,8 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               addressToken={d.token}
               onApply={(text, opts) => {
                 // On a campaign, the person's story goes above the campaign letter rather than replacing it.
-                setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
-                setApplied(true);
+                setMessage(d.campaign && !opts?.raw ? `${text.trim()}\n\n${d.campaign.letter}` : text);
+                setApplied(!opts?.raw);
                 if (opts?.scroll === false) return;
                 messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
                 messageRef.current?.focus({ preventScroll: true });

@@ -336,7 +336,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               <ErrorList errors={actionData?.errors} />
               {d.toMissing && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
-                  {d.toMissing} doesn't represent this address, so we've picked the legislators who do.
+                  {d.toMissing} doesn't represent this address. Offices answer mail from their own constituents, so we've picked the legislators who do.
                 </p>
               )}
               {d.offices.length === 0 && (

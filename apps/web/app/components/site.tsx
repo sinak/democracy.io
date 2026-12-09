@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useRouteLoaderData } from "react-router";
+import { LINKEDIN_URL } from "./from-sina";
 
 export const SITE_URL = "https://democracy.io";
 
@@ -122,7 +123,7 @@ export function SiteFooter() {
           list. Your legislator's office may reply, or add you to its own newsletter.
         </p>
         <p className="text-[15px] text-body">
-          Built and run by <Link to="/about" className="underline">Sina Khanifar</Link>.
+          Built and run by <a href={LINKEDIN_URL} className="underline">Sina Khanifar</a>.
         </p>
         <nav aria-label="Footer" className="flex flex-wrap justify-center gap-x-6 gap-y-0 text-[15px]">
           <Link to="/about" className="inline-flex min-h-[44px] items-center underline">About</Link>

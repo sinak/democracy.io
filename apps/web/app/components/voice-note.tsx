@@ -139,6 +139,7 @@ export function VoiceNote({ onText }: { onText: (t: string) => void }) {
         if (out.enabled === false) {
           s.serverOff = true;
           s.failed = out.error ?? "Voice notes aren't available right now. You can type instead.";
+          if (session.current === s && s.node) stop();
           return;
         }
         if (!res.ok || typeof out.text !== "string") {
@@ -157,7 +158,6 @@ export function VoiceNote({ onText }: { onText: (t: string) => void }) {
         if (session.current === s) setPending(s.inFlight);
       }
     });
-    if (s.serverOff) stop();
   }
 
   async function openMic(s: Session, wanted: string) {
@@ -328,7 +328,14 @@ export function VoiceNote({ onText }: { onText: (t: string) => void }) {
     }
   }
 
-  if (!canRecord || serverOff) return null;
+  if (!canRecord) return null;
+  if (serverOff) {
+    return problem ? (
+      <p role="alert" className="basis-full text-[13px] leading-snug text-[#A3201A]">
+        {problem}
+      </p>
+    ) : null;
+  }
   const on = phase === "recording" || phase === "starting";
   const chosen = mics.find((m) => m.id === (activeMic || micId));
   const showPicker = mics.length > 1;
@@ -360,7 +367,7 @@ export function VoiceNote({ onText }: { onText: (t: string) => void }) {
       {/* basis-full puts the status on its own line under the notes box (the parent row wraps). */}
       <div className="flex basis-full flex-col gap-2 text-[13px] leading-snug">
         {on && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px] border border-line bg-sand px-3 py-2" aria-live="polite">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px] border border-line bg-sand px-3 py-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#A3201A]">
               <span className="size-2 animate-pulse rounded-full bg-[#C8340F]" aria-hidden="true" />
               {phase === "starting" ? "Starting…" : <>Recording <span className="tabular-nums">{clock(elapsed)}</span></>}
@@ -368,7 +375,7 @@ export function VoiceNote({ onText }: { onText: (t: string) => void }) {
             <span className="h-2 w-24 overflow-hidden rounded-full bg-sand-2" role="presentation" title="Microphone level">
               <span ref={meter} className="block h-full w-full origin-left rounded-full bg-[#1F6B3A] transition-transform duration-75" style={{ transform: "scaleX(0)" }} />
             </span>
-            <span className="text-muted">
+            <span className="text-muted" aria-live="polite">
               {pending > 0 ? "Writing down what you said…" : "Speak naturally. Your words appear in the box after each pause."}
             </span>
           </div>

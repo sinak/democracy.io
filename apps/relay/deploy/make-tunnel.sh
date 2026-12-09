@@ -6,7 +6,8 @@
 #   cloudflared tunnel login          # one-time: a browser opens; pick democracy.io, Authorize
 #   apps/relay/deploy/make-tunnel.sh
 #
-# Then push.sh copies everything to the droplet. Safe to re-run: an existing tunnel is reused.
+# Then add the DNS record it prints (or set ROUTE_DNS=1, see below), and push.sh copies
+# everything to the droplet. Safe to re-run: an existing tunnel is reused.
 set -euo pipefail
 name="${TUNNEL_NAME:-dio-relay}"
 host="${RELAY_HOST:-relay.democracy.io}"
@@ -15,11 +16,20 @@ out="$here/cloudflared"
 mkdir -p "$out"
 chmod 700 "$out"
 
-if ! cloudflared tunnel info "$name" > /dev/null 2>&1; then
-  cloudflared tunnel create "$name"
+# A neutral, empty config: otherwise cloudflared reads ~/.cloudflared/config.yml, which
+# may belong to another tunnel on this Mac and silently redirect the commands below.
+neutral="$(mktemp)"
+trap 'rm -f "$neutral"' EXIT
+cf() { cloudflared --config "$neutral" "$@"; }
+
+# `tunnel info` exits 0 even for a missing tunnel, so look the name up in the list.
+tunnel_id() { cf tunnel list --name "$name" --output json | jq -r '.[0].id // empty'; }
+id="$(tunnel_id)"
+if [ -z "$id" ]; then
+  cf tunnel create "$name"
+  id="$(tunnel_id)"
 fi
-id="$(cloudflared tunnel list --name "$name" --output json | jq -r '.[0].id')"
-[ -n "$id" ] && [ "$id" != "null" ] || { echo "Could not find tunnel $name"; exit 1; }
+[ -n "$id" ] || { echo "Could not find tunnel $name"; exit 1; }
 
 # The credentials file is written by `tunnel create` on the machine that created it.
 creds="$HOME/.cloudflared/$id.json"
@@ -36,6 +46,15 @@ ingress:
 EOF
 chmod 600 "$out/config.yml"
 
-# Points relay.democracy.io at the tunnel (a proxied CNAME to <id>.cfargotunnel.com).
-cloudflared tunnel route dns "$name" "$host"
+# relay.democracy.io must be a proxied CNAME to <id>.cfargotunnel.com in the democracy.io
+# zone. `tunnel route dns` writes into whichever zone `cloudflared tunnel login` picked: if
+# that was another domain, it creates relay.democracy.io.<other-domain> there instead. So
+# it only runs when asked; by default the record is printed for the dashboard.
+if [ "${ROUTE_DNS:-0}" = "1" ]; then
+  cf tunnel route dns "$id" "$host"
+  echo "Check that the record landed in the democracy.io zone, not in another domain."
+else
+  echo "Add this DNS record in the democracy.io zone (Cloudflare dashboard, DNS, Add record):"
+  echo "  Type CNAME, Name ${host%%.*}, Target $id.cfargotunnel.com, Proxied"
+fi
 echo "Tunnel $name ($id) ready for $host. Next: apps/relay/deploy/push.sh <user@droplet>"

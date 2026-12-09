@@ -6,9 +6,43 @@ export const SITE_URL = "https://democracy.io";
 
 export function Logo() {
   return (
-    <Link to="/" className="font-display text-[22px] font-bold text-ink no-underline" aria-label="democracy.io home">
-      democracy<span className="text-grad">.io</span>
+    <Link
+      to="/"
+      className="inline-flex min-h-[44px] items-center font-sans text-[17px] font-bold tracking-[0.16em] uppercase no-underline sm:text-[18px]"
+      aria-label="democracy.io home"
+    >
+      <span className="text-grad">DEMOCRACY.IO</span>
     </Link>
+  );
+}
+
+/**
+ * The House chamber seen from above: six rows of seats around the rostrum.
+ * Every seat is the same color on purpose: no parties, just people's representatives.
+ */
+export function Hemicycle({ className = "" }: { className?: string }) {
+  const rows = [
+    { r: 120, n: 15 },
+    { r: 150, n: 19 },
+    { r: 180, n: 23 },
+    { r: 210, n: 27 },
+    { r: 240, n: 31 },
+    { r: 270, n: 35 },
+  ];
+  const dots: Array<[number, number]> = [];
+  for (const { r, n } of rows) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.PI - (Math.PI * i) / (n - 1);
+      dots.push([300 + r * Math.cos(a), 290 - r * Math.sin(a)]);
+    }
+  }
+  return (
+    <svg viewBox="0 0 600 300" className={className} aria-hidden="true" focusable="false">
+      {dots.map(([x, y], i) => (
+        <circle key={i} cx={x.toFixed(1)} cy={y.toFixed(1)} r="6" fill="currentColor" />
+      ))}
+      <rect x="262" y="266" width="76" height="24" rx="3" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -21,27 +55,56 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
   const root = useRouteLoaderData("root") as RootData | undefined;
   const signedIn = Boolean(root?.user?.signedIn);
   return (
-    <header className="border-b border-line">
-      <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-6 gap-y-3 px-6 py-[18px]">
-        <Logo />
-        <div className="order-last w-full min-w-0 text-sm text-muted md:order-none md:w-auto md:flex-1">
-          {children ?? (
-            <nav aria-label="Main" className="flex flex-wrap gap-x-5 gap-y-1 text-[15px]">
-              <Link to="/campaigns" className="text-body no-underline hover:text-ink">Campaigns</Link>
-              <Link to="/topics" className="text-body no-underline hover:text-ink">Topics</Link>
-              <Link to="/legislators" className="text-body no-underline hover:text-ink">Find your legislators</Link>
-            </nav>
-          )}
-        </div>
+    <header className="relative z-10 border-b border-line bg-white">
+      <div className="mx-auto flex max-w-[1140px] flex-wrap items-center gap-x-3 gap-y-0 px-5 py-1 sm:px-6 md:gap-x-7 md:py-2.5">
         {!minimal && (
-          <div className="ml-auto flex items-center gap-4 text-[15px]">
+          <details className="group relative -ml-2 md:hidden">
+            <summary className="flex size-11 cursor-pointer list-none items-center justify-center rounded-[6px] text-ink hover:bg-sand [&::-webkit-details-marker]:hidden">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" className="group-open:hidden" />
+                <path d="M6 6l12 12M18 6 6 18" className="hidden group-open:block" />
+              </svg>
+              <span className="sr-only">Menu</span>
+            </summary>
+            <nav aria-label="Main" className="absolute top-full left-0 z-20 mt-1 flex w-[240px] flex-col rounded-[8px] border border-line bg-white p-2 text-[16px] font-medium shadow-[0_14px_34px_-16px_rgba(43,43,46,0.3)]">
+              <Link to="/campaigns" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Campaigns</Link>
+              <Link to="/topics" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Topics</Link>
+              <Link to="/legislators" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Find your legislators</Link>
+              <Link to="/campaigns/new" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Start a campaign</Link>
+            </nav>
+          </details>
+        )}
+        <Logo />
+        {children ? (
+          <div className="order-last w-full min-w-0 border-t border-line/70 text-sm text-muted md:order-none md:w-auto md:flex-1 md:border-t-0">{children}</div>
+        ) : (
+          <nav aria-label="Main" className="hidden flex-1 flex-wrap items-center gap-x-5 text-[15px] font-medium md:flex">
+            <Link to="/campaigns" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+              Campaigns
+            </Link>
+            <Link to="/topics" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+              Topics
+            </Link>
+            <Link to="/legislators" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+              Find your legislators
+            </Link>
+          </nav>
+        )}
+        {!minimal && (
+          <div className="ml-auto flex items-center gap-4 text-[15px] font-medium">
             {signedIn ? (
-              <Link to="/account" className="text-body no-underline hover:text-ink">Your account</Link>
+              <Link to="/account" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+                Your account
+              </Link>
             ) : (
-              <Link to="/sign-in" className="text-body no-underline hover:text-ink">Sign in</Link>
+              <Link to="/sign-in" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+                Sign in
+              </Link>
             )}
             <span className="hidden sm:block">
-              <Link to="/campaigns/new" className={buttonDark}>Start a campaign</Link>
+              <Link to="/campaigns/new" className={buttonAccentOutline}>
+                Start a campaign
+              </Link>
             </span>
           </div>
         )}
@@ -53,20 +116,24 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
 export function SiteFooter() {
   return (
     <footer className="border-t border-line bg-sand">
-      <div className="mx-auto flex max-w-[1180px] flex-wrap gap-x-6 gap-y-2 px-6 py-8 text-sm text-muted">
-        <span className="flex-[1_1_260px]">
-          democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own newsletter.
-          <span className="mt-2 block">
-            Built and run by <a href={LINKEDIN_URL}>Sina Khanifar</a>.
-          </span>
-        </span>
-        <Link to="/about">About</Link>
-        <Link to="/legislators">Find your legislators</Link>
-        <Link to="/assistants">Use with your AI assistant</Link>
-        <Link to="/feedback">Report a problem or suggest an idea</Link>
-        <Link to="/privacy">Privacy</Link>
-        <Link to="/terms">Terms</Link>
-        <a href="https://github.com/sinak/democracy.io">Code on GitHub</a>
+      <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 py-10 text-center text-sm text-muted sm:px-6 md:py-12">
+        <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-muted uppercase">DEMOCRACY.IO</p>
+        <p className="max-w-[560px] text-[15px] leading-relaxed text-body">
+          democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing
+          list. Your legislator's office may reply, or add you to its own newsletter.
+        </p>
+        <p className="text-[15px] text-body">
+          Built and run by <a href={LINKEDIN_URL} className="underline">Sina Khanifar</a>.
+        </p>
+        <nav aria-label="Footer" className="flex flex-wrap justify-center gap-x-6 gap-y-0 text-[15px]">
+          <Link to="/about" className="inline-flex min-h-[44px] items-center underline">About</Link>
+          <Link to="/legislators" className="inline-flex min-h-[44px] items-center underline">Find your legislators</Link>
+          <Link to="/assistants" className="inline-flex min-h-[44px] items-center underline">Use with your AI assistant</Link>
+          <Link to="/feedback" className="inline-flex min-h-[44px] items-center underline">Report a problem or suggest an idea</Link>
+          <Link to="/privacy" className="inline-flex min-h-[44px] items-center underline">Privacy</Link>
+          <Link to="/terms" className="inline-flex min-h-[44px] items-center underline">Terms</Link>
+          <a href="https://github.com/sinak/democracy.io" className="inline-flex min-h-[44px] items-center underline">Code on GitHub</a>
+        </nav>
       </div>
     </footer>
   );
@@ -85,16 +152,22 @@ export function Page({ children, header }: { children: ReactNode; header?: React
 export function Breadcrumbs({ items }: { items: Array<{ label: string; to?: string }> }) {
   return (
     <nav aria-label="Breadcrumb">
-      <ol className="flex flex-wrap gap-1">
+      <ol className="flex flex-wrap items-center gap-x-2 gap-y-0 text-[14px]">
         {items.map((item, i) => (
-          <li key={i} className="flex gap-1">
-            {i > 0 && <span aria-hidden="true">›</span>}
+          <li key={i} className="flex items-center gap-2">
+            {i > 0 && (
+              <span aria-hidden="true" className="text-field">
+                /
+              </span>
+            )}
             {item.to ? (
-              <Link to={item.to} className="text-muted hover:text-ink">
+              <Link to={item.to} className="inline-flex min-h-[44px] items-center text-muted no-underline hover:text-ink hover:underline">
                 {item.label}
               </Link>
             ) : (
-              <span aria-current="page">{item.label}</span>
+              <span aria-current="page" className="inline-flex min-h-[44px] items-center font-medium text-ink">
+                {item.label}
+              </span>
             )}
           </li>
         ))}
@@ -103,16 +176,48 @@ export function Breadcrumbs({ items }: { items: Array<{ label: string; to?: stri
   );
 }
 
+/** The legacy three-circle stepper, joined by a line that fills with the gradient as you go. */
 export function Steps({ current }: { current: 1 | 2 | 3 }) {
   const steps = ["Address", "Write", "Send"];
   return (
-    <ol className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted" aria-label="Progress">
-      {steps.map((s, i) => (
-        <li key={s} aria-current={i + 1 === current ? "step" : undefined} className={i + 1 === current ? "font-semibold text-ink" : ""}>
-          {i + 1} {s}
-          {i + 1 < current && <span aria-label=" (done)"> ✓</span>}
-        </li>
-      ))}
+    <ol className="relative flex w-[280px] max-w-full justify-between py-2" aria-label="Progress">
+      <span aria-hidden="true" className="absolute top-[21px] right-[30px] left-[30px] h-[2px] bg-line" />
+      <span
+        aria-hidden="true"
+        className="capitol-bar absolute top-[21px] left-[30px] h-[2px]"
+        style={{ width: `calc((100% - 60px) * ${(current - 1) / 2})` }}
+      />
+      {steps.map((s, i) => {
+        const n = i + 1;
+        const done = n < current;
+        const here = n === current;
+        return (
+          <li key={s} aria-current={here ? "step" : undefined} className="relative z-10 flex w-[60px] flex-col items-center gap-1">
+            <span
+              aria-hidden="true"
+              className={`flex size-[28px] items-center justify-center rounded-full text-[12px] font-semibold ${
+                done
+                  ? "capitol-fill text-white"
+                  : here
+                    ? "capitol-fill text-white shadow-[0_0_0_4px_rgba(224,30,90,0.14)]"
+                    : "border border-field bg-white text-muted"
+              }`}
+            >
+              {done ? (
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+                </svg>
+              ) : (
+                n
+              )}
+            </span>
+            <span className={`text-[13.5px] ${here ? "font-semibold text-ink" : "font-medium text-muted"}`}>
+              {s}
+              {done && <span className="sr-only"> (done)</span>}
+            </span>
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -120,7 +225,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
 export function ErrorList({ errors }: { errors?: string[] | null }) {
   if (!errors?.length) return null;
   return (
-    <div role="alert" className="rounded-lg border border-[#E9A08A] bg-tint p-4 text-[15px] text-[#7A2410]">
+    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-tint p-4 text-[15px] text-[#7A1E10]">
       {errors.length === 1 ? (
         <p>{errors[0]}</p>
       ) : (
@@ -141,15 +246,18 @@ export function JsonLd({ data }: { data: unknown }) {
 }
 
 export const buttonPrimary =
-  "inline-block cursor-pointer rounded-lg border-0 bg-[linear-gradient(90deg,#D23C17,#D61F55)] px-[18px] py-[14px] text-center text-base font-semibold !text-white no-underline hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-60";
+  "capitol-fill inline-flex min-h-[48px] cursor-pointer items-center justify-center rounded-[6px] border-0 px-5 py-3 text-center text-base font-semibold !text-white no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-55";
 
 export const buttonDark =
-  "inline-block cursor-pointer rounded-lg border-0 bg-ink px-[18px] py-[11px] text-center text-[15px] font-semibold !text-white no-underline hover:bg-[#2a2d35] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60";
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border-0 bg-ink px-[18px] py-2.5 text-center text-[15px] font-semibold !text-white no-underline transition-colors hover:bg-[#2c3039] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
+
+export const buttonAccentOutline =
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-[#C2340F] bg-white px-[18px] py-2.5 text-center text-[15px] font-semibold !text-[#C2340F] no-underline transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
 
 export const buttonOutline =
-  "inline-block cursor-pointer rounded-lg border border-ink bg-white px-4 py-[11px] text-center text-[15px] font-semibold !text-ink no-underline hover:bg-sand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60";
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-ink bg-white px-4 py-2.5 text-center text-[15px] font-semibold !text-ink no-underline transition-colors hover:bg-sand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
 
 export const inputClass =
-  "w-full rounded-lg border border-field bg-white px-[14px] py-3 text-base font-normal text-ink placeholder:text-placeholder focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/20";
+  "min-h-[48px] w-full rounded-[6px] border border-field bg-white px-3.5 py-2.5 text-base font-normal tracking-normal normal-case text-ink placeholder:text-placeholder transition-colors focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/15";
 
-export const labelClass = "flex flex-col gap-1.5 text-sm font-medium";
+export const labelClass = "flex flex-col gap-1.5 text-[15px] font-semibold text-ink";

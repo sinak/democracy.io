@@ -1,37 +1,110 @@
 @import "tailwindcss" source(".");
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-display: "Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --color-ink: #15171c;
-  --color-body: #3d424c;
-  --color-muted: #5a5f6b;
-  --color-line: #e7e4de;
-  --color-field: #cfcbc3;
-  --color-placeholder: #8a8f99;
-  --color-sand: #f7f5f1;
-  --color-sand-2: #f1eee8;
-  --color-link: #b83612;
-  --color-link-hover: #8f2a0e;
-  --color-tint: #fcede7;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --color-ink: #2b2b2e;
+  --color-body: #47474d;
+  --color-muted: #5f5f66;
+  --color-line: #e3e3e6;
+  --color-field: #c4c4ca;
+  --color-placeholder: #7a7a82;
+  --color-sand: #f6f6f7;
+  --color-sand-2: #ececef;
+  --color-link: #c2340f;
+  --color-link-hover: #96270a;
+  --color-tint: #fdeee8;
 }
 
 @layer base {
   html,
   body {
-    @apply bg-white text-ink;
+    @apply bg-white text-ink antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+
   a {
     color: var(--color-link);
+    text-underline-offset: 3px;
   }
+
   a:hover {
     color: var(--color-link-hover);
   }
+
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
 }
 
+/* Signature democracy.io vermilion-to-rose wordmark gradient (WCAG AA on white) */
 .text-grad {
-  background: linear-gradient(90deg, #e8481c, #e8265e);
+  background: linear-gradient(90deg, #e2421a 0%, #d8215f 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* Iconic 4px top ribbon on form cards and composer sheets */
+.capitol-bar {
+  background: linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%);
+}
+
+/* Classic signature: the gradient rule along the top of cards */
+.grad-top {
+  position: relative;
+  overflow: hidden;
+}
+.grad-top::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%);
+}
+
+/* On phones campaign cards become a plain list; from tablet up they get the card and gradient rule */
+@media (min-width: 48rem) {
+  .grad-top-md {
+    position: relative;
+    overflow: hidden;
+  }
+  .grad-top-md::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 4px;
+    background: linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%);
+  }
+}
+
+/* Accessible vermilion-to-rose gradient fill for primary CTAs & quote band (>= 5.5:1 with white) */
+.capitol-fill {
+  background: linear-gradient(96deg, #d23c0e 0%, #d4175a 100%);
+}
+
+.capitol-fill:hover {
+  background: linear-gradient(96deg, #b8340b 0%, #b8124c 100%);
+}
+
+/* Editorial FAQ accordion indicator */
+details.capitol-faq > summary {
+  list-style: none;
+}
+
+details.capitol-faq > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Accessibility fix (Claude, review pass): links inside running text need an underline, not just a color. */
+@layer base {
+  a:not([class]) {
+    text-decoration-line: underline;
+  }
 }

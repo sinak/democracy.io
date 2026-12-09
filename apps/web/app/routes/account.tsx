@@ -219,7 +219,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               <legend className="mb-2 text-[15px] font-semibold">Who can see your profile</legend>
               {VISIBILITY_OPTIONS.map((o) => (
                 <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-3.5 has-[:checked]:border-ink has-[:checked]:bg-sand">
-                  <input type="radio" name="visibility" value={o.value} defaultChecked={d.profile.visibility === o.value} className="mt-1 size-4 accent-[#D23C17]" />
+                  <input type="radio" name="visibility" value={o.value} defaultChecked={d.profile.visibility === o.value} className="mt-1 size-4 accent-[#D23C0E]" />
                   <span>
                     <span className="block font-semibold">{o.title}</span>
                     <span className="block text-sm text-body">{o.body}</span>
@@ -246,7 +246,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 ["showLetters", "Letters I marked public", d.profile.show_letters],
               ].map(([name, label, on]) => (
                 <label key={name as string} className="flex items-center gap-2.5 text-[15px]">
-                  <input type="checkbox" name={name as string} defaultChecked={Boolean(on)} className="size-4 accent-[#D23C17]" />
+                  <input type="checkbox" name={name as string} defaultChecked={Boolean(on)} className="size-4 accent-[#D23C0E]" />
                   {label}
                 </label>
               ))}

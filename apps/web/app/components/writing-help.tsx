@@ -25,8 +25,16 @@ export function WritingHelp(props: {
 }) {
   const [tab, setTab] = useState<Tab>("words");
   return (
-    <aside id="writing-help" className="flex min-w-0 scroll-mt-4 flex-[1_1_360px] flex-col rounded-[14px] border border-line bg-[#FBFAF8] lg:sticky lg:top-6" aria-label="Writing help">
-      <div role="tablist" aria-label="Writing help" className="flex border-b border-line">
+    <aside
+      id="writing-help"
+      className="flex min-w-0 scroll-mt-4 flex-[1_1_340px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_8px_24px_-16px_rgba(43,43,46,0.12)] lg:sticky lg:top-6"
+      aria-labelledby="writing-help-h"
+    >
+      <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
+      <h2 id="writing-help-h" className="px-5 pt-5 pb-3 font-display text-[24px] font-semibold text-ink sm:px-6">
+        Writing help
+      </h2>
+      <div role="tablist" aria-label="Writing help" className="flex border-b border-line px-2 sm:px-3">
         {(
           [
             ["words", "Find your words"],
@@ -40,13 +48,17 @@ export function WritingHelp(props: {
             aria-selected={tab === id}
             aria-controls={`panel-${id}`}
             onClick={() => setTab(id)}
-            className={`flex-1 cursor-pointer border-0 border-b-2 px-3 py-3.5 text-sm ${tab === id ? "border-[#D61F55] bg-white font-semibold text-ink" : "border-transparent bg-transparent font-medium text-muted"}`}
+            className={`min-h-[48px] flex-1 cursor-pointer border-0 border-b-2 px-3 py-3 text-[14.5px] transition-colors ${
+              tab === id
+                ? "border-[#C8340F] bg-white font-semibold text-ink"
+                : "border-transparent bg-transparent font-medium text-muted hover:text-ink"
+            }`}
           >
             {label}
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="p-[22px]">
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="p-5 sm:p-6">
         {tab === "words" ? <FindYourWords {...props} /> : <OwnAi {...props} />}
       </div>
     </aside>
@@ -201,18 +213,25 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
 
   return (
     <div className="flex flex-col gap-3.5">
-      <p className="text-[15px] leading-normal text-body">
+      <p className="text-[15.5px] leading-relaxed text-body">
         Not sure what to say? Start messy. We'll ask a few questions and help you tighten <em>your</em> words. We won't write it for you.
       </p>
       {hasDraft && (
-        <div className="flex flex-col gap-2 rounded-lg border border-line bg-white p-3">
-          <p className="text-sm">Already have a draft?</p>
+        <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
+          <p className="text-sm font-medium text-ink">Already have a draft?</p>
           <button type="button" className={buttonOutline} disabled={busy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Suggest edits to my message"}</button>
         </div>
       )}
-      <label htmlFor="vent" className="text-sm font-semibold">What's on your mind?</label>
+      <label htmlFor="vent" className="text-[15px] font-semibold text-ink">What's on your mind?</label>
       <div className="flex flex-wrap items-start gap-2">
-        <textarea id="vent" rows={4} value={vent} onChange={(e) => setVent(e.target.value)} placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything" className="min-w-0 flex-1 rounded-lg border border-field bg-white p-3 text-[15px] leading-normal" />
+        <textarea
+          id="vent"
+          rows={4}
+          value={vent}
+          onChange={(e) => setVent(e.target.value)}
+          placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything"
+          className="min-w-0 flex-1 rounded-[6px] border border-field bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder focus:border-ink"
+        />
         <VoiceNote onText={(t) => setVent((v) => (v ? `${v} ${t}` : t))} />
       </div>
       {facts.length > 0 && (
@@ -220,7 +239,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           <p className="text-[13px] text-muted">From your saved info (tap to add):</p>
           <div className="flex flex-wrap gap-2">
             {facts.map((f) => (
-              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="cursor-pointer rounded-full border border-[#F3C9B9] bg-tint px-3 py-1.5 text-sm text-[#8F2A0E]">
+              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="min-h-[38px] cursor-pointer rounded-[6px] border border-[#E5B8AC] bg-tint px-3 py-1.5 text-sm font-medium text-link">
                 + {f}
               </button>
             ))}
@@ -228,8 +247,8 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         </div>
       )}
       {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
-      <button type="button" className={buttonDark} disabled={busy || vent.trim().length < 10} onClick={askQuestions}>{busy ? "Thinking…" : "Next: a few questions"}</button>
-      <p className="text-[13px] leading-normal text-muted">Your notes and voice notes aren't stored.</p>
+      <button type="button" className={buttonDark + " w-full"} disabled={busy || vent.trim().length < 10} onClick={askQuestions}>{busy ? "Thinking…" : "Next: a few questions"}</button>
+      <p className="text-[13.5px] leading-normal text-muted">Your notes and voice notes aren't stored.</p>
     </div>
   );
 }
@@ -309,9 +328,9 @@ function VoiceNote({ onText }: { onText: (t: string) => void }) {
             rec.current?.abort();
           }
         }}
-        className={`inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border ${on ? "border-[#D61F55] bg-tint" : "border-field bg-white"}`}
+        className={`inline-flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border ${on ? "border-[#C8340F] bg-tint" : "border-field bg-white hover:border-ink"}`}
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={on ? "#D61F55" : "#15171C"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={on ? "#C8340F" : "#2B2B2E"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="9" y="3" width="6" height="11" rx="3" />
           <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
         </svg>

@@ -105,7 +105,7 @@ describe("Find your words", () => {
   });
 });
 
-import { applyEdits, toggleEdit } from "../app/lib/applied-edits";
+import { applyEdits, refreshContexts, toggleAt, toggleEdit } from "../app/lib/applied-edits";
 
 describe("edits made directly, with undo", () => {
   const edits = [
@@ -127,6 +127,50 @@ describe("edits made directly, with undo", () => {
     const { applied } = applyEdits("so please take action", edits);
     expect(toggleEdit("please act, please act", applied[0])).toBeNull();
     expect(toggleEdit("something else entirely", applied[0])).toBeNull();
+  });
+  it("finds each edit in the text as written, not in words an earlier edit put in", () => {
+    const { text, applied } = applyEdits("The bill is bad. Vote no on the bill.", [
+      { original: "bad", replacement: "a bad bill", reason: "" },
+      { original: "bill", replacement: "measure", reason: "" },
+    ]);
+    expect(text).toBe("The measure is a bad bill. Vote no on the bill.");
+    expect(applied.map((e) => e.original)).toEqual(["bad", "bill"]);
+    // Overlapping edits: the second doesn't land inside the first.
+    const o = applyEdits("please take action now", [
+      { original: "take action now", replacement: "act now", reason: "" },
+      { original: "action", replacement: "steps", reason: "" },
+    ]);
+    expect(o.text).toBe("please act now");
+    expect(o.applied).toHaveLength(1);
+  });
+  it("never undoes a common word somewhere else once its own spot is gone", () => {
+    const { applied } = applyEdits("I think we need the funding.", [{ original: "I think we need", replacement: "We need", reason: "" }]);
+    // The person rewrote everything around it; "We need" appears in new words only.
+    expect(toggleEdit("Honestly. We need roads. Also more.", applied[0])).toBeNull();
+    // One side of the context is enough when it's unique.
+    expect(toggleEdit("We need the funding. Thanks!", applied[0])).toBe("I think we need the funding. Thanks!");
+  });
+  it("keeps neighbouring undos working after one is toggled", () => {
+    const { text, applied } = applyEdits("It is very very bad and very sad.", [
+      { original: "very very bad", replacement: "terrible", reason: "" },
+      { original: " and very sad", replacement: "", reason: "" },
+    ]);
+    expect(text).toBe("It is terrible.");
+    const a = toggleAt(text, applied, 1)!;
+    expect(a.text).toBe("It is terrible and very sad.");
+    const b = toggleAt(a.text, a.edits, 0)!;
+    expect(b.text).toBe("It is very very bad and very sad.");
+    const c = toggleAt(b.text, b.edits, 1)!;
+    expect(c.text).toBe("It is very very bad.");
+    const d = toggleAt(c.text, c.edits, 0)!;
+    expect(d.text).toBe("It is terrible.");
+  });
+  it("reads contexts from the text that goes in the Message box", () => {
+    const { text, applied } = applyEdits("Fix the road.", [{ original: "Fix", replacement: "Please fix", reason: "" }]);
+    const box = `My earlier note.\n\n${text}`;
+    const edits = refreshContexts(box, applied);
+    expect(edits[0].before).toBe("My earlier note.\n\n".slice(-16));
+    expect(toggleEdit(box, edits[0])).toBe("My earlier note.\n\nFix the road.");
   });
   it("leaves $ patterns alone", () => {
     const { text } = applyEdits("costs a lot", [{ original: "a lot", replacement: "$5's worth", reason: "" }]);

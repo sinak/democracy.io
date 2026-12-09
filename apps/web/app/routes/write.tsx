@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { data, Form, Link, redirect, useFetcher, useNavigation } from "react-router";
 import type { Route } from "./+types/write";
 import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelClass } from "~/components/site";
-import { WritingHelp } from "~/components/writing-help";
+import { WritingHelp, type MessageNote } from "~/components/writing-help";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
@@ -251,7 +251,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   // What the person typed. In "Send as written" mode the campaign's own text is shown (and sent) instead.
   const [customSubject, setSubject] = useState(d.campaign?.subject ?? d.topicName ?? "");
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
-  const [applied, setApplied] = useState(false);
+  const [note, setNote] = useState<MessageNote | null>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const unitRef = useRef<HTMLInputElement>(null);
   const unitState = (actionData ?? {}) as { unitError?: string | null; unit?: string; at?: number };
@@ -469,9 +469,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 />
               </label>
 
-              <label className="flex flex-col gap-1.5">
-                <span className="text-[15px] font-semibold text-ink">Message</span>
-                <span className="text-[14px] leading-snug font-normal text-muted">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="message" className="text-[15px] font-semibold text-ink">
+                  Message
+                </label>
+                <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
                   We add "Dear Senator …," for each office, so start with what you want to say.
                   {editable && (
                     <>
@@ -492,24 +494,32 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   readOnly={!editable}
                   onChange={(e) => {
                     setMessage(e.target.value);
-                    setApplied(false);
+                    setNote(null);
                   }}
-                  aria-describedby="msg-count"
+                  aria-describedby="msg-help msg-count"
                   aria-invalid={over || undefined}
                   className={`${inputClass} mt-1 leading-relaxed ${editable ? "" : "bg-sand"}`}
                 />
-                {applied && (
-                  <span role="status" className="text-[14px] font-medium text-[#186032]">
-                    Writing help put this in your message. Read it through and edit anything;{" "}
-                    <a href="#writing-help" className="underline">Writing help</a> lists each change, with undo.
-                  </span>
-                )}
+                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note ? "" : "sr-only"}`}>
+                  {note === "edits" && (
+                    <>
+                      Writing help put this in your message. Read it through and edit anything;{" "}
+                      <a href="#writing-help" className="underline">Writing help</a> lists each change, with undo.
+                    </>
+                  )}
+                  {note === "fuller" && (
+                    <>
+                      This is an AI draft. Check every fact and that it says what you mean.{" "}
+                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your version.
+                    </>
+                  )}
+                </span>
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-[#A3201A]" : "text-muted"}`}>
                   {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
                   {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
                   {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
                 </span>
-              </label>
+              </div>
 
               {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
                 <details className="capitol-faq group rounded-[6px] border border-line bg-[#F9F9FA] px-4 py-2.5">
@@ -628,8 +638,10 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
             </div>
           </Form>
 
-          {editable && (
+          {/* Stays mounted while a campaign letter is shown as written, so its undo list survives. */}
+          {(!d.campaign || d.campaign.allowStories) && (
             <WritingHelp
+              hidden={!editable}
               recipients={recipientsForHelp}
               maxLength={maxLength}
               draft={message}
@@ -638,10 +650,10 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
               addressToken={d.token}
-              onApply={(text, opts) => {
+              onApply={(text, next) => {
                 // Focus stays in Writing help, next to the list of changes; it links back up here.
                 setMessage(text);
-                setApplied(Boolean(opts?.announce));
+                if (next !== undefined) setNote(next);
               }}
             />
           )}

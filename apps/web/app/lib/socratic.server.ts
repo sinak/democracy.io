@@ -243,13 +243,13 @@ export async function fullerDraft(
     [
       "A constituent wrote a short note to their members of Congress and asked for help making it a complete message.",
       "Write that message in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
-      `Write 3 short paragraphs, at most ${maxWords} words. Every sentence must add something new: never restate a point in other words, and write less rather than pad.`,
+      `Write 3 paragraphs of about ${Math.min(100, maxWords - 30)} to ${maxWords} words (a local subject that news doesn't describe can be shorter). Every sentence must add something new: never restate a point in other words.`,
       "Paragraph 1: they live in place (if given) and write as a constituent about the subject, in a sentence or two.",
       "Paragraph 2: their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar).",
       answers.length
         ? "answers holds the questions they were asked and what they answered: read each answer with its question. An answer to a compromise question is a fallback they could accept, not their main request."
         : "",
-      "When the subject is a known federal program, law or national issue, add one or two sentences of general background on what it is or does and who it affects. Add none for a local subject that news doesn't describe.",
+      "When the subject is a known federal program, law or national issue, add two or three sentences of general background: what it is or does, who it affects, and how Congress is involved (laws, funding, oversight). Add none for a local subject that news doesn't describe.",
       "Keep that background factual and uncontroversial, the kind any encyclopedia would state. Never argue for a side, and never say who wins or loses in a contested debate.",
       "Make no claims about any specific local place, facility, project or street unless the note or news describes it: name it, say it matters to them and the people who live near it,",
       "and ask the legislator a concrete question, such as whether any federal decision, funding or permit affects it and what they can do. Never describe or speculate about it.",

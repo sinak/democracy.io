@@ -7,7 +7,7 @@ export function meta({}: Route.MetaArgs) {
   const description =
     "Find and contact your U.S. senators and representative. Every member of Congress by state, with phone numbers, offices and a contact form.";
   return [
-    { title: "Contact your members of Congress by state · democracy.io" },
+    { title: "Contact your members of Congress by state · Democracy.io" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/legislators` },
   ];

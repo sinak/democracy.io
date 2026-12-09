@@ -43,7 +43,7 @@
   }
 }
 
-/* Signature democracy.io vermilion-to-rose wordmark gradient (WCAG AA on white) */
+/* Signature Democracy.io vermilion-to-rose wordmark gradient (WCAG AA on white) */
 .text-grad {
   background: linear-gradient(90deg, #e2421a 0%, #d8215f 100%);
   -webkit-background-clip: text;
@@ -89,7 +89,9 @@
   background: linear-gradient(96deg, #d23c0e 0%, #d4175a 100%);
 }
 
-.capitol-fill:hover {
+/* Only buttons and links darken on hover; bands and step markers that share the fill don't. */
+a.capitol-fill:hover,
+button.capitol-fill:not(:disabled):hover {
   background: linear-gradient(96deg, #b8340b 0%, #b8124c 100%);
 }
 

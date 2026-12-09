@@ -6,7 +6,7 @@ import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 
 export function meta() {
-  return [{ title: "Feedback and errors · democracy.io admin" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Feedback and errors · Democracy.io admin" }, { name: "robots", content: "noindex" }];
 }
 
 async function requireAdmin(request: Request) {
@@ -152,7 +152,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                   {failedOffices(f.context).length > 0 && <p className="mt-1 text-sm text-muted">Offices that rejected the message: {failedOffices(f.context).join(", ")}</p>}
                   {f.summary && <p className="mt-1 text-sm text-muted">Filed as: {f.summary}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {f.reply_email && <a href={`mailto:${encodeURIComponent(f.reply_email)}?subject=${encodeURIComponent("Your democracy.io feedback")}`}>Reply to {f.reply_email}</a>}
+                    {f.reply_email && <a href={`mailto:${encodeURIComponent(f.reply_email)}?subject=${encodeURIComponent("Your Democracy.io feedback")}`}>Reply to {f.reply_email}</a>}
                     <Form method="post" className="flex gap-2">
                       <input type="hidden" name="id" value={f.id} />
                       <button name="intent" value="archive" className={buttonOutline} disabled={busy === f.id}>Archive</button>

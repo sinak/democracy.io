@@ -6,7 +6,7 @@ import { consumeSignInToken, sessionCookie } from "~/lib/auth.server";
 import { Link } from "react-router";
 
 export function meta() {
-  return [{ title: "Signing in · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Signing in · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 // Email scanners pre-fetch links with GET, which would burn a single-use token.
@@ -37,7 +37,7 @@ export default function Verify({ loaderData, actionData }: Route.ComponentProps)
           </>
         ) : (
           <form method="post" className="flex flex-col gap-4">
-            <h1 className="font-display text-4xl font-bold">Sign in to democracy.io</h1>
+            <h1 className="font-display text-4xl font-bold">Sign in to Democracy.io</h1>
             <input type="hidden" name="token" value={loaderData.token} />
             <button className={buttonPrimary}>Continue</button>
           </form>

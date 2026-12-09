@@ -11,7 +11,7 @@ import { safePage, saveFeedback, validateFeedback } from "~/lib/feedback.server"
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
 
 export function meta() {
-  return [{ title: "Report a problem or suggest an idea · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Report a problem or suggest an idea · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 const BIOGUIDE = /^[A-Z]\d{6}$/;
@@ -70,12 +70,12 @@ export async function action({ request }: Route.ActionArgs) {
 const KINDS: Array<{ value: FeedbackKind; label: string; hint: string }> = [
   { value: "problem", label: "Something isn't working", hint: "An error, a page that won't load, a message that didn't send" },
   { value: "idea", label: "I have an idea", hint: "A feature, a change, or something that confused you" },
-  { value: "other", label: "Something else", hint: "Anything else about democracy.io" },
+  { value: "other", label: "Something else", hint: "Anything else about Democracy.io" },
 ];
 
 const PROMPTS: Record<FeedbackKind, { label: string; placeholder: string }> = {
   problem: { label: "What happened?", placeholder: "What were you trying to do, what went wrong, and what did you expect?" },
-  idea: { label: "What's your idea?", placeholder: "What would make democracy.io better for you?" },
+  idea: { label: "What's your idea?", placeholder: "What would make Democracy.io better for you?" },
   other: { label: "Your message", placeholder: "What would you like us to know?" },
 };
 
@@ -112,7 +112,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
     <Page>
       <main className="mx-auto flex max-w-[560px] flex-col gap-6 px-6 pt-14 pb-20">
         <div>
-          <h1 className="font-display text-4xl font-bold">Help us improve democracy.io</h1>
+          <h1 className="font-display text-4xl font-bold">Help us improve Democracy.io</h1>
           <p className="mt-3 text-[17px] text-body">Tell us about a problem or suggest an idea.</p>
         </div>
         {loaderData.offices.length > 0 && (

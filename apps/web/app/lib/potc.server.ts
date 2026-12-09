@@ -132,7 +132,7 @@ export function officeErrors(
     const form = forms.find((f) => f.bioguideId === o.bioguideId);
     if (!form) continue;
     if (!form.supported) {
-      errors.push(`${o.name}'s office can't receive messages through democracy.io yet. Use their own contact form instead.`);
+      errors.push(`${o.name}'s office can't receive messages through Democracy.io yet. Use their own contact form instead.`);
       continue;
     }
     const max = messageMaxLength([form]);

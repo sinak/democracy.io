@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, useRouteLoaderData } from "react-router";
-import { LINKEDIN_URL } from "./from-sina";
+import { Link, NavLink, useLocation, useRouteLoaderData } from "react-router";
 
 export const SITE_URL = "https://democracy.io";
 
@@ -9,7 +8,7 @@ export function Logo() {
     <Link
       to="/"
       className="inline-flex min-h-[44px] items-center font-sans text-[17px] font-bold tracking-[0.16em] uppercase no-underline sm:text-[18px]"
-      aria-label="democracy.io home"
+      aria-label="Democracy.io home"
     >
       <span className="text-grad">DEMOCRACY.IO</span>
     </Link>
@@ -50,10 +49,18 @@ interface RootData {
   user: { signedIn: boolean } | null;
 }
 
-/** Site header. Pass children to replace the main nav (breadcrumbs, step indicator). */
+const navLink = ({ isActive }: { isActive: boolean }) =>
+  `inline-flex min-h-[44px] items-center no-underline hover:text-ink hover:underline ${isActive ? "text-ink underline decoration-2 underline-offset-[6px]" : "text-body"}`;
+
+/**
+ * Site header. The main nav always shows. Children (breadcrumbs) go in a slim row under it.
+ * `minimal` is for the focused write-and-send flow: no nav, and children (the step indicator) sit beside the logo.
+ */
 export function SiteHeader({ children, minimal }: { children?: ReactNode; minimal?: boolean }) {
   const root = useRouteLoaderData("root") as RootData | undefined;
   const signedIn = Boolean(root?.user?.signedIn);
+  // Legislator profiles live at /senator/… and /representative/…, but belong to "Find your legislators".
+  const inLegislators = /^\/(senator|representative)\//.test(useLocation().pathname);
   return (
     <header className="relative z-10 border-b border-line bg-white">
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-center gap-x-3 gap-y-0 px-5 py-1 sm:px-6 md:gap-x-7 md:py-2.5">
@@ -75,19 +82,19 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
           </details>
         )}
         <Logo />
-        {children ? (
-          <div className="order-last w-full min-w-0 border-t border-line/70 text-sm text-muted md:order-none md:w-auto md:flex-1 md:border-t-0">{children}</div>
+        {minimal ? (
+          children && <div className="order-last w-full min-w-0 border-t border-line/70 text-sm text-muted md:order-none md:w-auto md:flex-1 md:border-t-0">{children}</div>
         ) : (
           <nav aria-label="Main" className="hidden flex-1 flex-wrap items-center gap-x-5 text-[15px] font-medium md:flex">
-            <Link to="/campaigns" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+            <NavLink to="/campaigns" className={navLink}>
               Campaigns
-            </Link>
-            <Link to="/topics" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+            </NavLink>
+            <NavLink to="/topics" className={navLink}>
               Topics
-            </Link>
-            <Link to="/legislators" className="inline-flex min-h-[44px] items-center text-body no-underline hover:text-ink hover:underline">
+            </NavLink>
+            <NavLink to="/legislators" className={({ isActive }) => navLink({ isActive: isActive || inLegislators })}>
               Find your legislators
-            </Link>
+            </NavLink>
           </nav>
         )}
         {!minimal && (
@@ -109,6 +116,11 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
           </div>
         )}
       </div>
+      {children && !minimal && (
+        <div className="border-t border-line/70">
+          <div className="mx-auto max-w-[1140px] px-5 text-sm text-muted sm:px-6">{children}</div>
+        </div>
+      )}
     </header>
   );
 }
@@ -118,12 +130,12 @@ export function SiteFooter() {
     <footer className="border-t border-line bg-sand">
       <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 py-10 text-center text-sm text-muted sm:px-6 md:py-12">
         <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-muted uppercase">DEMOCRACY.IO</p>
-        <p className="max-w-[560px] text-[15px] leading-relaxed text-body">
-          democracy.io delivers your message to official congressional inboxes. We never sell your information or add you to a mailing
-          list. Your legislator's office may reply, or add you to its own newsletter.
+        <p className="max-w-[520px] text-[15px] leading-relaxed text-balance text-body">
+          We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own
+          newsletter.
         </p>
         <p className="text-[15px] text-body">
-          Built and run by <a href={LINKEDIN_URL} className="underline">Sina Khanifar</a>.
+          Built and run by <Link to="/about" className="underline">Sina Khanifar</Link>.
         </p>
         <nav aria-label="Footer" className="flex flex-wrap justify-center gap-x-6 gap-y-0 text-[15px]">
           <Link to="/about" className="inline-flex min-h-[44px] items-center underline">About</Link>

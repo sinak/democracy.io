@@ -7,7 +7,7 @@ import { requireUser, safeRedirect } from "~/lib/auth.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
 
 export function meta() {
-  return [{ title: "Choose who sees your profile · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Choose who sees your profile · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -48,7 +48,7 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
       <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-6 pt-14 pb-20">
         <div>
           <h1 className="font-display text-4xl font-bold">You're signed in. One question.</h1>
-          <p className="mt-3 text-lg text-body">Who can see your democracy.io profile? You can change this any time in your account.</p>
+          <p className="mt-3 text-lg text-body">Who can see your Democracy.io profile? You can change this any time in your account.</p>
         </div>
         <Form method="post" className="flex flex-col gap-4">
           <input type="hidden" name="next" value={loaderData.next} />

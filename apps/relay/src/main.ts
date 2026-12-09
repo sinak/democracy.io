@@ -20,5 +20,5 @@ const server = createRelayServer({
 });
 
 server.listen(port, host, () => {
-  console.log(`democracy.io relay listening on ${host}:${port}`);
+  console.log(`Democracy.io relay listening on ${host}:${port}`);
 });

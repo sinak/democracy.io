@@ -11,7 +11,7 @@ import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { redirect } from "react-router";
 
 export function meta() {
-  return [{ title: "Sign in · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Sign in · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -40,10 +40,10 @@ export async function action({ request }: Route.ActionArgs) {
   try {
     await sendEmail({
       to: email,
-      subject: "Your democracy.io sign-in link",
-      text: `Click to sign in to democracy.io:\n\n${link}\n\nThe link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
+      subject: "Your Democracy.io sign-in link",
+      text: `Click to sign in to Democracy.io:\n\n${link}\n\nThe link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes. If you didn't ask for it, you can ignore this email.`,
       html: simpleHtml(
-        [`Click the button to sign in to democracy.io. The link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes.`, "If you didn't ask for it, you can ignore this email."],
+        [`Click the button to sign in to Democracy.io. The link works once and expires in ${SIGN_IN_TTL_MINUTES} minutes.`, "If you didn't ask for it, you can ignore this email."],
         { label: "Sign in", url: link },
       ),
     });

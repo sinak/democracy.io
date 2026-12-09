@@ -19,7 +19,7 @@ import {
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 
 export function meta() {
-  return [{ title: "Start a campaign · democracy.io" }];
+  return [{ title: "Start a campaign · Democracy.io" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

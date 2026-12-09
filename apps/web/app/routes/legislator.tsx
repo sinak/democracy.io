@@ -53,7 +53,7 @@ export function headers({ loaderHeaders }: Route.HeadersArgs) {
 }
 
 export function meta({ loaderData: data }: Route.MetaArgs) {
-  if (!data) return [{ title: "Legislator not found · democracy.io" }];
+  if (!data) return [{ title: "Legislator not found · Democracy.io" }];
   const l = data.legislator;
   const url = SITE_URL + legislatorPath(l);
   return [
@@ -147,7 +147,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
         <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-9">
           <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
-            The fastest way to email {shortTitle(l)} is through the official contact form. democracy.io fills it in for you and
+            The fastest way to email {shortTitle(l)} is through the official contact form. Democracy.io fills it in for you and
             delivers your message to the office's inbox
             {l.chamber === "senate"
               ? `, along with your House representative and ${stateName(l)}'s other senator if you like.`
@@ -174,7 +174,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                   </li>
                 ))}
               </ul>
-              <p className="text-[14px] text-muted">Based on messages sent through democracy.io in the last 30 days.</p>
+              <p className="text-[14px] text-muted">Based on messages sent through Democracy.io in the last 30 days.</p>
             </section>
           )}
 

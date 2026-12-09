@@ -7,7 +7,7 @@ import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
 
 export function meta() {
-  return [{ title: "Your account · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Your account · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

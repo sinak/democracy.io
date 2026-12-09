@@ -5,9 +5,9 @@ import { Page, SITE_URL, buttonOutline } from "~/components/site";
 import { siteUrl } from "~/lib/config.server";
 
 export function meta() {
-  const description = "Connect Claude, ChatGPT or another AI assistant to democracy.io to find your legislators, read campaigns and prepare a message that you confirm by email.";
+  const description = "Connect Claude, ChatGPT or another AI assistant to Democracy.io to find your legislators, read campaigns and prepare a message that you confirm by email.";
   return [
-    { title: "Use democracy.io with your AI assistant" },
+    { title: "Use Democracy.io with your AI assistant" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/assistants` },
   ];
@@ -50,7 +50,7 @@ export default function Assistants({ loaderData }: Route.ComponentProps) {
   return (
     <Page>
       <main className="mx-auto max-w-[760px] px-6 pt-12 pb-20">
-        <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">Use democracy.io with your AI assistant</h1>
+        <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">Use Democracy.io with your AI assistant</h1>
         <p className="mt-3 text-lg text-body">
           If you use Claude, ChatGPT or another assistant that supports MCP connectors, it can look up your legislators, read
           campaigns and help you write. You always send the message yourself.

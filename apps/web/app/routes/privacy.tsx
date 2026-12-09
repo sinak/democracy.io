@@ -2,13 +2,13 @@ import { Link } from "react-router";
 import { ProsePage } from "~/components/prose";
 
 export function meta() {
-  return [{ title: "Privacy policy · democracy.io" }, { name: "description", content: "What democracy.io collects, why, and how to export or delete it." }];
+  return [{ title: "Privacy policy · Democracy.io" }, { name: "description", content: "What Democracy.io collects, why, and how to export or delete it." }];
 }
 
 export default function Privacy() {
   return (
     <ProsePage title="Privacy policy" updated="December 8, 2026">
-      <p>democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
+      <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
       <ul>
@@ -18,7 +18,7 @@ export default function Privacy() {
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
           newsletter. If you're added and don't want it, use the unsubscribe link in their email.
         </li>
-        <li>We never add you to a democracy.io mailing list. We only email you about your own messages, sign-in, and campaign updates you ask for.</li>
+        <li>We never add you to a Democracy.io mailing list. We only email you about your own messages, sign-in, and campaign updates you ask for.</li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>
@@ -46,7 +46,7 @@ export default function Privacy() {
       </ul>
 
       <h2>Campaigns</h2>
-      <p>Organizers never see supporters' names, addresses or emails, unless a supporter ticks the box to receive the organizer's updates, in which case the organizer can email them through democracy.io.</p>
+      <p>Organizers never see supporters' names, addresses or emails, unless a supporter ticks the box to receive the organizer's updates, in which case the organizer can email them through Democracy.io.</p>
 
       <h2>Feedback and error reports</h2>
       <ul>

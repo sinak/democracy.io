@@ -6,7 +6,7 @@ import { requireUser } from "~/lib/auth.server";
 import { activeIssues, approveIssue, isAdmin, mergeIssue, rejectIssue, suggestedIssues } from "~/lib/issues.server";
 
 export function meta() {
-  return [{ title: "Suggested issues · democracy.io admin" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Suggested issues · Democracy.io admin" }, { name: "robots", content: "noindex" }];
 }
 
 async function requireAdmin(request: Request) {

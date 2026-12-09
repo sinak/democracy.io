@@ -15,12 +15,12 @@ export function NoteFromSina() {
           Hi, I'm Sina
         </h2>
         <p>
-          Thanks for writing to Congress. I started democracy.io while I was at EFF, and I still build and run it
-          myself.
+          Thanks for writing to Congress. I built Democracy.io while I was working at EFF, and I run it as a side project
+          today.
         </p>
         <p>
           When I'm not working on this, I'm CEO at <a href={WAVEFORM_URL}>Waveform</a>. And if you're curious how your message gets
-          delivered, there's more <Link to="/about">about democracy.io</Link>.
+          delivered, there's more <Link to="/about">about Democracy.io</Link>.
         </p>
         <p className="text-ink">Sina</p>
       </div>

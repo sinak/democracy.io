@@ -24,10 +24,10 @@ export function headers({ loaderHeaders }: Route.HeadersArgs) {
 }
 
 export function meta({ loaderData: data }: Route.MetaArgs) {
-  if (!data) return [{ title: "State not found · democracy.io" }];
+  if (!data) return [{ title: "State not found · Democracy.io" }];
   const { state } = data;
   return [
-    { title: `Contact ${state.name}'s members of Congress · democracy.io` },
+    { title: `Contact ${state.name}'s members of Congress · Democracy.io` },
     {
       name: "description",
       content: state.delegateOnly

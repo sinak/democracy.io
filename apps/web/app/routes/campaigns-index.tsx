@@ -7,7 +7,7 @@ import { CampaignCard } from "~/components/campaign-card";
 
 export function meta() {
   return [
-    { title: "Campaigns · democracy.io" },
+    { title: "Campaigns · Democracy.io" },
     { name: "description", content: "Join a campaign: start from a letter someone else wrote, add why it matters to you, and send it to your own legislators." },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/campaigns` },
   ];

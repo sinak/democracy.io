@@ -21,7 +21,7 @@ import {
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 
 export function meta() {
-  return [{ title: "Edit campaign · democracy.io" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Edit campaign · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
 async function loadOwned(request: Request, slug: string) {

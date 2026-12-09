@@ -92,7 +92,7 @@ export async function researchTopic(
       "content-type": "application/json",
       authorization: `Bearer ${cfg.apiKey}`,
       "HTTP-Referer": "https://democracy.io",
-      "X-Title": "democracy.io",
+      "X-Title": "Democracy.io",
     },
     body: JSON.stringify({
       model,

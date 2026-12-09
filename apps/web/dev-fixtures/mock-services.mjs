@@ -129,6 +129,11 @@ createServer(async (req, res) => {
     } else if (system.includes("tighten")) {
       const first = String(user.message).split(/(?<=[.!?])\s/)[0];
       content = { edits: [{ original: first, replacement: first.replace(/really |very /gi, ""), reason: "Shorter and more direct" }] };
+    } else if (system.includes("complete message")) {
+      const where = user.place ? `I live in ${user.place}, and I'm writing to you as a constituent.` : "I'm writing to you as a constituent.";
+      content = {
+        message: `${where} ${user.note}\n\nThis matters to me and to the people who live here, and I want to know that my voice is heard on it.\n\nPlease tell me where you stand and what you plan to do about it. Thank you for reading my message and for your work for our state.`,
+      };
     } else if (system.includes("moderate")) {
       content = /block-me/i.test(user.text) ? { verdict: "block", categories: ["spam"], reason: "This looks like spam." } : { verdict: "approve", categories: [], reason: "" };
     } else if (system.includes("classify")) {

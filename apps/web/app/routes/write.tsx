@@ -475,7 +475,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   </summary>
                   <p className="mt-2 text-[14px] leading-relaxed text-muted">
                     Each office asks which topic your message is about. As you write, an AI model reads your message to suggest one; you can change it.
-                    Your name and address aren't sent to it.
+                    Your name and street address aren't sent to it.
                   </p>
                   <div className="mt-3 flex flex-col gap-3">
                     {d.offices
@@ -585,10 +585,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
               addressToken={d.token}
-              onApply={(text) => {
+              onApply={(text, opts) => {
                 // On a campaign, the person's story goes above the campaign letter rather than replacing it.
                 setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
                 setApplied(true);
+                if (opts?.scroll === false) return;
                 messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
                 messageRef.current?.focus({ preventScroll: true });
               }}

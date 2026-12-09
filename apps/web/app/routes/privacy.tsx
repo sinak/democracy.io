@@ -35,8 +35,10 @@ export default function Privacy() {
 
       <h2>AI features</h2>
       <p>
-        Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you type or dictate into
-        "Find your words" is used only to answer you and is not stored by us. We ask providers not to train on this data.
+        Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you write or dictate in "Find
+        your words" (or your draft, if you ask for suggestions on it) is sent with the names of the legislators you're writing to. It is
+        used only to answer you and is not stored by us. To write a fuller version of a short message, "Find your words" also sends your
+        city and state (never your street). We ask providers not to train on this data.
       </p>
       <p>
         Voice notes are recorded in your browser and sent to us a phrase at a time while you talk. We pass the audio straight to a

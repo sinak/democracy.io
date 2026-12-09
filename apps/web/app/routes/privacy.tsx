@@ -7,11 +7,15 @@ export function meta() {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 8, 2026">
+    <ProsePage title="Privacy policy" updated="December 9, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
       <ul>
+        <li>
+          As you type your street address, what you've typed so far is sent to Mapbox to suggest matching addresses. Your IP address
+          isn't sent with it, and Mapbox isn't allowed to store the results.
+        </li>
         <li>Your address is checked with Smarty, an address verification service, to find your congressional district.</li>
         <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>
         <li>

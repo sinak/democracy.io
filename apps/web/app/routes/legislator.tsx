@@ -5,6 +5,7 @@ import { legislatorPath, legislatorPhotoUrl, officesFor, stateByCode } from "@di
 import type { Route } from "./+types/legislator";
 import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
+import { StreetAddressField } from "~/components/street-address-field";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { activeCampaignsInState, topTopicsFor } from "~/lib/seo-queries.server";
 import { legislatorDays } from "~/lib/send-counts.server";
@@ -274,10 +275,10 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
         </main>
 
         <aside
-          className="order-first flex min-w-0 flex-[1_1_370px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
+          className="order-first flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
           aria-labelledby="write-h"
         >
-          <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
+          <div className="capitol-bar h-[4px] w-full rounded-t-[7px]" aria-hidden="true" />
           <div className="flex flex-col gap-4 p-5 sm:p-7">
             <div>
               <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
@@ -291,10 +292,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </div>
             <Form method="post" action="/?index" className="flex flex-col gap-3.5">
               <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
-              <label className={labelClass}>
-                Street address
-                <input name="street" required autoComplete="street-address" placeholder="123 Main St" className={inputClass} />
-              </label>
+              <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
               <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.6fr_1fr]">
                 <label className={labelClass}>
                   City
@@ -311,7 +309,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </Form>
           </div>
           {l.contactUrl && (
-            <div className="border-t border-line bg-[#F9F9FA] px-5 py-3.5 text-[14px] text-muted sm:px-7">
+            <div className="rounded-b-[7px] border-t border-line bg-[#F9F9FA] px-5 py-3.5 text-[14px] text-muted sm:px-7">
               Prefer to go direct? Use {pronoun}{" "}
               <a href={l.contactUrl} rel="noopener" className="font-medium underline">
                 official contact form

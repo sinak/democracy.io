@@ -9,3 +9,13 @@ export const MAX_MESSAGE = 10_000;
 export const FEEDBACK_KINDS = ["problem", "idea", "other"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 export const MAX_FEEDBACK = 4000;
+
+/** One street address suggestion for the address forms (see address-suggest.server.ts). */
+export interface AddressSuggestion {
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  /** The whole address on one line, as shown in the list. */
+  label: string;
+}

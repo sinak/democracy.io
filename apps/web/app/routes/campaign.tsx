@@ -2,6 +2,7 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
+import { StreetAddressField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp } from "~/lib/crypto.server";
@@ -238,7 +239,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                     {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
                   </div>
                 )}
-                <label className={labelClass}>Street address<input name="street" required autoComplete="street-address" className={inputClass} /></label>
+                <StreetAddressField className={labelClass} inputClassName={inputClass} />
                 <div className="flex flex-wrap gap-3">
                   <label className={`${labelClass} flex-[2_1_150px]`}>City<input name="city" autoComplete="address-level2" className={inputClass} /></label>
                   <label className={`${labelClass} flex-[1_1_90px]`}>ZIP<input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} /></label>

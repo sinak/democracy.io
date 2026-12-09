@@ -1,15 +1,10 @@
 import { useRef, useState } from "react";
+import { applyEdits, locate, toggleEdit as toggledText, type AppliedEdit, type Edit } from "~/lib/applied-edits";
 import { Link } from "react-router";
 import { appendPhrase } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
-
-interface Edit {
-  original: string;
-  replacement: string;
-  reason: string;
-}
 
 type Tab = "words" | "ai";
 
@@ -25,10 +20,9 @@ export function WritingHelp(props: {
   /** The write page's signed address token: for voice notes, and the server reads only its city and state for the fuller version of a short note. */
   addressToken: string;
   /**
-   * Puts text into the Message box. raw: exactly this text (an undo); otherwise, on a campaign,
-   * it goes above the campaign letter. scroll: false keeps the page where it is.
+   * Puts exactly this text into the Message box. announce: show the "added to your message" note.
    */
-  onApply: (text: string, opts?: { scroll?: boolean; raw?: boolean }) => void;
+  onApply: (text: string, opts?: { announce?: boolean }) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
   return (
@@ -65,8 +59,12 @@ export function WritingHelp(props: {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="p-5 sm:p-6">
-        {tab === "words" ? <FindYourWords {...props} /> : <OwnAi {...props} />}
+      {/* Both panels stay mounted, so switching tabs keeps the undo list and "Back to my version". */}
+      <div role="tabpanel" id="panel-words" aria-labelledby="tab-words" hidden={tab !== "words"} className="p-5 sm:p-6">
+        <FindYourWords {...props} />
+      </div>
+      <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"} className="p-5 sm:p-6">
+        <OwnAi {...props} />
       </div>
     </aside>
   );
@@ -115,10 +113,15 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [vent, setVent] = useState("");
   const [questions, setQuestions] = useState<string[]>([]);
   const [answers, setAnswers] = useState<string[]>([]);
-  // The person's own version, with our edits in it, and what the Message box held before we touched it.
+  // The person's own version (saved while the fuller one is in the Message box), and what the
+  // Message box held before we touched it.
   const [text, setText] = useState("");
   const [before, setBefore] = useState("");
-  const [edits, setEdits] = useState<Array<Edit & { undone: boolean }>>([]);
+  const [edits, setEdits] = useState<AppliedEdit[]>([]);
+  const [status, setStatus] = useState("");
+  // The Message box as it is now, for code that runs after an await.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
@@ -149,30 +152,29 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   async function tighten(fromDraft: boolean) {
     setBusy(true);
     setError(null);
+    const started = draft;
+    // On a campaign, a new story goes above the letter, so it gets the room the letter leaves.
+    const room = campaignLetter && !fromDraft ? Math.max(200, maxLength - campaignLetter.length - 2) : maxLength;
     const body = {
       draft: fromDraft ? draft : "",
       vent,
       answers: fromDraft ? [] : questions.map((q, i) => ({ question: q, answer: answers[i] ?? "" })),
       recipients,
-      maxLength,
+      maxLength: room,
       topicId: fromDraft ? null : topicId,
       topicSlug,
     };
     const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean; news?: NewsBrief | null }>({ step: "tighten", ...body }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
-    // Make the edits right away; each one stays listed with an Undo.
-    let edited = r.draft;
-    const made: Edit[] = [];
-    for (const e of r.edits) {
-      if (!edited.includes(e.original)) continue;
-      edited = edited.replace(e.original, e.replacement);
-      made.push(e);
-    }
-    setBefore(draft);
-    setText(edited);
-    setEdits(made.map((e) => ({ ...e, undone: false })));
-    onApply(edited);
+    // They typed in the Message box while we worked: don't overwrite it.
+    if (draftRef.current !== started) return setError("Your message changed while we were working. Try again when you're ready.");
+    const { text: edited, applied } = applyEdits(r.draft, r.edits);
+    // A new story goes above whatever is in the Message box on a campaign (the letter); otherwise it replaces it.
+    const next = fromDraft ? edited : campaignLetter && started.trim() ? `${edited.trim()}\n\n${started.trim()}` : edited;
+    setBefore(started);
+    setEdits(applied);
+    if (next !== started) onApply(next, { announce: true });
     if (r.news) setNews(r.news);
     setFuller(null);
     setView("own");
@@ -180,7 +182,14 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const offer = Boolean(r.thin) && !r.aiOff && !campaignLetter;
     fullerBody.current = offer ? { ...body, draft: r.draft } : null;
     setFullerState(offer ? "offer" : "none");
-    if (r.error) setError(r.error);
+    setStatus(
+      fromDraft && !applied.length
+        ? "No changes needed. It reads well as it is."
+        : applied.length
+          ? `Done. Your message is in the Message box with ${applied.length === 1 ? "1 change" : `${applied.length} changes`} to make it clearer, listed below.`
+          : "Done. Your message is in the Message box.",
+    );
+    if (r.error) setError("Suggestions aren't available right now, so your words went in as you wrote them.");
     else if (r.aiOff) setError("Suggestions are off on this server, so your words went in as you wrote them.");
     setStage("edits");
   }
@@ -190,41 +199,58 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     if (!fullerBody.current) return;
     const id = ++fullerRequest.current;
     setFullerState("loading");
-    const f = await post<{ fuller: string | null }>({ step: "fuller", ...fullerBody.current, address: addressToken ?? null }).catch(() => null);
+    // Built from the Message box as it is now, so corrections made since count.
+    const current = draftRef.current;
+    const f = await post<{ fuller: string | null }>({
+      step: "fuller",
+      ...fullerBody.current,
+      draft: current.trim() || (fullerBody.current.draft as string),
+      recipients,
+      maxLength,
+      address: addressToken ?? null,
+    }).catch(() => null);
     if (id !== fullerRequest.current) return; // Started over meanwhile.
     if (f?.fuller) {
       setFuller(f.fuller);
       setFullerState("ready");
-      switchTo("fuller", f.fuller);
+      // Save their version as it is right now, after any typing during the wait.
+      setText(draftRef.current);
+      onApply(f.fuller);
+      setView("fuller");
+      setStatus("The fuller version is in your Message box. It's an AI draft: check every fact and that it says what you mean.");
     } else setFullerState("failed");
   }
 
   /** Swaps the Message box between their version and the fuller one, keeping edits made to either. */
-  function switchTo(next: "own" | "fuller", fullerText = fuller) {
-    if (next === "fuller" && fullerText !== null) {
-      setText(draft);
-      onApply(fullerText, { raw: true, scroll: false });
+  function switchTo(next: "own" | "fuller") {
+    if (next === "fuller" && fuller !== null) {
+      setText(draftRef.current);
+      onApply(fuller);
+      setStatus("The fuller version is in your Message box. It's an AI draft: check every fact and that it says what you mean.");
     } else if (next === "own") {
-      setFuller(draft);
-      onApply(text, { raw: true, scroll: false });
+      setFuller(draftRef.current);
+      onApply(text);
+      setStatus("Your version is back in the Message box.");
     }
     setView(next);
   }
 
-  /** Undoes (or redoes) one edit in the Message box as it is now, so their own changes survive. */
-  function toggleEdit(i: number) {
+  /** Undoes (or redoes) one edit at its own spot in the Message box, so the person's typing survives. */
+  function toggle(i: number) {
     const e = edits[i];
-    const [from, to] = e.undone ? [e.original, e.replacement] : [e.replacement, e.original];
-    if (!draft.includes(from)) return;
-    const next = draft.replace(from, to);
-    setText(next);
-    onApply(next, { raw: true, scroll: false });
+    const next = toggledText(draftRef.current, e);
+    if (next === null) return;
+    onApply(next);
     setEdits((all) => all.map((x, j) => (j === i ? { ...x, undone: !x.undone } : x)));
+    setStatus(e.undone ? `Redone: “${e.replacement || "(removed)"}”.` : `Undone: “${e.original}” is back.`);
   }
 
-  function startOver() {
+  /** Resets the helper. Leaves the Message box alone unless restore is set. */
+  function startOver(restore = false) {
+    if (restore) onApply(before);
     fullerRequest.current++;
     setError(null);
+    setStatus("");
     setNews(null);
     setTopicId(null);
     setFuller(null);
@@ -236,36 +262,49 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
 
   if (stage === "edits") {
     const showingFuller = view === "fuller" && fuller !== null;
-    const live = edits.filter((e) => !e.undone).length;
+    const reviewLink = (
+      <a href="#message" className="font-medium underline lg:hidden">
+        Review your message
+      </a>
+    );
     return (
       <div className="flex flex-col gap-3.5">
         <p role="status" className="text-[15px] leading-relaxed text-body">
-          {showingFuller
-            ? "The fuller version is in your Message box. It's an AI draft: check every fact and that it says what you mean, and change anything that doesn't sound like you."
-            : edits.length
-              ? `Your message is in the Message box, with ${live === 1 ? "1 change" : `${live} changes`} to make it clearer. Edit it there as much as you like.`
-              : "Your message is in the Message box. Edit it there as much as you like."}
+          {status} {reviewLink}
         </p>
-        {error && <p role="status" className="text-sm text-muted">{error}</p>}
+        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         {!showingFuller && edits.length > 0 && (
           <section aria-labelledby="changes-h" className="flex flex-col gap-2">
             <h3 id="changes-h" className="text-sm font-semibold text-ink">What we changed</h3>
             <ul className="flex flex-col gap-2">
               {edits.map((e, i) => {
-                const canToggle = draft.includes(e.undone ? e.original : e.replacement);
+                const found = locate(draft, e) >= 0;
+                const shown = e.replacement || "(removed)";
                 return (
-                  <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.undone ? "opacity-70" : ""}`}>
-                    <p>
-                      <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span>{" "}
-                      <ins className={`no-underline ${e.undone ? "text-muted line-through" : "text-[#1F6B3A]"}`}>{e.replacement}</ins>
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                      {e.reason && <p className="text-[13px] text-muted">{e.reason}</p>}
-                      {canToggle && (
-                        <button type="button" onClick={() => toggleEdit(i)} className="min-h-[32px] cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium text-link underline">
+                  <li key={i} className="rounded-lg border border-line bg-white p-3 text-sm">
+                    {e.undone ? (
+                      <p>
+                        <span className="text-body">{e.original}</span> <span className="text-[13px] text-muted">(kept your wording)</span>
+                      </p>
+                    ) : (
+                      <p>
+                        <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span>{" "}
+                        <ins className="text-[#1F6B3A] no-underline">{shown}</ins>
+                      </p>
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
+                      {e.reason && !e.undone && <p className="text-[13px] text-muted">{e.reason}</p>}
+                      {found ? (
+                        <button
+                          type="button"
+                          onClick={() => toggle(i)}
+                          aria-label={e.undone ? `Redo: change “${e.original}” to “${shown}”` : `Undo: change “${shown}” back to “${e.original}”`}
+                          className="-my-1.5 ml-auto min-h-[44px] cursor-pointer border-0 bg-transparent px-2 text-[13.5px] font-medium text-link underline"
+                        >
                           {e.undone ? "Redo" : "Undo"}
-                          <span className="sr-only"> this change</span>
                         </button>
+                      ) : (
+                        <p className="ml-auto text-[13px] text-muted">Edited by you</p>
                       )}
                     </div>
                   </li>
@@ -278,7 +317,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
             <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Your message is short. Want a fuller version?</h3>
             <p className="text-[13.5px] leading-normal text-muted">
-              AI can draft one from your words, your city and state, and general background on the issue. You can switch back any time.
+              AI can draft one from your message, your city and state, and general background on the issue. You can switch back any time.
             </p>
             <div>
               <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} disabled={fullerState === "loading"} onClick={writeFuller}>
@@ -299,17 +338,16 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         )}
         {news && <NewsBox news={news} />}
         <div className="flex flex-wrap gap-2 border-t border-line pt-3.5">
-          <button
-            type="button"
-            className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
-            onClick={() => {
-              onApply(before, { raw: true, scroll: false });
-              startOver();
-            }}
-          >
-            Undo all and start over
+          <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={() => startOver()}>
+            Start over
           </button>
+          {before.trim() && before !== draft && (
+            <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={() => startOver(true)}>
+              Restore my earlier message
+            </button>
+          )}
         </div>
+        {before.trim() && before !== draft && <p className="-mt-1.5 text-[13px] text-muted">Restoring also removes anything you've typed since.</p>}
       </div>
     );
   }

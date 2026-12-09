@@ -61,7 +61,7 @@ export async function action({ request }: Route.ActionArgs) {
         const edits = await tightenSuggestions(llm, { draft, recipients, maxLength, news });
         return Response.json({ draft, edits, thin, news: publicBrief(brief) }, { headers });
       } catch {
-        return Response.json({ draft, edits: [], thin, news: publicBrief(brief), error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
+        return Response.json({ draft, edits: [], thin, news: publicBrief(brief), error: "Suggestions aren't available right now." }, { headers });
       }
     }
     if (!llm.apiKey || !canOfferFuller(draft, maxLength)) return Response.json({ fuller: null }, { headers });

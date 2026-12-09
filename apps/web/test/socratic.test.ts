@@ -104,3 +104,32 @@ describe("Find your words", () => {
     expect(out).toBe(fuller);
   });
 });
+
+import { applyEdits, toggleEdit } from "../app/lib/applied-edits";
+
+describe("edits made directly, with undo", () => {
+  const edits = [
+    { original: "please take action", replacement: "please act", reason: "" },
+    { original: " really", replacement: "", reason: "" },
+  ];
+  it("makes the edits and undoes the right one, even when the wording repeats", () => {
+    const { text, applied } = applyEdits("I ask you, please act. It is really bad, so please take action.", edits);
+    expect(text).toBe("I ask you, please act. It is bad, so please act.");
+    const undone = toggleEdit(text, applied[0])!;
+    expect(undone).toBe("I ask you, please act. It is bad, so please take action.");
+    // A deletion can be undone at its own spot, not at the start.
+    expect(toggleEdit(text, applied[1])).toBe("I ask you, please act. It is really bad, so please act.");
+    // Redo after the person typed elsewhere.
+    const typed = `${undone} Thanks.`;
+    expect(toggleEdit(typed, { ...applied[0], undone: true })).toBe("I ask you, please act. It is bad, so please act. Thanks.");
+  });
+  it("gives up rather than guess when the spot is gone", () => {
+    const { applied } = applyEdits("so please take action", edits);
+    expect(toggleEdit("please act, please act", applied[0])).toBeNull();
+    expect(toggleEdit("something else entirely", applied[0])).toBeNull();
+  });
+  it("leaves $ patterns alone", () => {
+    const { text } = applyEdits("costs a lot", [{ original: "a lot", replacement: "$5's worth", reason: "" }]);
+    expect(text).toBe("costs $5's worth");
+  });
+});

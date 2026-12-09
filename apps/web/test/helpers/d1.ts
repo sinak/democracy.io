@@ -20,6 +20,8 @@ export async function freshDb(): Promise<{ db: D1Database; dispose: () => Promis
   const proxy = await getPlatformProxy<{ DB: D1Database }>({
     configPath: join(import.meta.dirname, "..", "..", "wrangler.jsonc"),
     persist: false,
+    // The AI binding (voice notes) is remote-only; tests never call it.
+    remoteBindings: false,
   });
   const db = proxy.env.DB;
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {

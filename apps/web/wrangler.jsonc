@@ -26,6 +26,8 @@
 		"consumers": [{ "queue": "democracy-io-delivery", "max_batch_size": 5, "max_retries": 10, "dead_letter_queue": "democracy-io-delivery-dlq" }]
 	},
 	"send_email": [{ "name": "EMAIL" }],
+	// Workers AI: Whisper turns voice notes into text (app/lib/transcribe.server.ts).
+	"ai": { "binding": "AI" },
 	"triggers": { "crons": ["17 * * * *", "0 14 * * 1"] },
 	"env": {
 		"staging": {
@@ -46,6 +48,7 @@
 				"consumers": [{ "queue": "democracy-io-delivery-staging", "max_batch_size": 5, "max_retries": 10 }]
 			},
 			"send_email": [{ "name": "EMAIL" }],
+			"ai": { "binding": "AI" },
 			"triggers": { "crons": ["17 * * * *"] }
 		}
 	},

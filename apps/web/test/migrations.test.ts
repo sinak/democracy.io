@@ -26,6 +26,8 @@ beforeAll(async () => {
   const proxy = await getPlatformProxy<{ DB: D1Database }>({
     configPath: join(import.meta.dirname, "..", "wrangler.jsonc"),
     persist: false,
+    // The AI binding (voice notes) is remote-only; tests never call it.
+    remoteBindings: false,
   });
   db = proxy.env.DB;
   dispose = proxy.dispose;

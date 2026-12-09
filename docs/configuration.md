@@ -30,6 +30,8 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `OPENROUTER_STRONG_MODEL` | `anthropic/claude-sonnet-5.5` | Moderation appeals. |
 | `CAMPAIGN_TAG` | `democracy.io` | Tag sent to Phantom on non-campaign messages. |
 | `ADDRESS_SUGGEST_MONTHLY_LIMIT` | `100000` | Address suggestion lookups per calendar month (UTC), site-wide. Once reached, the street field is plain text until the 1st. Bounds a traffic spike's HERE bill (about $58 at the default). |
+| `TRANSCRIBE_MONTHLY_LIMIT` | `300000` | Voice-note phrases per calendar month (UTC), site-wide. Once reached, voice notes pause until the 1st. Whisper costs about $0.0005 a minute, so the default bounds the bill at a few dollars. |
+| `TRANSCRIBE_DEV_URL` | unset | Local dev only: the transcription stand-in in `dev-fixtures/mock-services.mjs` (`http://localhost:8799/transcribe`). Used instead of the `AI` binding when set. |
 | `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
 | `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
 
@@ -38,6 +40,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 - `DB`: D1. Apply migrations with `npx wrangler d1 migrations apply DB --remote` (add `--env staging`).
 - `DELIVERY_QUEUE`: Cloudflare Queue `democracy-io-delivery` with a dead-letter queue. Holds deliveries while the relay is down.
 - `EMAIL`: Cloudflare Email Sending, for sign-in links, message copies, MCP confirmations and the digest.
+- `AI`: Workers AI. Voice notes on the write page send each spoken phrase (a 16 kHz WAV, under 30 seconds) to `/api/transcribe`, which runs `@cf/openai/whisper-large-v3-turbo`. Nothing is stored. The binding is remote-only, so local dev and tests leave remote bindings off (`REMOTE_BINDINGS=1 npm run dev` to try the real one after `wrangler login`).
 - Crons: hourly (cleanup, moderating public letters, tagging messages with specific issues) and Mondays 14:00 UTC (weekly digest; production only).
 
 ## Public endpoints worth knowing

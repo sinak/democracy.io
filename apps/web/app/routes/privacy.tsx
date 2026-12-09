@@ -39,8 +39,9 @@ export default function Privacy() {
         "Find your words" are used only to answer you and are not stored by us. We ask providers not to train on this data.
       </p>
       <p>
-        Voice notes use your browser's built-in speech recognition. Your browser may send the audio to its maker's speech service (Google
-        for Chrome, Apple for Safari) to turn it into text. The audio never reaches our servers; only the resulting text does, as above.
+        Voice notes are recorded in your browser and sent to us a phrase at a time. We pass the audio straight to a speech-to-text
+        model (Whisper) running on Cloudflare Workers AI, which doesn't keep it, and send the words back to your page. We don't store or
+        log the audio or the words.
       </p>
       <p>
         To show what's happening in Congress on a topic, we research recent news with an AI model and a web search provider (Exa, through

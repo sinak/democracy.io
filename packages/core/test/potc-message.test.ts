@@ -55,6 +55,14 @@ describe('makePOTCMessage', () => {
     });
   });
 
+  it('includes the apartment or suite in the street line', () => {
+    const m = message();
+    m.canonicalAddress.components = { ...m.canonicalAddress.components, secondaryDesignator: 'Apt', secondaryNumber: '4B' };
+    expect(makePOTCMessage(m, null, 'democracy.io').fields.$ADDRESS_STREET).toBe('100 N Main W St Apt 4B');
+    m.canonicalAddress.components = { ...m.canonicalAddress.components, secondaryDesignator: undefined };
+    expect(makePOTCMessage(m, null, 'democracy.io').fields.$ADDRESS_STREET).toBe('100 N Main W St #4B');
+  });
+
   it('leaves out ZIP+4 and missing parts instead of sending empty values', () => {
     const m = message();
     m.canonicalAddress.components = { primaryNumber: '5', streetName: 'Elm', zipcode: '20500', cityName: 'Washington', stateAbbreviation: 'DC' };

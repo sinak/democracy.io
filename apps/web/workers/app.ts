@@ -14,7 +14,8 @@ type WorkerEnv = Env & { RELAY_URL?: string; RELAY_SECRET?: string };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
+  // Only the origin, even to ourselves: paths like /sent?r=… carry signed receipts that mustn't reach request logs.
+  "Referrer-Policy": "strict-origin",
   "X-Frame-Options": "DENY",
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
 };

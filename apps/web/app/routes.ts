@@ -35,6 +35,7 @@ export default [
   route("about", "routes/about.tsx"),
   // Feedback and error tracking
   route("feedback", "routes/feedback.tsx"),
+  route("api/feedback", "routes/api.feedback.ts"),
   route("api/errors", "routes/api.errors.ts"),
   route("terms", "routes/terms.tsx"),
   // SEO pages

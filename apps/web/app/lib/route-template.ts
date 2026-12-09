@@ -1,0 +1,33 @@
+// Paths as route templates, for feedback reports: /u/jane-doe becomes
+// /u/[handle] and /c/my-draft/edit becomes /c/[campaign]/edit, so a report
+// never names a person, a private draft or a token. Only routes this site has
+// are kept; anything else (a mistyped address, a 404) becomes [other]. Used in
+// the browser (feedback-context.ts) and again on the server (feedback.server.ts).
+
+// Pages whose path holds nothing private: kept as they are.
+const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|confirm|topics|legislators|legislators\/[a-z]{2}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors|feedback)|mcp)$/;
+
+// Pages whose path names a person, a campaign (maybe a private draft) or a token.
+const DYNAMIC: Array<[RegExp, string]> = [
+  [/^\/u\/[^/]+$/, "/u/[handle]"],
+  [/^\/c\/[^/]+$/, "/c/[campaign]"],
+  [/^\/c\/[^/]+\/edit$/, "/c/[campaign]/edit"],
+  [/^\/auth\/verify(?:\/.*)?$/, "/auth/verify"],
+  // Public pages, but a mistyped or made-up slug could hold anything (a 404 still lands here).
+  [/^\/topics\/[^/]+$/, "/topics/[topic]"],
+  [/^\/senator\/[^/]+$/, "/senator/[name]"],
+  [/^\/representative\/[^/]+$/, "/representative/[name]"],
+];
+
+export function routeTemplate(path: string): string {
+  let p = String(path ?? "").split(/[?#]/)[0].replace(/\/{2,}/g, "/");
+  if (p.length > 1) p = p.replace(/\/$/, "");
+  // React Router matches routes in any case; data requests add ".data".
+  const data = p.endsWith(".data") ? ".data" : "";
+  if (data) p = p.slice(0, -5) || "/";
+  if (p === "/_root") return `/${data}`;
+  const lower = p.toLowerCase();
+  if (PUBLIC.test(p) || PUBLIC.test(lower)) return (PUBLIC.test(p) ? p : lower) + data;
+  for (const [re, to] of DYNAMIC) if (re.test(lower)) return to + data;
+  return "[other]";
+}

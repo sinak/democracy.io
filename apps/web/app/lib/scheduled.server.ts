@@ -3,7 +3,7 @@
 // the weekly moderation digest (Mondays 14:00 UTC).
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
 import { tagSpecificIssues } from "./issues.server";
-import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
+import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
 import { recordError } from "./feedback.server";
 import { getLegislatorData } from "./legislators.server";
 import { refreshTopicBriefs } from "./news.server";
@@ -23,6 +23,7 @@ interface CronEnv {
   TRIAGE_GITHUB_TOKEN?: string;
   TRIAGE_REPO?: string;
   SITE_URL?: string;
+  IP_SALT?: string;
   OPENROUTER_RESEARCH_MODEL?: string;
 }
 
@@ -89,6 +90,22 @@ export async function runTriage(env: CronEnv) {
             return l ? `${l.chamber === "senate" ? "Sen." : "Rep."} ${l.firstName} ${l.lastName}` : id;
           },
         });
+      },
+    ],
+    [
+      "emailFixedReports",
+      async () => {
+        const email = env.EMAIL;
+        if (!email || !env.SITE_URL) return;
+        const r = await emailFixedReports(env.DB, gh, {
+          buildCommits: (typeof __BUILD_COMMITS__ === "string" ? __BUILD_COMMITS__ : "").split(" ").filter(Boolean),
+          siteUrl: env.SITE_URL,
+          keySalt: env.IP_SALT,
+          send: (m) => email.send({ ...m, from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>") }),
+        });
+        // One failure doesn't stop the rest; each is recorded (without addresses).
+        if (r.errors.length) throw new Error(r.errors.join("; ").slice(0, 500));
+        return r;
       },
     ],
   ];

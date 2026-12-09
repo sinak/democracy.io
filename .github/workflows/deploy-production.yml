@@ -47,6 +47,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          # Full history: the build lists recent commits so "it's fixed" emails know which fixes are live (vite.config.ts).
+          fetch-depth: 0
 
       - name: Refuse to deploy the legacy app
         run: |

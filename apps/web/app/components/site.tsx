@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { openFeedback } from "~/lib/feedback-context";
 import { Link, NavLink, useLocation, useRouteLoaderData } from "react-router";
 
 export const SITE_URL = "https://democracy.io";
@@ -128,7 +129,8 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
 export function SiteFooter() {
   return (
     <footer className="border-t border-line bg-sand">
-      <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 py-10 text-center text-sm text-muted sm:px-6 md:py-12">
+      {/* Extra room at the bottom, so the floating Feedback button never covers a footer link. */}
+      <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 pt-10 pb-20 text-center text-sm text-muted sm:px-6 md:pt-12">
         <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-muted uppercase">DEMOCRACY.IO</p>
         <p className="max-w-[520px] text-[15px] leading-relaxed text-balance text-body">
           We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own
@@ -141,7 +143,17 @@ export function SiteFooter() {
           <Link to="/about" className="inline-flex min-h-[44px] items-center underline">About</Link>
           <Link to="/legislators" className="inline-flex min-h-[44px] items-center underline">Find your legislators</Link>
           <Link to="/assistants" className="inline-flex min-h-[44px] items-center underline">Use with your AI assistant</Link>
-          <Link to="/feedback" className="inline-flex min-h-[44px] items-center underline">Report a problem or suggest an idea</Link>
+          <Link
+            to="/feedback"
+            className="inline-flex min-h-[44px] items-center underline"
+            onClick={(e) => {
+              // With JavaScript running, the Feedback panel opens in place; without it, the full page.
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              if (openFeedback()) e.preventDefault();
+            }}
+          >
+            Report a problem or suggest an idea
+          </Link>
           <Link to="/privacy" className="inline-flex min-h-[44px] items-center underline">Privacy</Link>
           <Link to="/terms" className="inline-flex min-h-[44px] items-center underline">Terms</Link>
           <a href="https://github.com/sinak/democracy.io" className="inline-flex min-h-[44px] items-center underline">Code on GitHub</a>

@@ -14,6 +14,8 @@ export interface Issue {
   body: string | null;
   state: "open" | "closed";
   closed_at: string | null;
+  /** Why it was closed: "completed" (fixed or done), "not_planned" (won't fix, duplicate) or null. */
+  state_reason?: "completed" | "not_planned" | "reopened" | null;
   labels: Array<{ name: string }>;
 }
 
@@ -72,4 +74,15 @@ export async function setIssueState(cfg: GitHubConfig, number: number, state: "o
 export async function openIssues(cfg: GitHubConfig, label: string): Promise<Issue[]> {
   const list = await gh<Array<Issue & { pull_request?: unknown }>>(cfg, "GET", `/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100&sort=created&direction=desc`);
   return list.filter((i) => !i.pull_request);
+}
+
+/** An issue's comments, oldest first (up to 500). */
+export async function issueComments(cfg: GitHubConfig, number: number): Promise<Array<{ body: string | null }>> {
+  const all: Array<{ body: string | null }> = [];
+  for (let page = 1; page <= 5; page++) {
+    const list = await gh<Array<{ body: string | null }>>(cfg, "GET", `/issues/${number}/comments?per_page=100&page=${page}`);
+    all.push(...list);
+    if (list.length < 100) break;
+  }
+  return all;
 }

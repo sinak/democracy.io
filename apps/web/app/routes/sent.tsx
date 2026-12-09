@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
@@ -92,6 +94,14 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
   const allDone = captchas.length === 0;
   const delivered = result.outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const failed = result.outcomes.filter((o) => o.status === "error").map((o) => o.bioguideId);
+  // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
+  const failedKey = failed.join(",");
+  useEffect(() => {
+    if (!failedKey) return;
+    notePageProblem({ logged: false, offices: failedKey.split(",") });
+    return clearPageProblem;
+  }, [failedKey]);
   const shareUrl = result.campaign ? `${site}/c/${result.campaign.slug}` : site;
   const shareText = result.campaign
     ? `I just wrote to Congress about "${result.campaign.title}". Add your voice:`
@@ -150,7 +160,17 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <p className="text-sm text-body">
                   The office's form didn't accept it. <OfficeFallback office={loaderData.offices[o.bioguideId]} />{" "}
                   We track these failures and fix broken forms; you can also{" "}
-                  <Link to={`/feedback?kind=problem&from=%2Fsent&offices=${o.bioguideId}`}>tell us what happened</Link>.
+                  <Link
+                    to={`/feedback?kind=problem&from=%2Fsent&offices=${o.bioguideId}`}
+                    onClick={(e) => {
+                      // With JavaScript running, the Feedback panel opens here, with the offices attached.
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                      if (openFeedback("problem", [o.bioguideId])) e.preventDefault();
+                    }}
+                  >
+                    tell us what happened
+                  </Link>
+                  .
                 </p>
               )}
             </li>

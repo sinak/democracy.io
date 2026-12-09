@@ -10,7 +10,7 @@ const TRIAGE_SCHEMA = {
   schema: obj({ category: { type: "string", enum: ["bug", "idea", "question", "praise", "spam"] }, title: str, summary: str, duplicate_of: nullable({ type: "integer" }) }),
 };
 import { scrub } from "./feedback.server";
-import { commentOnIssue, createIssue, getIssue, githubConfigured, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
+import { commentOnIssue, createIssue, getIssue, githubConfigured, issueComments, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
 
 export const LABELS = {
   fromSite: "from-site",
@@ -174,14 +174,31 @@ function feedbackDetails(row: FeedbackRow): string {
   const lines = [`- Kind: ${row.kind}`];
   if (row.page) lines.push(`- Page: \`${row.page.replace(/`/g, "")}\``);
   if (row.browser) lines.push(`- Browser: ${row.browser}`);
+  let technical: string | null = null;
   if (row.context) {
     try {
-      const ctx = JSON.parse(row.context) as { failedOffices?: unknown };
+      const ctx = JSON.parse(row.context) as { failedOffices?: unknown; technical?: unknown };
       const offices = Array.isArray(ctx.failedOffices) ? ctx.failedOffices.filter((o): o is string => typeof o === "string" && BIOGUIDE.test(o)) : [];
       if (offices.length) lines.push(`- Offices that rejected the message: ${offices.join(", ")}`);
+      // Cleaned and scrubbed when it was saved (cleanDetails); scrubbed again here in case the rules have since grown.
+      if (ctx.technical && typeof ctx.technical === "object") technical = scrub(JSON.stringify(ctx.technical, null, 2)).slice(0, 12_000);
     } catch {
       /* ignore */
     }
+  }
+  if (technical) {
+    // A fence longer than any run of backticks inside, so the content can't close it.
+    const fence = "`".repeat(Math.max(3, ...[...technical.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    lines.push(
+      "",
+      "<details><summary>Technical details from the reporter's browser (page, screen, recent errors, clicks and failed requests; untrusted)</summary>",
+      "",
+      `${fence}json`,
+      technical,
+      fence,
+      "",
+      "</details>",
+    );
   }
   return lines.join("\n");
 }
@@ -450,4 +467,144 @@ export async function feedbackDigest(db: D1Database, since: string): Promise<str
     `\nErrors seen this week: ${errors.n} distinct (${errors.total} occurrences in total since each was first seen).`,
     `Offices with failing forms: ${forms.length ? forms.map((f) => (f.bioguide_id === "_ALL" ? "all (outage)" : f.bioguide_id)).join(", ") : "none"}`,
   ].filter((l) => l !== "");
+}
+
+export interface FixedEmailOptions {
+  /** Full hashes of the commits in the running build (vite.config.ts). Empty: nobody is emailed. */
+  buildCommits: string[];
+  siteUrl: string;
+  send: (m: { to: string; subject: string; text: string }) => Promise<unknown>;
+  now?: number;
+  /** Secret for notified_key (IP_SALT), so the stored hash can't be matched to an address without it. */
+  keySalt?: string;
+  /** Issues checked per run. */
+  limit?: number;
+}
+
+/**
+ * The fixer's closing comment, on its own first line: "Fixed in sinak/democracy.io@<full sha>"
+ * (docs/ai-fixer.md). Comments that carry a report (duplicates) are never read for it.
+ */
+export const FIXED_IN = /^Fixed in sinak\/democracy\.io@([0-9a-f]{40})\b/;
+const DUPLICATE_OF = /^Duplicate of #(\d+)\b/;
+const REPORT_COMMENT = /<!-- dio-(feedback|error):/;
+
+/**
+ * Emails people who asked to hear when their problem or idea is fixed, once,
+ * when its issue was closed as completed with a "Fixed in" comment naming a
+ * commit that's in the build this Worker runs (so the fix is live here).
+ * Issues are looked up from the waiting rows themselves, a few per run in
+ * rotation. Each address is claimed just before its email, so overlapping runs
+ * can't send twice and an interrupted run leaves the others waiting; the
+ * address is deleted after. Closed as not planned: nobody is emailed, except
+ * that "Duplicate of #N" moves them to issue N.
+ */
+export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: FixedEmailOptions) {
+  const built = new Set(opts.buildCommits.map((c) => c.toLowerCase()).filter((c) => /^[0-9a-f]{40}$/.test(c)));
+  const out = { emailed: 0, errors: [] as string[] };
+  if (!built.size || !(await canFile(gh))) return out;
+  const pending = `status = 'filed' AND notify_when_fixed = 1 AND reply_email IS NOT NULL AND notified_at IS NULL`;
+  const issues = (
+    await db.prepare(`SELECT DISTINCT github_issue AS n FROM feedback WHERE ${pending} AND github_issue IS NOT NULL ORDER BY github_issue`).all<{ n: number }>()
+  ).results.map((r) => r.n);
+  if (!issues.length) return out;
+  const now = opts.now ?? Date.now();
+  const limit = opts.limit ?? 25;
+  // A different slice each hour, so every waiting issue is looked at regularly however many there are.
+  const start = issues.length > limit ? (Math.floor(now / 3600_000) * limit) % issues.length : 0;
+  const batch = [...issues.slice(start), ...issues.slice(0, start)].slice(0, limit);
+  for (const number of batch) {
+    try {
+      const issue = await getIssue(gh, number);
+      if (issue.state !== "closed") continue;
+      const comments = (await issueComments(gh, number)).map((c) => (c.body ?? "").trim()).filter((b) => !REPORT_COMMENT.test(b));
+      const stamp = new Date(now).toISOString();
+      if (issue.state_reason !== "completed") {
+        const dup = comments.map((b) => DUPLICATE_OF.exec(b)?.[1]).filter(Boolean).pop();
+        if (dup && Number(dup) !== number) {
+          await db.prepare(`UPDATE feedback SET github_issue = ? WHERE github_issue = ? AND ${pending}`).bind(Number(dup), number).run();
+        } else {
+          // Closed without a fix: no email, and no more checking. The address stays for a personal reply.
+          await db.prepare(`UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND ${pending}`).bind(`declined ${stamp}`, number).run();
+        }
+        continue;
+      }
+      const fix = comments.map((b) => FIXED_IN.exec(b)?.[1]).filter(Boolean).pop();
+      if (!fix || !built.has(fix)) continue;
+      const addresses = (
+        await db.prepare(`SELECT DISTINCT lower(reply_email) AS email FROM feedback WHERE github_issue = ? AND ${pending}`).bind(number).all<{ email: string }>()
+      ).results.map((r) => r.email);
+      for (const address of addresses) {
+        const key = await notifiedKey(opts.keySalt ?? "", number, address);
+        // Claim this address's rows for this issue, unless this address was already emailed (or is
+        // being emailed) about it: a run that already did gets nothing back. One statement, so atomic.
+        const claim = `sending ${crypto.randomUUID()}`;
+        const rows = (
+          await db
+            .prepare(
+              `UPDATE feedback SET notified_at = ?, notified_key = ? WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending}
+               AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.github_issue = ? AND f.notified_key = ?)
+               RETURNING created_at, category, reply_email`,
+            )
+            .bind(claim, key, number, address, number, key)
+            .all<{ created_at: string; category: string | null; reply_email: string }>()
+        ).results;
+        if (!rows.length) {
+          // Already told about this issue (a duplicate moved here later): no second email; the address goes.
+          await db
+            .prepare(
+              `UPDATE feedback SET notified_at = ?, notified_key = ?, reply_email = NULL WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending}
+               AND EXISTS (SELECT 1 FROM feedback f WHERE f.github_issue = ? AND f.notified_key = ?)`,
+            )
+            .bind(`already told ${stamp}`, key, number, address, number, key)
+            .run();
+          continue;
+        }
+        const first = rows.reduce((a, b) => (a.created_at <= b.created_at ? a : b));
+        try {
+          await opts.send({ to: first.reply_email, ...fixedEmail(first, opts.siteUrl) });
+        } catch (err) {
+          // Not retried: it may have gone out. Shown on /admin/feedback for a personal reply.
+          await db.prepare("UPDATE feedback SET notified_at = ? WHERE notified_at = ?").bind(`failed ${stamp}`, claim).run();
+          out.errors.push(`email for issue #${number}: ${(err as Error).name}`);
+          continue;
+        }
+        // The address has done its job, so it isn't kept.
+        await db.prepare("UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE notified_at = ?").bind(stamp, claim).run();
+        out.emailed++;
+      }
+    } catch (err) {
+      out.errors.push(`issue #${number}: ${(err as Error).message}`);
+    }
+  }
+  return out;
+}
+
+async function notifiedKey(salt: string, issue: number, address: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(`fixed-email:${salt}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`${issue}:${address.toLowerCase()}`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A fixed text: no words from the report, so a mistyped or misused address gets nothing of anyone else's. */
+export function fixedEmail(row: { created_at: string; category: string | null }, siteUrl: string) {
+  const site = siteUrl.replace(/\/$/, "");
+  const date = new Date(row.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  const idea = row.category === "idea";
+  return {
+    subject: idea ? "Your idea for Democracy.io is live" : "The problem you reported on Democracy.io is fixed",
+    text: [
+      "Hi,",
+      "",
+      idea
+        ? `On ${date} you sent Democracy.io an idea. We've built it, and it's live now: ${site}`
+        : `On ${date} you told Democracy.io about a problem. We've fixed it, and the fix is live now: ${site}`,
+      "",
+      "Thank you for telling us. If something still isn't right, use the Feedback button on any page.",
+      "",
+      "Democracy.io",
+      "",
+      "You asked us to email you about this. This is the only email about it, and we've now deleted your address.",
+    ].join("\n"),
+  };
 }

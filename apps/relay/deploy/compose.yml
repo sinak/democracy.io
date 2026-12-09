@@ -2,6 +2,9 @@
 # The relay has no public port: Cloudflare Tunnel (cloudflared) connects out to Cloudflare
 # and serves https://relay.democracy.io, so nothing on the droplet (the legacy site
 # included) has to change, and outgoing requests to Phantom still leave from this IP.
+#
+# The tunnel is created from a Mac with the cloudflared CLI (see make-tunnel.sh), which
+# writes cloudflared/config.yml and cloudflared/credentials.json next to this file.
 name: dio-relay
 services:
   relay:
@@ -16,8 +19,9 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    env_file: relay.env
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
     depends_on: [relay]
     logging:
       driver: json-file

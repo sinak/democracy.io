@@ -20,3 +20,4 @@ config/local-*.json
 apps/relay/deploy/relay.env
 # Legacy data exports for scripts/import-legacy.ts
 apps/web/legacy*.csv
+apps/relay/deploy/cloudflared/

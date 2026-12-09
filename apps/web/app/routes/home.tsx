@@ -102,10 +102,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
           <Form
             method="post"
             action="/?index"
-            className="mx-auto max-w-[580px] rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)]"
+            className="capitol-top mx-auto max-w-[580px] rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)]"
             aria-labelledby="who-h"
           >
-            <div className="capitol-bar h-[4px] w-full rounded-t-[7px]" aria-hidden="true" />
             <div className="flex flex-col gap-3.5 p-5 sm:gap-4 sm:p-7">
               <h2 id="who-h" className="font-display text-[21px] font-semibold text-ink sm:text-[22px]">
                 Who represents you?

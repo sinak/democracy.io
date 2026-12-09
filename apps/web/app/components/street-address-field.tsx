@@ -13,20 +13,38 @@ function worthSuggesting(q: string) {
   return t.length >= 4 && t.length <= 200 && /\d/.test(t) && /\p{L}{2}/u.test(t);
 }
 
-// Typing, deleting, pasting or dictating. Browser autofill and password-manager
-// fills send no inputType (or a replacement), and must not pop up suggestions.
-const TYPED = /^(insert(Text|CompositionText|FromPaste|FromDrop|FromYank)|delete)/;
+// Typing, deleting, pasting, dictating, spellcheck, undo. Browser autofill sends
+// no inputType; password-manager extensions send untrusted events.
+const TYPED = /^(insert(Text|CompositionText|FromPaste|FromDrop|FromYank|ReplacementText)|delete|history)/;
+
+function looksAutofilled(input: HTMLInputElement, e: InputEvent | Event, before: string): boolean {
+  if (!e.isTrusted) return true;
+  const kind = (e as InputEvent).inputType ?? "";
+  if (!TYPED.test(kind)) return true;
+  try {
+    if (input.matches(":autofill") || input.matches(":-webkit-autofill")) return true;
+  } catch {
+    // Older browsers without :autofill.
+  }
+  // A replacement that fills a whole address at once into an empty field is an
+  // autofill, not a spellcheck or dictation fix.
+  return kind === "insertReplacementText" && before.trim() === "" && input.value.length > 12;
+}
 
 // Once the server says suggestions are off (no key), stop asking for this page view.
 let suggestionsOff = false;
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
+const nativeValue = typeof window === "undefined" ? undefined : Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
 function setFieldValue(form: HTMLFormElement | null, name: string, value: string) {
   const el = form?.elements.namedItem(name);
   if (!(el instanceof HTMLInputElement)) return;
-  // Always set, even to "", so a previous address's city can't linger.
-  el.value = value;
+  // Always set, even to "", so a previous address's city can't linger. The
+  // native setter keeps React's change tracking working if a field is ever controlled.
+  if (nativeValue) nativeValue.call(el, value);
+  else el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
 }
@@ -49,7 +67,9 @@ export function StreetAddressField({
   const auto = useId();
   const id = idProp ?? `street-${auto}`;
   const listId = `${id}-list`;
+  const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const before = useRef(defaultValue ?? "");
   const popupRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   // `forQuery` is the text these suggestions answer. A closed list only
@@ -103,7 +123,7 @@ export function StreetAddressField({
     setStatus(
       found.length === 0
         ? "No matching addresses. Keep typing, or enter your address yourself."
-        : `${found.length} ${found.length === 1 ? "address" : "addresses"} found. Use the up and down arrows to choose one, or keep typing.`,
+        : `${found.length} ${found.length === 1 ? "address" : "addresses"} suggested.`,
     );
   }
 
@@ -144,7 +164,9 @@ export function StreetAddressField({
   function choose(s: AddressSuggestion) {
     const input = inputRef.current;
     if (!input) return;
-    input.value = s.street;
+    if (nativeValue) nativeValue.call(input, s.street);
+    else input.value = s.street;
+    before.current = s.street;
     picked.current = s.street;
     setFieldValue(input.form, "city", s.city);
     setFieldValue(input.form, "zip", s.zip);
@@ -157,10 +179,11 @@ export function StreetAddressField({
 
   function onInput(e: React.FormEvent<HTMLInputElement>) {
     const value = e.currentTarget.value;
+    const prev = before.current;
+    before.current = value;
     // The text changed, so nothing is highlighted any more: Enter submits what's typed.
     setActive(-1);
-    const kind = (e.nativeEvent as InputEvent).inputType ?? "";
-    if (!TYPED.test(kind)) {
+    if (looksAutofilled(e.currentTarget, e.nativeEvent, prev)) {
       // Autofill: the browser filled the whole address. Stay out of the way.
       close();
       return;
@@ -216,6 +239,22 @@ export function StreetAddressField({
     }
   }
 
+  // Close when the person taps or moves focus outside the field and its list.
+  // Not on blur: screen readers on phones move into the list without focus,
+  // and the iOS keyboard's Done button blurs the field.
+  useEffect(() => {
+    if (!expanded) return;
+    const outside = (e: Event) => {
+      if (!wrapRef.current?.contains(e.target as Node)) close();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [expanded]);
+
   // Keep the highlighted option visible when the list scrolls.
   useEffect(() => {
     if (active < 0) return;
@@ -259,7 +298,7 @@ export function StreetAddressField({
   }, [expanded, items]);
 
   return (
-    <div className={`${className} relative`}>
+    <div ref={wrapRef} className={`${className} relative`}>
       <label htmlFor={id}>{label}</label>
       <input
         ref={inputRef}
@@ -277,7 +316,11 @@ export function StreetAddressField({
         aria-activedescendant={expanded && active >= 0 ? `${id}-opt-${active}` : undefined}
         onInput={onInput}
         onKeyDown={onKeyDown}
-        onBlur={close}
+        onBlur={cancelPending}
+        onClick={() => {
+          // Tapping the field again (say after the keyboard's Done) brings the list back.
+          if (!open && items.length && list.forQuery === currentQuery()) setOpen(true);
+        }}
       />
       <div
         ref={popupRef}
@@ -302,6 +345,7 @@ export function StreetAddressField({
               }`}
             >
               <span className="text-ink">{s.street}</span>
+              <span className="sr-only">, </span>
               <span className="text-[13.5px] text-muted">
                 {[s.city, [s.state, s.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")}
               </span>

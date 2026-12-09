@@ -32,8 +32,9 @@ export function fromGeoapify(r: GeoapifyResult): AddressSuggestion | null {
   const state = (r.state_code ?? "").trim().toUpperCase();
   const city = (r.city ?? r.town ?? r.village ?? r.hamlet ?? r.suburb ?? "").trim();
   if (r.country_code && r.country_code.toLowerCase() !== "us") return null;
-  // House-level results only: a street or a city can't fill the form.
-  if (!/^\d/.test(number) || !streetName || !/^\d{5}$/.test(zip)) return null;
+  // House-level results only: a street or a city can't fill the form. House
+  // numbers can have letters (Wisconsin's "W140N7200"), but always a digit.
+  if (!/\d/.test(number) || !streetName || !/^\d{5}$/.test(zip)) return null;
   const street = `${number} ${streetName}`;
   return {
     street,
@@ -57,9 +58,9 @@ export async function suggestAddresses(
   url.searchParams.set("lang", "en");
   // Ask for more than we show: streets and cities are dropped.
   url.searchParams.set("limit", "8");
-  // Bias toward the visitor's rough area (Cloudflare's IP-based city estimate,
-  // rounded to about a kilometre), so their IP address itself is never sent.
-  if (opts.near) url.searchParams.set("bias", `proximity:${opts.near.longitude.toFixed(2)},${opts.near.latitude.toFixed(2)}`);
+  // Bias toward the visitor's rough area (Cloudflare's IP-based estimate,
+  // rounded to about 10 km), so their IP address itself is never sent.
+  if (opts.near) url.searchParams.set("bias", `proximity:${opts.near.longitude.toFixed(1)},${opts.near.latitude.toFixed(1)}`);
   url.searchParams.set("apiKey", cfg.apiKey);
   const res = await (opts.fetchImpl ?? fetch)(url, { signal: AbortSignal.timeout(4_000) });
   if (!res.ok) {

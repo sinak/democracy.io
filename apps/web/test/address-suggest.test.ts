@@ -40,6 +40,10 @@ describe("fromGeoapify", () => {
     expect(fromGeoapify(result({ country_code: "ca" }))).toBeNull();
   });
 
+  it("keeps house numbers with letters, like Wisconsin's grid addresses", () => {
+    expect(fromGeoapify(result({ housenumber: "W140N7200", street: "Lilly Road", postcode: "53051" }))).toMatchObject({ street: "W140N7200 Lilly Road" });
+  });
+
   it("uses the town or village when there's no city, and keeps only ZIP5", () => {
     expect(fromGeoapify(result({ city: undefined, village: "Hamlet", state_code: "ny", postcode: "11111-2222" }))).toMatchObject({
       city: "Hamlet",
@@ -61,7 +65,7 @@ describe("suggestAddresses", () => {
     expect(requested?.pathname).toBe("/v1/geocode/autocomplete");
     expect(requested?.searchParams.get("text")).toBe("1600 Penn");
     expect(requested?.searchParams.get("filter")).toBe("countrycode:us");
-    expect(requested?.searchParams.get("bias")).toBe("proximity:-77.04,38.90");
+    expect(requested?.searchParams.get("bias")).toBe("proximity:-77.0,38.9");
     // Duplicates and unusable results are dropped.
     expect(out).toHaveLength(1);
   });

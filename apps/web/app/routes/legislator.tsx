@@ -275,10 +275,9 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
         </main>
 
         <aside
-          className="order-first flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
+          className="capitol-top order-first flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
           aria-labelledby="write-h"
         >
-          <div className="capitol-bar h-[4px] w-full rounded-t-[7px]" aria-hidden="true" />
           <div className="flex flex-col gap-4 p-5 sm:p-7">
             <div>
               <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">

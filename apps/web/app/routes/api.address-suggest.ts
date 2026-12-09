@@ -10,15 +10,28 @@ import { clientIp } from "~/lib/flow.server";
 
 const headers = { "Cache-Control": "private, no-store" };
 
+/** Site-wide ceiling on paid lookups, well above normal use (~2,000 a day). */
+const GLOBAL_PER_HOUR = 3000;
+
+export function loader() {
+  return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+}
+
 export async function action({ request }: Route.ActionArgs) {
   if (!env.GEOAPIFY_API_KEY) return Response.json({ enabled: false, suggestions: [] }, { headers });
+  if (Number(request.headers.get("Content-Length") ?? 0) > 2000) return Response.json({ enabled: true, suggestions: [] }, { status: 413, headers });
   const body = (await request.json().catch(() => null)) as { q?: unknown } | null;
   const q = typeof body?.q === "string" ? body.q : "";
   if (!worthSuggesting(q)) return Response.json({ enabled: true, suggestions: [] }, { headers });
-  // Every call costs a credit, so no rate-limit key means no call.
-  // Generous: typing one address takes about ten requests, and offices or campuses share an IP.
+  // Every call costs a credit. Per IP it's generous: typing one address takes
+  // about ten requests, and offices or campuses share an IP. Requests without
+  // an IP share one small bucket, and a site-wide cap bounds the total.
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  if (!ip || !(await hit(env.DB, `suggest:${ip}`, { limit: 400, windowSeconds: 3600 })).ok) {
+  const perIp = ip ? { key: `suggest:${ip}`, limit: 400 } : { key: "suggest:no-ip", limit: 100 };
+  if (
+    !(await hit(env.DB, perIp.key, { limit: perIp.limit, windowSeconds: 3600 })).ok ||
+    !(await hit(env.DB, "suggest:all", { limit: GLOBAL_PER_HOUR, windowSeconds: 3600 })).ok
+  ) {
     return Response.json({ enabled: true, suggestions: [] }, { status: 429, headers });
   }
   const cf = (request as Request & { cf?: { latitude?: string; longitude?: string } }).cf;

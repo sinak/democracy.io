@@ -2,7 +2,7 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
-import { StreetAddressField, UnitAndZipFields } from "~/components/street-address-field";
+import { StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp } from "~/lib/crypto.server";
@@ -241,7 +241,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                   </div>
                 )}
                 <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} />
-                <UnitAndZipFields labelClassName={labelClass} inputClassName={inputClass} defaultUnit={joinValues?.unit} defaultZip={joinValues?.zip} />
+                <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={joinValues?.zip} />
                 <button className={buttonPrimary} disabled={joining}>{joining ? "Finding your legislators…" : "Continue"}</button>
               </Form>
             </>

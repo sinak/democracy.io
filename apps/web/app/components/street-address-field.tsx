@@ -3,8 +3,7 @@
 // form's ZIP field and keeps the suggestion's city in a hidden field, so Smarty
 // doesn't have to guess between towns that share a ZIP. Without JavaScript, or if
 // suggestions are off or fail, it is a plain text field, and the browser's own
-// address autofill keeps working (with UnitAndZipFields there are three address
-// fields, which Firefox needs before it offers saved addresses).
+// address autofill keeps working.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ZIP_PATTERN, type AddressSuggestion } from "~/lib/constants";
 
@@ -208,7 +207,7 @@ export function StreetAddressField({
     setPlace(s.city ? { city: s.city, state: s.state } : null);
     setFieldValue(input.form, "zip", s.zip);
     close();
-    setStatus(`Filled in ${s.label}. Add an apartment or unit number below if you have one.`);
+    setStatus(`Filled in ${s.label}.`);
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   }
@@ -427,42 +426,33 @@ export function StreetAddressField({
   );
 }
 
-/** The optional apartment field and the ZIP, side by side, to go under StreetAddressField. */
-export function UnitAndZipFields({
+/** The ZIP field that goes under StreetAddressField. No unit field: every unit at
+ * an address is in the same district, and Smarty finds the rest from street + ZIP. */
+export function ZipField({
   labelClassName,
   inputClassName,
-  defaultUnit,
   defaultZip,
-  zipPlaceholder,
+  placeholder,
 }: {
   labelClassName: string;
   inputClassName: string;
-  defaultUnit?: string;
   defaultZip?: string;
-  zipPlaceholder?: string;
+  placeholder?: string;
 }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(8.75rem,1fr))] items-end gap-3">
-      <label className={labelClassName}>
-        <span>
-          Apt / unit <span className="font-normal text-muted">(optional)</span>
-        </span>
-        <input name="unit" autoComplete="address-line2" maxLength={32} defaultValue={defaultUnit} className={inputClassName} />
-      </label>
-      <label className={labelClassName}>
-        ZIP
-        <input
-          name="zip"
-          required
-          inputMode="numeric"
-          autoComplete="postal-code"
-          placeholder={zipPlaceholder}
-          pattern={ZIP_PATTERN}
-          title="A 5-digit ZIP code, like 20500"
-          defaultValue={defaultZip}
-          className={inputClassName}
-        />
-      </label>
-    </div>
+    <label className={`${labelClassName} max-w-[11rem]`}>
+      ZIP
+      <input
+        name="zip"
+        required
+        inputMode="numeric"
+        autoComplete="postal-code"
+        placeholder={placeholder}
+        pattern={ZIP_PATTERN}
+        title="A 5-digit ZIP code, like 20500"
+        defaultValue={defaultZip}
+        className={inputClassName}
+      />
+    </label>
   );
 }

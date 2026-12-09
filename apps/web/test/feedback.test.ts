@@ -156,7 +156,7 @@ describe("triageFeedback", () => {
     expect(gh.issues[0].body).toContain("Offices that rejected the message: S001150");
     expect(gh.issues[0].labels.map((l) => l.name)).toEqual(["from-site", "bug"]);
     const statuses = (await db.prepare("SELECT category, status, github_issue FROM feedback ORDER BY created_at").all()).results;
-    expect(statuses.map((s) => s.status).sort()).toEqual(["filed", "filed", "spam"]);
+    expect(statuses.map((s) => s.status).sort()).toEqual(["filed", "filed", "not_filed"]);
   });
 
   it("keeps answers that don't fit the schema for a person, and doesn't let them stall the queue", async () => {

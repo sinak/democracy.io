@@ -8,6 +8,7 @@ import { recordError } from "./feedback.server";
 import { getLegislatorData } from "./legislators.server";
 import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
+import { updateSendCounts } from "./send-counts.server";
 import { senderAddress } from "./email-address";
 
 interface CronEnv {
@@ -39,6 +40,8 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
+  // After tagging, so this hour's new topics count. Feeds the trend charts.
+  await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
   await runTriage(env);
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));

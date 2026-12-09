@@ -29,6 +29,7 @@ export async function loader() {
     { loc: `${SITE_URL}/topics` },
     { loc: `${SITE_URL}/campaigns` },
     { loc: `${SITE_URL}/assistants` },
+    { loc: `${SITE_URL}/embed-code` },
     { loc: `${SITE_URL}/about` },
     ...topics.map((t) => ({ loc: `${SITE_URL}/topics/${t.slug}` })),
     ...campaigns.map((c) => ({ loc: `${SITE_URL}/c/${c.slug}`, lastmod: c.updated_at.slice(0, 10) })),

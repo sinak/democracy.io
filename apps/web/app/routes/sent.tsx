@@ -12,6 +12,8 @@ import { hit } from "~/lib/rate-limit.server";
 import { solveCaptcha } from "~/lib/send.server";
 import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
+import { EmbedFrame, useEmbed } from "~/components/embed";
+import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
 
 interface Outcome {
   id: string;
@@ -32,10 +34,29 @@ export function meta() {
   return [{ title: "Message sent · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
+/** What an embedded form was about (?c=, ?to=, ?topic=), for "Write another message". */
+function startOf(url: URL) {
+  const v = (k: string) => {
+    const x = url.searchParams.get(k);
+    return x && /^[\w-]{1,80}$/.test(x) ? x : null;
+  };
+  return { c: v("c"), to: v("to"), topic: v("topic") };
+}
+
+/** A receipt URL that keeps an embedded page's options and start. */
+function receiptHref(url: URL, embed: EmbedOptions | null, token: string, retry?: string) {
+  const q = new URLSearchParams({ r: token });
+  if (retry) q.set("retry", retry);
+  if (embed) for (const [k, v] of Object.entries(startOf(url))) if (v) q.set(k, v);
+  return withEmbed(`/sent?${q}`, embed);
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
-  const r = new URL(request.url).searchParams.get("r");
+  const url = new URL(request.url);
+  const embed = readEmbed(url.searchParams);
+  const r = url.searchParams.get("r");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect("/");
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const { index } = await getLegislatorData();
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
@@ -44,14 +65,16 @@ export async function loader({ request }: Route.LoaderArgs) {
     }),
   );
   const retry = new URL(request.url).searchParams.get("retry");
-  return { r: r!, result: { ...result, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl() };
+  return { r: r!, result: { ...result, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl(), start: startOf(url) };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
+  const url = new URL(request.url);
+  const embed = readEmbed(url.searchParams);
   const r = String(form.get("r") ?? "");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect("/");
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
   const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
   if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
@@ -77,7 +100,7 @@ export async function action({ request }: Route.ActionArgs) {
   };
   const token = await signValue(sessionSecret(), next, 6 * 3600);
   // Always navigate to the new receipt so the page shows the office's current image.
-  throw redirect(`/sent?r=${encodeURIComponent(token)}${res.status === "captcha_needed" ? `&retry=${encodeURIComponent(id)}` : ""}`);
+  throw redirect(receiptHref(url, embed, token, res.status === "captcha_needed" ? id : undefined));
 }
 
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
@@ -90,6 +113,7 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const { result, site } = loaderData;
   const r = loaderData.r;
+  const embed = useEmbed();
   const nav = useNavigation();
   const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
   const allDone = captchas.length === 0;
@@ -107,9 +131,19 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
     ? `I just wrote to Congress about "${result.campaign.title}". Add your voice:`
     : "I just wrote to my members of Congress. It takes two minutes:";
 
-  return (
-    <Page header={<SiteHeader minimal><Steps current={3} /></SiteHeader>}>
-      <main className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-12 pb-18">
+  const content = (
+      <main
+        className={
+          embed
+            ? `capitol-top flex flex-col rounded-[8px] ${embed.bg === "transparent" ? "border border-line" : ""} ${embed.compact ? "gap-5 px-4 pb-5 [&>:first-child]:mt-3" : "gap-6 px-5 pb-6 sm:px-7 [&>:first-child]:mt-3"}`
+            : "mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-12 pb-18"
+        }
+      >
+        {embed && !embed.compact && (
+          <div className="flex justify-center">
+            <Steps current={3} />
+          </div>
+        )}
         <div>
           <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">
             {allDone ? (delivered > 0 ? "Your message is on its way." : "Your message didn't go through.") : "Almost there."}
@@ -185,9 +219,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {allDone && delivered > 0 && <NoteFromSina />}
+        {allDone && delivered > 0 && !embed && <NoteFromSina />}
 
-        {!result.signedIn && allDone && (
+        {!result.signedIn && allDone && !embed && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 className="font-display text-xl font-semibold">Save time next time</h2>
             <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
@@ -195,11 +229,15 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
         {allDone && <div className="flex flex-wrap gap-3">
-          <Link to="/" className={buttonPrimary}>Write another message</Link>
-          <Link to="/campaigns" className={buttonOutline}>Browse campaigns</Link>
+          <Link to={embed ? embedStartHref(embed, loaderData.start) : "/"} className={buttonPrimary}>Write another message</Link>
+          {!embed && <Link to="/campaigns" className={buttonOutline}>Browse campaigns</Link>}
         </div>}
       </main>
-    </Page>
+  );
+  return embed ? (
+    <EmbedFrame options={embed}>{content}</EmbedFrame>
+  ) : (
+    <Page header={<SiteHeader minimal><Steps current={3} /></SiteHeader>}>{content}</Page>
   );
 }
 

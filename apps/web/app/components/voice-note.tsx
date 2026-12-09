@@ -69,11 +69,19 @@ interface Session {
 function supported(): boolean {
   return (
     typeof window !== "undefined" &&
+    micAllowedHere() &&
     window.isSecureContext &&
     !!navigator.mediaDevices?.getUserMedia &&
     typeof AudioContext !== "undefined" &&
     typeof AudioWorkletNode !== "undefined"
   );
+}
+
+/** False inside another site's frame that didn't allow the microphone (iframe allow="microphone"). */
+function micAllowedHere(): boolean {
+  const policy = (document as { permissionsPolicy?: { allowsFeature(f: string): boolean }; featurePolicy?: { allowsFeature(f: string): boolean } });
+  const p = policy.permissionsPolicy ?? policy.featurePolicy;
+  return !p?.allowsFeature || p.allowsFeature("microphone");
 }
 
 /** -60 dB (quiet room) to -12 dB (talking close) mapped onto 0..1 for the meter. */

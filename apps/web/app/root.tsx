@@ -17,6 +17,8 @@ import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
 import { FeedbackButton } from "~/components/feedback-button";
+import { EmbedFrame, useEmbed } from "~/components/embed";
+import { embedStartHref } from "~/lib/embed";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -73,10 +75,12 @@ function useReporting() {
 
 export default function App() {
   useReporting();
+  // An embedded form has no Feedback button: it would float over the host site's page.
+  const embed = useEmbed();
   return (
     <>
       <Outlet />
-      <FeedbackButton />
+      {!embed && <FeedbackButton />}
     </>
   );
 }
@@ -84,6 +88,7 @@ export default function App() {
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   const { pathname } = useLocation();
+  const embed = useEmbed();
   useReporting();
   // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
   const logged = !isRouteErrorResponse(error) || error.status >= 500;
@@ -107,6 +112,20 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
     stack = error.stack;
+  }
+
+  if (embed) {
+    return (
+      <EmbedFrame options={embed}>
+        <main className="capitol-top rounded-[8px] border border-line px-5 pb-6 [&>:first-child]:mt-4">
+          <h1 className="font-display text-2xl font-semibold">{message}</h1>
+          <p className="mt-2 text-[15.5px] text-body">{details}</p>
+          <p className="mt-4">
+            <a href={embedStartHref(embed)}>Start again</a>
+          </p>
+        </main>
+      </EmbedFrame>
+    );
   }
 
   return (

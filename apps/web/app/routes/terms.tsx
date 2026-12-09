@@ -6,7 +6,7 @@ export function meta() {
 
 export default function Terms() {
   return (
-    <ProsePage title="Terms of use" updated="December 8, 2026">
+    <ProsePage title="Terms of use" updated="December 9, 2026">
       <p>Democracy.io is a free, nonpartisan tool for writing to the U.S. Congress. By using it you agree to these terms.</p>
       <h2>Use it honestly</h2>
       <ul>
@@ -20,6 +20,16 @@ export default function Terms() {
         <li>Published content is reviewed automatically against our content policy. It may be limited (kept out of Trending) or hidden. You can appeal a decision from the item's page.</li>
         <li>Anyone can report content that breaks the policy.</li>
       </ul>
+      <h2 id="embedding">Embedding our forms</h2>
+      <p>
+        Anyone may put our write-to-Congress forms on their own site with the code from our <a href="/embed-code">embed page</a>. It's free. If you do:
+      </p>
+      <ul>
+        <li>Keep the "Powered by Democracy.io" line under the form visible and unchanged. It tells your visitors who delivers their message and links to our privacy policy.</li>
+        <li>Don't hide, cover or shrink the form, or place it so people could send a message without realizing it.</li>
+        <li>Don't suggest that a message comes from your organization or that we endorse you. Messages go out in each sender's own name.</li>
+      </ul>
+      <p>We may stop serving embeds on sites that don't follow these terms.</p>
       <h2>No guarantees</h2>
       <p>We deliver messages to each office's contact form, but offices sometimes change or break their forms, and we can't guarantee a response. The service is provided as is.</p>
       <h2>Changes</h2>

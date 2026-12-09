@@ -251,6 +251,11 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           <div className="flex flex-col gap-2 border-t border-line pt-4">
             <p className="text-sm font-semibold">Share this campaign</p>
             <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
+            {d.joinable && (
+              <Link to={`/embed-code?c=${encodeURIComponent(d.c.slug)}`} className="inline-flex min-h-[44px] items-center self-start text-[15px]">
+                Embed this campaign on your site
+              </Link>
+            )}
           </div>
         </aside>
       </div>

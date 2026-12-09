@@ -291,13 +291,13 @@ export function FeedbackButton() {
           e.preventDefault();
           show();
         }}
-        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-full border bg-white text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(43,43,46,0.04),0_8px_22px_-12px_rgba(43,43,46,0.45)] transition-[color,border-color,opacity,translate] sm:right-4 sm:bottom-4 sm:pr-4 sm:pl-3.5 ${
-          problem ? "border-link px-3.5 !text-link hover:bg-tint" : "border-field !text-body hover:border-ink hover:!text-ink"
+        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border pr-4 pl-3.5 text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(43,43,46,0.06),0_10px_24px_-12px_rgba(43,43,46,0.55)] transition-[color,background-color,border-color,opacity,translate] sm:right-4 sm:bottom-4 ${
+          problem ? "border-link bg-link !text-white hover:border-link-hover hover:bg-link-hover" : "border-link/45 bg-white !text-link hover:border-link hover:bg-tint"
         } ${typingElsewhere ? "pointer-events-none translate-y-2 opacity-0" : ""}`}
       >
-        <BubbleIcon className="h-[19px] w-[19px] flex-none sm:h-4 sm:w-4" />
-        {/* On phones only the problem state gets words; the plain button is a round icon. */}
-        <span aria-hidden="true" className={problem ? "" : "sr-only sm:not-sr-only"}>
+        <BubbleIcon className="h-4 w-4 flex-none" />
+        {/* Words on every screen size: an icon alone reads as a live-chat widget. */}
+        <span aria-hidden="true">
           {problem ? "Report a problem" : "Feedback"}
         </span>
       </a>

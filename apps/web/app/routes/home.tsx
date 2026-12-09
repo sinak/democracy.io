@@ -9,6 +9,7 @@ import { hashIp } from "~/lib/crypto.server";
 import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
+import { StreetAddressField } from "~/components/street-address-field";
 
 export function meta({}: Route.MetaArgs) {
   const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
@@ -78,8 +79,11 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const values = actionData?.values;
   return (
     <Page>
-      <section id="start" className="relative overflow-hidden border-b border-line bg-sand">
-        <Hemicycle className="pointer-events-none absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
+      <section id="start" className="relative border-b border-line bg-sand">
+        {/* Only the decoration is clipped, so the address suggestions can hang below the hero. */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <Hemicycle className="absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
+        </div>
         <div className="relative mx-auto max-w-[760px] px-5 pt-5 pb-10 sm:px-6 md:pt-11 md:pb-16">
           <div className="text-center">
             <p className="text-[12px] font-semibold tracking-[0.1em] text-link uppercase sm:text-[12.5px]">Free &amp; nonpartisan</p>
@@ -98,10 +102,9 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
           <Form
             method="post"
             action="/?index"
-            className="mx-auto max-w-[580px] overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)]"
+            className="capitol-top mx-auto max-w-[580px] rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)]"
             aria-labelledby="who-h"
           >
-            <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
             <div className="flex flex-col gap-3.5 p-5 sm:gap-4 sm:p-7">
               <h2 id="who-h" className="font-display text-[21px] font-semibold text-ink sm:text-[22px]">
                 Who represents you?
@@ -128,18 +131,13 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                   ))}
                 </div>
               )}
-              <label className={labelClass}>
-                Street address
-                <input
-                  id="street"
-                  name="street"
-                  required
-                  autoComplete="street-address"
-                  placeholder="1600 Pennsylvania Ave"
-                  defaultValue={values?.street}
-                  className={inputClass}
-                />
-              </label>
+              <StreetAddressField
+                id="street"
+                className={labelClass}
+                inputClassName={inputClass}
+                placeholder="1600 Pennsylvania Ave"
+                defaultValue={values?.street}
+              />
               <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.65fr_1fr] sm:gap-3.5">
                 <label className={labelClass}>
                   City
@@ -169,7 +167,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 {busy ? "Finding your legislators…" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
               </button>
             </div>
-            <p className="flex items-center justify-center gap-2 border-t border-line bg-[#F9F9FA] px-5 py-3 text-center text-[14px] text-muted sm:px-7">
+            <p className="flex items-center justify-center gap-2 rounded-b-[7px] border-t border-line bg-[#F9F9FA] px-5 py-3 text-center text-[14px] text-muted sm:px-7">
               <svg width="14" height="17" viewBox="0 0 16 18" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
                 <rect x="2.5" y="8" width="11" height="8" rx="1.5" />
                 <path d="M5 8V5a3 3 0 0 1 6 0v3m-3 3v2" />

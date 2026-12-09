@@ -55,6 +55,7 @@ them, staging still runs with features switched off.
 | Secret | Without it |
 |---|---|
 | `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN` | address lookup fails, so the send flow stops at the address step |
+| `HERE_API_KEY` | no address suggestions; the street field is plain text |
 | `OPENROUTER_API_KEY` | topics fall back to keyword matching; AI help and moderation are off |
 | `ADMIN_EMAIL` | nobody can open `/admin/issues` |
 

@@ -21,3 +21,15 @@ export async function hit(
 export async function sweep(db: D1Database, now = Date.now()) {
   await db.prepare("DELETE FROM rate_limits WHERE window_start < ?").bind(Math.floor(now / 1000) - 86400).run();
 }
+
+/**
+ * A counter for the current calendar month (UTC), for budgets like paid API
+ * lookups. Stored in rate_limits with window_start at the end of the month,
+ * so the daily sweep (which removes windows older than a day) keeps it until
+ * the month is over.
+ */
+export async function hitMonthly(db: D1Database, key: string, limit: number, now = Date.now()) {
+  const d = new Date(now);
+  const endOfMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+  return hit(db, key, { limit, windowSeconds: 1, now: endOfMonth });
+}

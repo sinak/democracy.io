@@ -12,6 +12,11 @@ export interface AppEnv {
   SMARTY_BASE_URL?: string;
   SMARTY_AUTH_ID?: string;
   SMARTY_AUTH_TOKEN?: string;
+  /** HERE API key for street address suggestions as people type. Unset: no suggestions. */
+  HERE_API_KEY?: string;
+  HERE_BASE_URL?: string;
+  /** Site-wide address suggestion lookups per calendar month before they switch off (default 100,000). */
+  ADDRESS_SUGGEST_MONTHLY_LIMIT?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;

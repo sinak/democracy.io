@@ -232,6 +232,7 @@ jobs:
           SMARTY_AUTH_ID: ${{ secrets.SMARTY_AUTH_ID }}
           SMARTY_AUTH_TOKEN: ${{ secrets.SMARTY_AUTH_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          HERE_API_KEY: ${{ secrets.HERE_API_KEY }}
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           TRIAGE_GITHUB_TOKEN: ${{ secrets.TRIAGE_GITHUB_TOKEN }}
           TRIAGE_REPO: ${{ vars.TRIAGE_REPO }}
@@ -254,7 +255,7 @@ jobs:
             fi
           done
 
-          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
+          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY HERE_API_KEY ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
             if [ -n "${!name}" ]; then
               add "$name" "${!name}"
               echo "Syncing $name from repo secrets"

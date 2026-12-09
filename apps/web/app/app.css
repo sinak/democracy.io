@@ -56,6 +56,13 @@
   background: linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%);
 }
 
+/* The same rule as a card's own background, so it follows the card's rounded
+   corners without overflow: hidden (which would clip popups like address suggestions). */
+.capitol-top {
+  background: linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%) top / 100% 4px no-repeat, #fff;
+  padding-top: 4px;
+}
+
 /* Classic signature: the gradient rule along the top of cards */
 .grad-top {
   position: relative;

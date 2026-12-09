@@ -42,8 +42,11 @@ droplet and nothing about the legacy site's web server changes.
 
 1. On a Mac with `cloudflared` (`brew install cloudflared`): run `cloudflared tunnel login` once (a
    browser opens: pick democracy.io, Authorize), then `apps/relay/deploy/make-tunnel.sh` from the repo
-   root. It creates the tunnel `dio-relay`, points `relay.democracy.io` at it and writes
-   `apps/relay/deploy/cloudflared/` (gitignored).
+   root. It creates the tunnel `dio-relay`, writes `apps/relay/deploy/cloudflared/` (gitignored)
+   and prints the DNS record to add in the democracy.io zone: CNAME `relay` to
+   `<tunnel id>.cfargotunnel.com`, proxied. (`ROUTE_DNS=1` makes it add the record itself, but only
+   if the login picked democracy.io; otherwise it lands in the other domain's zone.) In production
+   the tunnel id is `a5fc310a-f580-4118-b21f-bbfb1728df1e`.
 2. Create `apps/relay/deploy/relay.env` from `relay.env.example` (relay secret, Phantom URL and debug
    key from the legacy config). It's gitignored.
 3. From the repo root: `apps/relay/deploy/push.sh root@209.38.77.171`. It builds the relay, copies

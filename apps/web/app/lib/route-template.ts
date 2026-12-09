@@ -1,19 +1,29 @@
 // Paths as route templates, for feedback reports: /u/jane-doe becomes
 // /u/[handle] and /c/my-draft/edit becomes /c/[campaign]/edit, so a report
-// never names a person, a private draft or a token. Used in the browser
-// (feedback-context.ts) and again on the server (feedback.server.ts).
+// never names a person, a private draft or a token. Only routes this site has
+// are kept; anything else (a mistyped address, a 404) becomes [other]. Used in
+// the browser (feedback-context.ts) and again on the server (feedback.server.ts).
+
+// Pages whose path holds nothing private: kept as they are.
+const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|confirm|topics|topics\/[a-z0-9-]{1,80}|legislators|legislators\/[a-z]{2}|senator\/[a-z0-9-]{1,80}|representative\/[a-z0-9-]{1,80}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors)|mcp)$/;
+
+// Pages whose path names a person, a campaign (maybe a private draft) or a token.
 const DYNAMIC: Array<[RegExp, string]> = [
-  [/^\/u\/[^/]+/, "/u/[handle]"],
-  [/^\/c\/(?!new$|new\/)[^/]+/, "/c/[campaign]"],
+  [/^\/u\/[^/]+$/, "/u/[handle]"],
+  [/^\/c\/[^/]+$/, "/c/[campaign]"],
+  [/^\/c\/[^/]+\/edit$/, "/c/[campaign]/edit"],
+  [/^\/auth\/verify(?:\/.*)?$/, "/auth/verify"],
 ];
 
 export function routeTemplate(path: string): string {
-  let p = path.split(/[?#]/)[0];
-  for (const [re, to] of DYNAMIC) p = p.replace(re, to);
-  // Anything that looks like an id or token, in any route.
-  return p
-    .split("/")
-    .map((seg) => (/^[A-Za-z0-9_-]{24,}$/.test(seg) || /^[0-9a-f-]{32,36}$/i.test(seg) ? "[id]" : seg))
-    .join("/")
-    .slice(0, 120);
+  let p = String(path ?? "").split(/[?#]/)[0].replace(/\/{2,}/g, "/");
+  if (p.length > 1) p = p.replace(/\/$/, "");
+  // React Router matches routes in any case; data requests add ".data".
+  const data = p.endsWith(".data") ? ".data" : "";
+  if (data) p = p.slice(0, -5) || "/";
+  if (p === "/_root") return `/${data}`;
+  const lower = p.toLowerCase();
+  if (PUBLIC.test(p) || PUBLIC.test(lower)) return (PUBLIC.test(p) ? p : lower) + data;
+  for (const [re, to] of DYNAMIC) if (re.test(lower)) return to + data;
+  return "[other]";
 }

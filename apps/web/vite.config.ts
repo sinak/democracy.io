@@ -5,15 +5,15 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 /**
- * Short hashes of the commits in this build from the last 120 days, so the
+ * Full hashes of the commits in this build from the last 120 days, so the
  * hourly job can tell whether the fix for someone's report is live before
  * emailing them (emailFixedReports in app/lib/triage.server.ts). Empty when git
- * isn't available or the checkout is shallow: then nobody is emailed yet.
+ * isn't available; a shallow checkout lists too few, so build from full history.
  */
 function recentCommits(): string[] {
   try {
-    const out = execSync("git log --since=120.days --format=%h --abbrev=12 HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 4_000_000 });
-    return out.split("\n").filter((l) => /^[0-9a-f]{12}$/.test(l)).slice(0, 5000);
+    const out = execSync("git log --since=120.days --format=%H HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 4_000_000 });
+    return out.split("\n").filter((l) => /^[0-9a-f]{40}$/.test(l)).slice(0, 3000);
   } catch {
     return [];
   }

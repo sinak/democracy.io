@@ -74,18 +74,24 @@ function templated(raw: unknown): string | undefined {
   return p ? routeTemplate(p) : undefined;
 }
 
-/** Error text from a browser: links, query strings and personal details out, length capped. */
-function cleanErrorText(raw: unknown): string | undefined {
+/** Error text from a browser: links, paths, quoted values and personal details out, length capped. */
+export function cleanErrorText(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   // Cut before scrubbing, so a huge string can't make the regexes slow.
   const s = raw.slice(0, 400).replace(/\s+/g, " ").trim();
   if (!s || isClientNoise(s)) return undefined;
-  return scrub(s.replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]").replace(/(\/[\w./-]*)[?#]\S*/g, "$1"))
+  return scrub(
+    s
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
+      // Quoted values can be anything a person typed.
+      .replace(/(["'`]).{0,120}?\1/g, "<value>")
+      .replace(/(^|[\s(])(\/[^\s)]*)/g, (_, pre: string, path: string) => pre + routeTemplate(path)),
+  )
     .replace(/@(?=\w)/g, "@​")
     .slice(0, 200);
 }
 
-const CLICK = /^(a|button|summary|input|div|span|label|li)(#[\w:-]{1,60})?( submit| checkbox| radio)?( → (?:external|none|\/[\w/[\]-]{0,120}))?$/;
+const CLICK = /^(a|button|summary|input|div|span|label|li)(#[a-z][a-z-]{0,40})?( submit| checkbox| radio)?( → (?:external|none|\[other\]|\/[\w/.[\]-]{0,120}))?$/;
 const REQUEST = /^(GET|POST|PUT|PATCH|DELETE) (\/\S{0,120}) (\d{3}|failed)$/;
 
 /** One step of the trail, if it's in the exact shape the browser makes; anything else is dropped. */
@@ -154,6 +160,9 @@ export function cleanDetails(raw: unknown): Record<string, unknown> | null {
     errors: (Array.isArray(d.errors) ? d.errors : []).slice(-5).map(cleanErrorText).filter((e): e is string => Boolean(e)),
     trail: (Array.isArray(d.trail) ? d.trail : []).slice(-30).map(cleanStep).filter((t) => t !== null),
     problem_shown: bool(d.problem_shown),
+    failed_offices: Array.isArray(d.failed_offices)
+      ? d.failed_offices.filter((o): o is string => typeof o === "string" && /^[A-Z]\d{6}$/.test(o)).slice(0, 5)
+      : undefined,
   };
   const known = Object.values(out.page).some((v) => v !== undefined) || Object.values(out.browser).some((v) => v !== undefined) || out.errors.length || out.trail.length;
   return known ? out : null;

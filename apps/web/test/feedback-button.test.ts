@@ -18,6 +18,7 @@ const details = {
   errors: [
     "TypeError: Cannot read properties of undefined (reading 'map')",
     "Error: lookup failed for jane@example.com at /write?zip=94110 see https://evil.example/x",
+    "Error: no campaign at /c/my-secret-draft for 'Jane Q Public'",
     "Script error.",
   ],
   trail: [
@@ -32,6 +33,7 @@ const details = {
     { t: 15, type: "page", text: "error shown" },
   ],
   problem_shown: true,
+  failed_offices: ["S001150", "not-an-id"],
   password: "hunter2",
 };
 
@@ -39,8 +41,12 @@ describe("routeTemplate", () => {
   it("hides handles, campaign slugs, tokens and query strings", () => {
     expect(routeTemplate("/u/jane-doe")).toBe("/u/[handle]");
     expect(routeTemplate("/c/save-the-bees/edit?x=1")).toBe("/c/[campaign]/edit");
-    expect(routeTemplate("/auth/verify/abcdefghijklmnopqrstuvwxyz012345")).toBe("/auth/verify/[id]");
+    expect(routeTemplate("/U/Jane-Doe")).toBe("/u/[handle]");
+    expect(routeTemplate("//c//my-draft/")).toBe("/c/[campaign]");
+    expect(routeTemplate("/auth/verify/abcdefghijklmnopqrstuvwxyz012345")).toBe("/auth/verify");
     expect(routeTemplate("/senator/alex-padilla")).toBe("/senator/alex-padilla");
+    expect(routeTemplate("/write.data")).toBe("/write.data");
+    expect(routeTemplate("/jane-doe-typed-this")).toBe("[other]");
   });
 });
 
@@ -48,7 +54,8 @@ describe("cleanDetails", () => {
   it("keeps known fields in known shapes and drops everything else", () => {
     const out = cleanDetails(JSON.stringify(details))!;
     const json = JSON.stringify(out);
-    expect(json).not.toMatch(/jane|Jane|94110|secret|PTSD|veteran|Broadway|hunter2|password|evil\.example|Ignore previous|keystroke|title|Script error/);
+    expect(json).not.toMatch(/jane|Jane|94110|secret|PTSD|veteran|Broadway|hunter2|password|evil\.example|Ignore previous|keystroke|title|Script error|not-an-id/);
+    expect(out.failed_offices).toEqual(["S001150"]);
     expect(out).toMatchObject({
       page: { path: "/u/[handle]", came_from: "/c/[campaign]/edit", seconds_on_site: 42.3 },
       browser: { viewport: [390, 844], language: "en-US", connection: "4g" },
@@ -58,10 +65,14 @@ describe("cleanDetails", () => {
       { t: 1.2, type: "page", text: "/write" },
       { t: 9.8, type: "click", text: "button#find submit" },
       { t: 10, type: "click", text: "a → /c/[campaign]" },
-      { t: 12.1, type: "request", text: "POST /u/[handle] 500" },
+      { t: 12.1, type: "request", text: "POST /u/[handle].data 500" },
       { t: 15, type: "page", text: "error shown" },
     ]);
-    expect(out.errors).toEqual(["TypeError: Cannot read properties of undefined (reading 'map')", "Error: lookup failed for [email] at /write see [link]"]);
+    expect(out.errors).toEqual([
+      "TypeError: Cannot read properties of undefined (reading <value>)",
+      "Error: lookup failed for [email] at /write see [link]",
+      "Error: no campaign at /c/[campaign] for <value>",
+    ]);
   });
 
   it("refuses junk and oversized input, and stays small and fast on hostile input", () => {
@@ -125,7 +136,7 @@ describe("technical details in the triage issue", () => {
     await triageFeedback(db, ai.llm, gh.cfg, { fetchImpl: ai.fetchImpl });
     const body = gh.issues[0].body;
     expect(body).toContain("<details><summary>Technical details");
-    expect(body).toContain("POST /u/[handle] 500");
+    expect(body).toContain("POST /u/[handle].data 500");
     expect(body).toContain("Page: `/u/[handle]`");
     expect(body).not.toMatch(/jane|94110|PTSD/);
   });
@@ -155,21 +166,26 @@ describe("emailFixedReports", () => {
     const { sent, send } = sentTo();
     const opts = { siteUrl: "https://democracy.io", send };
 
-    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX.slice(0, 12)] });
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX] });
     expect(sent).toHaveLength(0); // still open
 
     close(gh, 1, "completed");
-    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX.slice(0, 12)] });
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX] });
     expect(sent).toHaveLength(0); // no "Fixed in" comment
 
+    gh.issues[0].comments.push(`Another person reported this.\n\nFixed in sinak/democracy.io@${FIX}\n\n<!-- dio-feedback:x -->`);
+    gh.issues[0].comments.push(`Fixed in ${FIX}`);
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX] });
+    expect(sent).toHaveLength(0); // neither a report's comment nor a loose sha counts
+
     gh.issues[0].comments.push(`Fixed in sinak/democracy.io@${FIX} (PR 205).`);
-    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: ["111111111111"] });
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: ["1".repeat(40)] });
     expect(sent).toHaveLength(0); // this build doesn't have the fix
 
     await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [] });
     expect(sent).toHaveLength(0); // unknown build
 
-    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: ["111111111111", FIX.slice(0, 12)] });
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: ["1".repeat(40), FIX] });
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe("jane@example.com");
     expect(sent[0].subject).toBe("The problem you reported on Democracy.io is fixed");
@@ -178,7 +194,7 @@ describe("emailFixedReports", () => {
     expect(row?.reply_email).toBeNull();
     expect(row?.notified_at).toMatch(/^\d{4}-/);
 
-    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX.slice(0, 12)] });
+    await emailFixedReports(db, gh.cfg, { ...opts, buildCommits: [FIX] });
     expect(sent).toHaveLength(1);
   });
 
@@ -187,9 +203,9 @@ describe("emailFixedReports", () => {
     await report(gh, "sam@example.com");
     await report(gh, "SAM@example.com", { dup: 1 });
     await report(gh, "kim@example.com", { dup: 1 });
-    close(gh, 1, "completed", `Fixed in ${FIX.slice(0, 12)}`);
+    close(gh, 1, "completed", `Fixed in sinak/democracy.io@${FIX}`);
     const { sent, send } = sentTo();
-    const opts = { siteUrl: "https://democracy.io", send, buildCommits: [FIX.slice(0, 12)] };
+    const opts = { siteUrl: "https://democracy.io", send, buildCommits: [FIX] };
     await Promise.all([emailFixedReports(db, gh.cfg, opts), emailFixedReports(db, gh.cfg, opts)]);
     expect(sent.map((m) => m.to).sort()).toEqual(["kim@example.com", "sam@example.com"]);
   });
@@ -197,30 +213,45 @@ describe("emailFixedReports", () => {
   it("emails nobody for not planned, for 'other' feedback, or for old rows without consent", async () => {
     const gh = fakeGitHub();
     await report(gh, "a@example.com");
-    close(gh, 1, "not_planned", `Fixed in ${FIX}`);
+    close(gh, 1, "not_planned", `Fixed in sinak/democracy.io@${FIX}`);
     await report(gh, "b@example.com", { kind: "other" });
     await report(gh, "c@example.com", { notify: false });
-    close(gh, 2, "completed", `Fixed in ${FIX}`);
-    close(gh, 3, "completed", `Fixed in ${FIX}`);
+    close(gh, 2, "completed", `Fixed in sinak/democracy.io@${FIX}`);
+    close(gh, 3, "completed", `Fixed in sinak/democracy.io@${FIX}`);
     const { sent, send } = sentTo();
-    await emailFixedReports(db, gh.cfg, { siteUrl: "https://democracy.io", send, buildCommits: [FIX.slice(0, 12)] });
+    await emailFixedReports(db, gh.cfg, { siteUrl: "https://democracy.io", send, buildCommits: [FIX] });
     expect(sent).toHaveLength(0);
     const rows = (await db.prepare("SELECT reply_email FROM feedback ORDER BY created_at").all<{ reply_email: string }>()).results;
     expect(rows.map((r) => r.reply_email)).toEqual(["a@example.com", "b@example.com", "c@example.com"]);
+    const declined = await db.prepare("SELECT notified_at FROM feedback WHERE reply_email = 'a@example.com'").first<{ notified_at: string }>();
+    expect(declined?.notified_at).toMatch(/^declined /);
+  });
+
+  it("follows 'Duplicate of #N' to the issue that gets fixed", async () => {
+    const gh = fakeGitHub();
+    await report(gh, "a@example.com");
+    await report(gh, "b@example.com");
+    close(gh, 2, "not_planned", "Duplicate of #1");
+    const { sent, send } = sentTo();
+    const opts = { siteUrl: "https://democracy.io", send, buildCommits: [FIX] };
+    await emailFixedReports(db, gh.cfg, opts);
+    close(gh, 1, "completed", `Fixed in sinak/democracy.io@${FIX}`);
+    await emailFixedReports(db, gh.cfg, opts);
+    expect(sent.map((m) => m.to).sort()).toEqual(["a@example.com", "b@example.com"]);
   });
 
   it("marks a failed send instead of retrying it, and carries on with the rest", async () => {
     const gh = fakeGitHub();
     await report(gh, "bad@example.com");
     await report(gh, "good@example.com");
-    close(gh, 1, "completed", `Fixed in ${FIX}`);
-    close(gh, 2, "completed", `Fixed in ${FIX}`);
+    close(gh, 1, "completed", `Fixed in sinak/democracy.io@${FIX}`);
+    close(gh, 2, "completed", `Fixed in sinak/democracy.io@${FIX}`);
     const sent: string[] = [];
     const send = async (m: { to: string }) => {
       if (m.to.startsWith("bad")) throw new Error("rejected");
       sent.push(m.to);
     };
-    const r = await emailFixedReports(db, gh.cfg, { siteUrl: "https://democracy.io", send, buildCommits: [FIX.slice(0, 12)] });
+    const r = await emailFixedReports(db, gh.cfg, { siteUrl: "https://democracy.io", send, buildCommits: [FIX] });
     expect(sent).toEqual(["good@example.com"]);
     expect(r.errors).toHaveLength(1);
     expect(r.errors[0]).not.toContain("bad@");

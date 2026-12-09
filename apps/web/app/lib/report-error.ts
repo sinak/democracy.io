@@ -12,7 +12,7 @@ export function reportError(error: unknown, extra?: { route?: string }) {
   if (e.message === "Unexpected Server Error") return;
   const key = `${e.name}:${e.message}`;
   // Kept for the Feedback panel's technical details, even past the send limit.
-  noteError(key);
+  noteError(key, e.stack);
   if (seen.has(key) || sent >= 5) return;
   seen.add(key);
   sent++;

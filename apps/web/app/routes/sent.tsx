@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
-import { notePageProblem, openFeedback } from "~/lib/feedback-context";
+import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
@@ -98,7 +98,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
   const failedKey = failed.join(",");
   useEffect(() => {
-    if (failedKey) notePageProblem({ logged: false, offices: failedKey.split(",") });
+    if (!failedKey) return;
+    notePageProblem({ logged: false, offices: failedKey.split(",") });
+    return clearPageProblem;
   }, [failedKey]);
   const shareUrl = result.campaign ? `${site}/c/${result.campaign.slug}` : site;
   const shareText = result.campaign
@@ -163,7 +165,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                     onClick={(e) => {
                       // With JavaScript running, the Feedback panel opens here, with the offices attached.
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                      if (openFeedback("problem")) e.preventDefault();
+                      if (openFeedback("problem", [o.bioguideId])) e.preventDefault();
                     }}
                   >
                     tell us what happened

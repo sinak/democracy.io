@@ -19,6 +19,8 @@ export interface TrailItem {
 
 export interface TechnicalDetails {
   page: { path: string; seconds_on_site: number; came_from?: string };
+  /** Offices that didn't accept a message (on /sent): bioguide ids only. */
+  failed_offices?: string[];
   browser: {
     viewport: [number, number];
     screen: [number, number];
@@ -81,20 +83,37 @@ function setProblem(p: PageProblem | null) {
   listeners.forEach((fn) => fn());
 }
 
-/** A page calls this when it shows the person an error (an error page, a failed send). */
+/**
+ * A page calls this when it shows the person an error (an error page, a failed
+ * send), from an effect whose cleanup calls clearPageProblem, so the button
+ * goes back to normal when that page goes away.
+ */
 export function notePageProblem(p: PageProblem) {
   note("page", "error shown");
   if (typeof navigator !== "undefined" && navigator.onLine === false) return; // their connection, not our bug
   setProblem(p);
 }
-/** Back to the plain "Feedback" button: after a report is sent, or on moving to another page. */
+/** Back to the plain "Feedback" button: after a report is sent, or when the page showing the error goes away. */
 export function clearPageProblem() {
   if (problem) setProblem(null);
 }
 
-/** Errors on this page, from the error reporter (report-error.ts). */
-export function noteError(message: string) {
-  const m = clip(message, 200);
+// Errors from browser extensions, ad blockers and the network aren't ours (as in feedback.server.ts).
+const NOISE = /^(?:\w*Error: )?(?:Script error\.?$|ResizeObserver loop|Failed to fetch|NetworkError|Load failed|network error|Non-Error|Importing a module script failed|error loading dynamically imported module)/i;
+
+/** Errors on this page, from the error reporter (report-error.ts): cleaned the way the server cleans them, roughly. */
+export function noteError(message: string, stack?: string | null) {
+  if (/extension:\/\//.test(`${message} ${stack ?? ""}`) || NOISE.test(message)) return;
+  const m = clip(
+    message
+      .slice(0, 400)
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
+      .replace(/(["'`]).{0,120}?\1/g, "<value>")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/(^|[\s(])(\/[^\s)]*)/g, (_, pre: string, path: string) => pre + routeTemplate(path))
+      .replace(/\d{5,}/g, "[number]"),
+    200,
+  );
   if (!m || errors.includes(m)) return;
   errors.push(m);
   if (errors.length > 5) errors.shift();
@@ -106,9 +125,14 @@ export function notePageChange(path: string) {
 
 /** Opens the panel from anywhere, e.g. the error page's "report the problem" link. */
 export const OPEN_EVENT = "dio:open-feedback";
+export interface OpenFeedbackDetail {
+  kind?: "problem" | "idea" | "other";
+  /** Offices that didn't accept a message, when opened from that office's line on /sent. */
+  offices?: string[];
+}
 /** True if the panel opened; false if there's no panel on this page (follow the link instead). */
-export function openFeedback(kind?: "problem" | "idea" | "other"): boolean {
-  const ev = new CustomEvent(OPEN_EVENT, { detail: { kind }, cancelable: true });
+export function openFeedback(kind?: OpenFeedbackDetail["kind"], offices?: string[]): boolean {
+  const ev = new CustomEvent<OpenFeedbackDetail>(OPEN_EVENT, { detail: { kind, offices }, cancelable: true });
   // The panel cancels the event to say it took it.
   return !window.dispatchEvent(ev);
 }
@@ -140,7 +164,8 @@ export function technicalDetails(): TechnicalDetails {
 /** "button#send submit", "a → /topics/[slug]": which control, never its label or value. */
 function describeClick(el: Element): string {
   const tag = el.tagName.toLowerCase();
-  const id = el.id && /^[\w:-]{1,60}$/.test(el.id) ? `#${el.id}` : "";
+  // Only plain word ids (like "find-reps"), never generated or data-derived ones.
+  const id = el.id && /^[a-z][a-z-]{0,40}$/.test(el.id) ? `#${el.id}` : "";
   if (el instanceof HTMLAnchorElement) {
     const u = el.href ? sameSite(el.href) : null;
     return `${tag}${id} → ${u ? routeTemplate(u.pathname) : el.href ? "external" : "none"}`;

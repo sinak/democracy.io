@@ -17,7 +17,7 @@ import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
 import { FeedbackButton } from "~/components/feedback-button";
-import { installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
+import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await getUser(env.DB, request).catch(() => null);
@@ -85,12 +85,15 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   const { pathname } = useLocation();
   useReporting();
+  // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
+  const logged = !isRouteErrorResponse(error) || error.status >= 500;
   useEffect(() => {
     if (!isRouteErrorResponse(error)) reportError(error);
-    // The Feedback button turns into "Report a problem" on an error page (not on a 404). Thrown
-    // errors and server errors (5xx) were logged; other 4xx pages weren't.
-    if (!notFound) notePageProblem({ logged: !isRouteErrorResponse(error) || error.status >= 500 });
-  }, [error, notFound]);
+    // The Feedback button turns into "Report a problem" on an error page (not on a 404), until it goes away.
+    if (notFound) return;
+    notePageProblem({ logged });
+    return clearPageProblem;
+  }, [error, notFound, logged]);
   let message = "Something went wrong";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;
@@ -118,7 +121,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
         </p>
         {!notFound && (
           <p className="mt-6 text-[15px] text-muted">
-            We log errors like this automatically. If you can tell us what you were doing,{" "}
+            {logged ? "We log errors like this automatically. If you can tell us what you were doing, " : "If this looks wrong, "}
             <Link
               to={`/feedback?kind=problem&from=${encodeURIComponent(pathname)}`}
               reloadDocument

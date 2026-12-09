@@ -155,12 +155,14 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                   {f.summary && <p className="mt-1 text-sm text-muted">Filed as: {f.summary}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     {f.reply_email && <a href={`mailto:${encodeURIComponent(f.reply_email)}?subject=${encodeURIComponent("Your Democracy.io feedback")}`}>Reply to {f.reply_email}</a>}
-                    {f.notify_when_fixed === 1 && (
+                    {f.notify_when_fixed === 1 && (f.status === "filed" || f.notified_at) && (
                       <span className="text-sm text-muted">
                         {!f.notified_at
                           ? "Gets an email when it's fixed"
                           : f.notified_at.startsWith("failed")
                             ? "The \"it's fixed\" email failed: reply by hand"
+                            : f.notified_at.startsWith("declined")
+                              ? "Closed without a fix: reply by hand if it helps"
                             : f.notified_at.startsWith("sending")
                               ? "\"It's fixed\" email may not have gone out"
                               : `Told it's fixed ${f.notified_at.slice(0, 10)}`}

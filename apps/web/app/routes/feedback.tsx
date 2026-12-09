@@ -88,7 +88,9 @@ export async function action({ request }: Route.ActionArgs) {
         // From the floating Feedback button, when "Include technical details" is on.
         ...(() => {
           const technical = cleanDetails(form.get("details"));
-          return technical ? { technical } : {};
+          if (!technical) return {};
+          const offices = technical.failed_offices as string[] | undefined;
+          return offices?.length ? { technical, failedOffices: offices } : { technical };
         })(),
       },
       // Both forms say "we'll email you when it's fixed" for problems and ideas.
@@ -196,7 +198,10 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
           </label>
           <label className={labelClass}>
             <span>
-              Email <span className="font-normal text-muted">(optional: for a reply, or to hear if we fix it)</span>
+              Email{" "}
+              <span className="font-normal text-muted">
+                {kind === "problem" ? "(optional: for a reply, or to hear if we fix it)" : kind === "idea" ? "(optional: for a reply, or to hear if we build it)" : "(optional, only if you'd like a reply)"}
+              </span>
             </span>
             <input name="email" type="email" autoComplete="email" defaultValue={values?.replyEmail ?? ""} className={inputClass} />
           </label>

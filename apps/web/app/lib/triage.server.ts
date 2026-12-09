@@ -10,7 +10,7 @@ const TRIAGE_SCHEMA = {
   schema: obj({ category: { type: "string", enum: ["bug", "idea", "question", "praise", "spam"] }, title: str, summary: str, duplicate_of: nullable({ type: "integer" }) }),
 };
 import { scrub } from "./feedback.server";
-import { closedIssuesSince, commentOnIssue, createIssue, getIssue, githubConfigured, issueComments, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
+import { commentOnIssue, createIssue, getIssue, githubConfigured, issueComments, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
 
 export const LABELS = {
   fromSite: "from-site",
@@ -470,76 +470,93 @@ export async function feedbackDigest(db: D1Database, since: string): Promise<str
 }
 
 export interface FixedEmailOptions {
-  /** Short (12-character) hashes of the commits in the running build, from vite.config.ts. Empty: nobody is emailed. */
+  /** Full hashes of the commits in the running build (vite.config.ts). Empty: nobody is emailed. */
   buildCommits: string[];
   siteUrl: string;
   send: (m: { to: string; subject: string; text: string }) => Promise<unknown>;
   now?: number;
+  /** Issues checked per run. */
+  limit?: number;
 }
 
-/** The commit named in the fixer's closing comment: "Fixed in sinak/democracy.io@<sha>" (docs/ai-fixer.md). */
-export const FIXED_IN = /\bFixed in (?:[\w.-]+\/[\w.-]+@)?([0-9a-f]{12,40})\b/i;
+/**
+ * The fixer's closing comment, on its own first line: "Fixed in sinak/democracy.io@<full sha>"
+ * (docs/ai-fixer.md). Comments that carry a report (duplicates) are never read for it.
+ */
+export const FIXED_IN = /^Fixed in sinak\/democracy\.io@([0-9a-f]{40})\b/;
+const DUPLICATE_OF = /^Duplicate of #(\d+)\b/;
+const REPORT_COMMENT = /<!-- dio-(feedback|error):/;
 
 /**
  * Emails people who asked to hear when their problem or idea is fixed, once,
- * when its issue was closed as completed with a "Fixed in <commit>" comment and
- * that commit is in the build this Worker runs (so the fix is live here). Rows
- * are claimed before sending, so overlapping runs can't email twice; one email
- * per address per issue; the address is deleted after. Issues closed as not
- * planned email nobody.
+ * when its issue was closed as completed with a "Fixed in" comment naming a
+ * commit that's in the build this Worker runs (so the fix is live here).
+ * Issues are looked up from the waiting rows themselves, a few per run in
+ * rotation. Each address is claimed just before its email, so overlapping runs
+ * can't send twice and an interrupted run leaves the others waiting; the
+ * address is deleted after. Closed as not planned: nobody is emailed, except
+ * that "Duplicate of #N" moves them to issue N.
  */
 export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: FixedEmailOptions) {
-  const built = new Set(opts.buildCommits.map((c) => c.slice(0, 12).toLowerCase()));
+  const built = new Set(opts.buildCommits.map((c) => c.toLowerCase()).filter((c) => /^[0-9a-f]{40}$/.test(c)));
   const out = { emailed: 0, errors: [] as string[] };
   if (!built.size || !(await canFile(gh))) return out;
-  const waiting = (
-    await db
-      .prepare(
-        `SELECT DISTINCT github_issue FROM feedback
-         WHERE status = 'filed' AND notify_when_fixed = 1 AND reply_email IS NOT NULL AND notified_at IS NULL AND github_issue IS NOT NULL`,
-      )
-      .all<{ github_issue: number }>()
-  ).results.map((r) => r.github_issue);
-  if (!waiting.length) return out;
+  const pending = `status = 'filed' AND notify_when_fixed = 1 AND reply_email IS NOT NULL AND notified_at IS NULL`;
+  const issues = (
+    await db.prepare(`SELECT DISTINCT github_issue AS n FROM feedback WHERE ${pending} AND github_issue IS NOT NULL ORDER BY github_issue`).all<{ n: number }>()
+  ).results.map((r) => r.n);
+  if (!issues.length) return out;
   const now = opts.now ?? Date.now();
-  // One call for every issue closed lately; older ones have had their chance.
-  const closed = await closedIssuesSince(gh, LABELS.fromSite, new Date(now - 45 * 86400_000).toISOString());
-  for (const issue of closed) {
-    if (!waiting.includes(issue.number) || issue.state_reason !== "completed") continue;
+  const limit = opts.limit ?? 25;
+  // A different slice each hour, so every waiting issue is looked at regularly however many there are.
+  const start = issues.length > limit ? (Math.floor(now / 3600_000) * limit) % issues.length : 0;
+  const batch = [...issues.slice(start), ...issues.slice(0, start)].slice(0, limit);
+  for (const number of batch) {
     try {
-      const comments = await issueComments(gh, issue.number);
-      const fix = comments.map((c) => FIXED_IN.exec(c.body ?? "")?.[1]).filter(Boolean).pop();
-      if (!fix || !built.has(fix.slice(0, 12).toLowerCase())) continue;
+      const issue = await getIssue(gh, number);
+      if (issue.state !== "closed") continue;
+      const comments = (await issueComments(gh, number)).map((c) => (c.body ?? "").trim()).filter((b) => !REPORT_COMMENT.test(b));
       const stamp = new Date(now).toISOString();
-      // Claim every waiting row for this issue at once: a second run finds none.
-      const claimed = (
-        await db
-          .prepare(
-            `UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND status = 'filed' AND notify_when_fixed = 1
-             AND reply_email IS NOT NULL AND notified_at IS NULL RETURNING id, created_at, category, reply_email`,
-          )
-          .bind(`sending ${stamp}`, issue.number)
-          .all<{ id: string; created_at: string; category: string | null; reply_email: string }>()
-      ).results;
-      const byAddress = new Map<string, typeof claimed>();
-      for (const r of claimed) byAddress.set(r.reply_email.toLowerCase(), [...(byAddress.get(r.reply_email.toLowerCase()) ?? []), r]);
-      for (const rows of byAddress.values()) {
+      if (issue.state_reason !== "completed") {
+        const dup = comments.map((b) => DUPLICATE_OF.exec(b)?.[1]).filter(Boolean).pop();
+        if (dup && Number(dup) !== number) {
+          await db.prepare(`UPDATE feedback SET github_issue = ? WHERE github_issue = ? AND ${pending}`).bind(Number(dup), number).run();
+        } else {
+          // Closed without a fix: no email, and no more checking. The address stays for a personal reply.
+          await db.prepare(`UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND ${pending}`).bind(`declined ${stamp}`, number).run();
+        }
+        continue;
+      }
+      const fix = comments.map((b) => FIXED_IN.exec(b)?.[1]).filter(Boolean).pop();
+      if (!fix || !built.has(fix)) continue;
+      const addresses = (
+        await db.prepare(`SELECT DISTINCT lower(reply_email) AS email FROM feedback WHERE github_issue = ? AND ${pending}`).bind(number).all<{ email: string }>()
+      ).results.map((r) => r.email);
+      for (const address of addresses) {
+        // Claim this address's rows for this issue; a run that already did gets nothing back.
+        const claim = `sending ${crypto.randomUUID()}`;
+        const rows = (
+          await db
+            .prepare(`UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND lower(reply_email) = ? AND ${pending} RETURNING created_at, category, reply_email`)
+            .bind(claim, number, address)
+            .all<{ created_at: string; category: string | null; reply_email: string }>()
+        ).results;
+        if (!rows.length) continue;
         const first = rows.reduce((a, b) => (a.created_at <= b.created_at ? a : b));
-        const ids = rows.map((r) => r.id);
-        const marks = ids.map(() => "?").join(", ");
         try {
           await opts.send({ to: first.reply_email, ...fixedEmail(first, opts.siteUrl) });
-          // The address has done its job, so it isn't kept.
-          await db.prepare(`UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE id IN (${marks})`).bind(stamp, ...ids).run();
-          out.emailed++;
         } catch (err) {
-          // Not retried: the email may have gone out. The address stays for a personal reply from /admin/feedback.
-          await db.prepare(`UPDATE feedback SET notified_at = ? WHERE id IN (${marks})`).bind(`failed ${stamp}`, ...ids).run();
-          out.errors.push(`email for issue #${issue.number}: ${(err as Error).name}`);
+          // Not retried: it may have gone out. Shown on /admin/feedback for a personal reply.
+          await db.prepare("UPDATE feedback SET notified_at = ? WHERE notified_at = ?").bind(`failed ${stamp}`, claim).run();
+          out.errors.push(`email for issue #${number}: ${(err as Error).name}`);
+          continue;
         }
+        // The address has done its job, so it isn't kept.
+        await db.prepare("UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE notified_at = ?").bind(stamp, claim).run();
+        out.emailed++;
       }
     } catch (err) {
-      out.errors.push(`issue #${issue.number}: ${(err as Error).message}`);
+      out.errors.push(`issue #${number}: ${(err as Error).message}`);
     }
   }
   return out;

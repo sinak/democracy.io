@@ -14,7 +14,16 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useFetcher, useLocation } from "react-router";
 import { buttonPrimary } from "~/components/site";
 import { MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
-import { clearPageProblem, currentProblem, onProblemChange, OPEN_EVENT, technicalDetails, type PageProblem, type TechnicalDetails } from "~/lib/feedback-context";
+import {
+  clearPageProblem,
+  currentProblem,
+  onProblemChange,
+  OPEN_EVENT,
+  technicalDetails,
+  type OpenFeedbackDetail,
+  type PageProblem,
+  type TechnicalDetails,
+} from "~/lib/feedback-context";
 import { routeTemplate } from "~/lib/route-template";
 
 const KINDS: Array<{ value: FeedbackKind; label: string }> = [
@@ -81,9 +90,9 @@ export function FeedbackButton() {
     setProblem(currentProblem());
     return onProblemChange(() => setProblem(currentProblem()));
   }, []);
-  // A new page starts fresh.
+  // Moving to another page closes the panel (the page that showed an error clears that itself when it goes).
   useEffect(() => {
-    if (pathname !== firstPath.current) clearPageProblem();
+    if (pathname !== firstPath.current) setOpen(false);
     firstPath.current = pathname;
   }, [pathname]);
 
@@ -102,15 +111,20 @@ export function FeedbackButton() {
     };
   }, []);
 
-  function show(want?: FeedbackKind) {
+  function show(want?: FeedbackKind, offices?: string[]) {
+    const p = currentProblem();
     setDone(null);
     setLocalError(null);
-    setShowServerErrors(false);
-    setKind(want ?? (currentProblem() ? "problem" : kind));
-    // One snapshot, taken now: it's what the preview shows and what's sent.
-    setSnapshot(technicalDetails());
+    // A report still sending keeps its answer visible.
+    if (fetcher.state === "idle") setShowServerErrors(false);
+    setKind(want ?? (p ? "problem" : kind));
+    // One snapshot, taken now: it's what the preview shows and what's sent (only if the box is ticked).
+    const failed = (offices?.length ? offices : p?.offices ?? []).filter((o) => /^[A-Z]\d{6}$/.test(o)).slice(0, 5);
+    setSnapshot({ ...technicalDetails(), ...(failed.length ? { failed_offices: failed } : {}) });
     setOpen(true);
   }
+  const showRef = useRef(show);
+  showRef.current = show;
 
   // Open and close the native dialog with the state.
   useEffect(() => {
@@ -128,38 +142,49 @@ export function FeedbackButton() {
     if (hidden) return;
     const onOpen = (ev: Event) => {
       ev.preventDefault();
-      show((ev as CustomEvent<{ kind?: FeedbackKind }>).detail?.kind);
+      const detail = (ev as CustomEvent<OpenFeedbackDetail>).detail ?? {};
+      showRef.current(detail.kind, detail.offices);
     };
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
-  });
+  }, [hidden]);
 
-  // On phones the sheet sits on top of the on-screen keyboard (iOS shrinks only the visual viewport).
+  // While open: the page behind doesn't scroll, and the panel stays above an on-screen keyboard
+  // (iOS shrinks only the visual viewport), on phones in either orientation and on tablets.
   useEffect(() => {
     const vv = window.visualViewport;
     const d = dialog.current;
-    if (!open || !vv || !d) return;
+    if (!open || !d) return;
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";
     const narrow = matchMedia(NARROW);
     const place = () => {
-      if (!narrow.matches) {
+      if (!vv) return;
+      const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      if (!covered && !narrow.matches) {
         d.style.bottom = "";
         d.style.maxHeight = "";
         return;
       }
-      const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      d.style.bottom = `${covered}px`;
-      d.style.maxHeight = `${Math.round(vv.height * 0.92)}px`;
+      const gap = narrow.matches ? 0 : 8;
+      d.style.bottom = `${covered + gap}px`;
+      d.style.maxHeight = `${Math.round(vv.height * (narrow.matches ? 0.92 : 1) - gap * 2)}px`;
     };
     place();
-    vv.addEventListener("resize", place);
-    vv.addEventListener("scroll", place);
+    vv?.addEventListener("resize", place);
+    vv?.addEventListener("scroll", place);
     return () => {
-      vv.removeEventListener("resize", place);
-      vv.removeEventListener("scroll", place);
+      root.style.overflow = overflow;
+      vv?.removeEventListener("resize", place);
+      vv?.removeEventListener("scroll", place);
       d.style.bottom = "";
       d.style.maxHeight = "";
     };
   }, [open]);
+
+  // Close on a click in the dimmed area only when the press started there too (not a text selection dragged out).
+  const pressedOutside = useRef(false);
 
   // The server's answer to what was sent. The fields are read-only meanwhile, so nothing typed later is lost.
   useEffect(() => {
@@ -183,7 +208,7 @@ export function FeedbackButton() {
   const status = sending ? "Sending…" : localError ? localError.text : serverErrors ? serverErrors.join(" ") : "";
   const bad = !sending && Boolean(localError || serverErrors);
   const heading = problem ? "Report a problem" : "Send feedback";
-  const offices = problem?.offices ?? [];
+  const offices = snapshot?.failed_offices ?? [];
 
   function submit(ev: React.FormEvent<HTMLFormElement>) {
     ev.preventDefault();
@@ -203,7 +228,6 @@ export function FeedbackButton() {
     const form = new FormData(ev.currentTarget);
     form.set("from", routeTemplate(location.pathname));
     if (include && snapshot) form.set("details", JSON.stringify(snapshot));
-    if (kind === "problem" && offices.length) form.set("context", `offices=${offices.join(",")}`);
     submitted.current = { kind, withEmail: Boolean(email.trim()) };
     setShowServerErrors(true);
     fetcher.submit(form, { method: "post", action: "/feedback" });
@@ -229,7 +253,7 @@ export function FeedbackButton() {
     ? problem.logged
       ? "We logged this error automatically. What were you doing when it happened?"
       : offices.length
-        ? "Tell us what happened. We’ll include which offices didn’t accept your message, but not your letter."
+        ? "Tell us what happened. With technical details on, we’ll include which offices didn’t accept your message (never your letter)."
         : "Tell us what happened, and what you expected."
     : null;
 
@@ -270,13 +294,18 @@ export function FeedbackButton() {
             if (document.activeElement === document.body) pill.current?.focus();
           });
         }}
-        onClick={(e) => {
-          // A click on the dimmed area around the panel (the dialog itself, not its contents) closes it.
-          if (e.target === dialog.current) dialog.current.close();
+        onPointerDown={(e) => {
+          pressedOutside.current = e.target === dialog.current;
         }}
-        className="capitol-top fixed inset-x-0 top-auto bottom-0 z-[61] m-0 max-h-[92dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-0 border-t border-line p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(43,43,46,0.35)] backdrop:bg-ink/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(43,43,46,0.05),0_22px_48px_-20px_rgba(43,43,46,0.45)] sm:backdrop:bg-ink/10 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
+        onClick={(e) => {
+          // The dialog element itself is only hit outside the panel's box (its contents fill it).
+          if (e.target === dialog.current && pressedOutside.current) dialog.current.close();
+          pressedOutside.current = false;
+        }}
+        className="fixed inset-x-0 top-auto bottom-0 z-[61] m-0 hidden max-h-[92dvh] open:flex w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-line p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(43,43,46,0.35)] backdrop:bg-ink/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(43,43,46,0.05),0_22px_48px_-20px_rgba(43,43,46,0.45)] sm:backdrop:bg-ink/10 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
       >
-        <div className="px-5 pb-[max(20px,env(safe-area-inset-bottom))]">
+        <div aria-hidden="true" className="capitol-bar h-1 flex-none" />
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(20px,env(safe-area-inset-bottom))]">
           <div className="flex items-center justify-between pt-4 pb-3">
             <h2 ref={title} id={`${id}-title`} tabIndex={-1} className="font-display text-[22px] leading-tight font-bold focus:outline-none">
               {heading}
@@ -389,7 +418,7 @@ export function FeedbackButton() {
                 Include technical details
               </label>
               <p id={`${id}-include-note`} className="mb-1 ml-[30px] text-[13px] text-muted">
-                Your browser and screen size, recent errors, and your last few steps on Democracy.io: the pages you opened and which buttons and links you clicked. Never what you typed or what a page shows. Unticked, we only get the page you’re on.
+                Your browser and screen size, recent errors, and your last few steps on Democracy.io: the pages you opened and which buttons and links you clicked.{offices.length ? " Also which offices didn’t accept your message." : ""} Never what you typed or what a page shows. Unticked, we only get the page you’re on.
               </p>
               <details className="mb-4 ml-[30px] text-[13px]">
                 <summary className="inline-flex min-h-11 cursor-pointer items-center font-semibold text-link">See exactly what’s sent</summary>
@@ -398,7 +427,7 @@ export function FeedbackButton() {
                   aria-label="The technical details that will be sent"
                   className="mt-1 max-h-[220px] overflow-auto rounded-[8px] border border-line bg-sand p-2.5 font-mono text-[11.5px] leading-snug break-words whitespace-pre-wrap text-body"
                 >
-                  {include && snapshot ? JSON.stringify(snapshot, null, 2) : JSON.stringify({ page: routeTemplate(pathname) }, null, 2)}
+                  {include && snapshot ? JSON.stringify(snapshot, null, 2) : JSON.stringify({ page: { path: routeTemplate(pathname) } }, null, 2)}
                 </pre>
               </details>
 
@@ -412,7 +441,7 @@ export function FeedbackButton() {
               </div>
               <p className="mt-4 text-[13px] text-muted">
                 Your email is only used to reply or to tell you it’s fixed. An AI model writes the summary our developers and AI tools work from, without personal details.{" "}
-                <a href="/privacy" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center sm:min-h-0">
+                <a href="/privacy" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center underline sm:min-h-0">
                   Privacy policy<span className="sr-only"> (opens in a new tab)</span>
                 </a>
               </p>

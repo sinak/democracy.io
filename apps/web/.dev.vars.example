@@ -18,3 +18,6 @@ SITE_URL=http://localhost:5173
 OPENROUTER_BASE_URL=http://localhost:8799
 OPENROUTER_API_KEY=dev
 ADMIN_EMAIL=admin@example.com
+# Voice notes: the stand-in returns canned text. Real transcription uses the AI
+# binding (Workers AI), which needs `wrangler login`.
+TRANSCRIBE_DEV_URL=http://localhost:8799/transcribe

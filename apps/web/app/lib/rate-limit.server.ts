@@ -2,16 +2,16 @@
 export async function hit(
   db: D1Database,
   key: string,
-  { limit, windowSeconds, now = Date.now() }: { limit: number; windowSeconds: number; now?: number },
+  { limit, windowSeconds, now = Date.now(), amount = 1 }: { limit: number; windowSeconds: number; now?: number; amount?: number },
 ): Promise<{ ok: boolean; remaining: number }> {
   const windowStart = Math.floor(now / 1000 / windowSeconds) * windowSeconds;
   const row = await db
     .prepare(
-      `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
-       ON CONFLICT (key, window_start) DO UPDATE SET count = count + 1
+      `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, ?)
+       ON CONFLICT (key, window_start) DO UPDATE SET count = count + excluded.count
        RETURNING count`,
     )
-    .bind(key, windowStart)
+    .bind(key, windowStart, amount)
     .first<{ count: number }>();
   const count = row?.count ?? 1;
   return { ok: count <= limit, remaining: Math.max(0, limit - count) };
@@ -28,8 +28,8 @@ export async function sweep(db: D1Database, now = Date.now()) {
  * so the daily sweep (which removes windows older than a day) keeps it until
  * the month is over.
  */
-export async function hitMonthly(db: D1Database, key: string, limit: number, now = Date.now()) {
+export async function hitMonthly(db: D1Database, key: string, limit: number, now = Date.now(), amount = 1) {
   const d = new Date(now);
   const endOfMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
-  return hit(db, key, { limit, windowSeconds: 1, now: endOfMonth });
+  return hit(db, key, { limit, windowSeconds: 1, now: endOfMonth, amount });
 }

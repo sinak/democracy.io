@@ -4,12 +4,13 @@ import { ErrorList, Hemicycle, Page, Steps, SITE_URL, buttonOutline, buttonPrima
 import { env } from "~/lib/config.server";
 import { AddressError } from "~/lib/address.server";
 import { lookupAddress, signAddress, clientIp } from "~/lib/flow.server";
+import { readAddressForm } from "~/lib/address-form.server";
 import { hit } from "~/lib/rate-limit.server";
 import { hashIp } from "~/lib/crypto.server";
 import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
-import { StreetAddressField } from "~/components/street-address-field";
+import { StreetAddressField, ZipField } from "~/components/street-address-field";
 
 export function meta({}: Route.MetaArgs) {
   const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
@@ -40,14 +41,11 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
-  const street = String(form.get("street") ?? "").trim();
-  const city = String(form.get("city") ?? "").trim();
-  const zip = String(form.get("zip") ?? "").trim();
+  const { values, lookup } = readAddressForm(form);
   // Only pass through the parameters /write understands.
   const passed = new URLSearchParams(String(form.get("next") ?? ""));
   const next = new URLSearchParams([...passed].filter(([k, v]) => ["c", "to", "mode", "topic"].includes(k) && /^[\w-]{1,80}$/.test(v))).toString();
-  const values = { street, city, zip };
-  if (!street || !/^\d{5}(-\d{4})?$/.test(zip)) {
+  if (!lookup) {
     return data({ errors: ["Enter your street address and a 5-digit ZIP code."], values, choices: null, next }, { status: 400 });
   }
   const ipKey = await hashIp(env.IP_SALT ?? "", clientIp(request));
@@ -56,7 +54,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
   let found;
   try {
-    found = await lookupAddress({ street, city, zip });
+    found = await lookupAddress(lookup);
   } catch (err) {
     const msg = err instanceof AddressError ? "We couldn't check that address right now. Please try again in a minute." : "Something went wrong.";
     return data({ errors: [msg], values, choices: null, next }, { status: 502 });
@@ -131,6 +129,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                   ))}
                 </div>
               )}
+              {/* No city field: Smarty finds the city, state and district from the street and ZIP. */}
               <StreetAddressField
                 id="street"
                 className={labelClass}
@@ -138,31 +137,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 placeholder="1600 Pennsylvania Ave"
                 defaultValue={values?.street}
               />
-              <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.65fr_1fr] sm:gap-3.5">
-                <label className={labelClass}>
-                  City
-                  <input
-                    name="city"
-                    autoComplete="address-level2"
-                    placeholder="Washington"
-                    defaultValue={values?.city}
-                    className={inputClass}
-                  />
-                </label>
-                <label className={labelClass}>
-                  ZIP
-                  <input
-                    name="zip"
-                    required
-                    inputMode="numeric"
-                    autoComplete="postal-code"
-                    placeholder="20500"
-                    pattern="[0-9]{5}(-[0-9]{4})?"
-                    defaultValue={values?.zip}
-                    className={inputClass}
-                  />
-                </label>
-              </div>
+              <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={values?.zip} placeholder="20500" />
               <button type="submit" className={buttonPrimary + " mt-1 w-full"} disabled={busy}>
                 {busy ? "Finding your legislators…" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
               </button>

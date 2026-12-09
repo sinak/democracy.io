@@ -9,6 +9,7 @@ export default [
   route("api/topics", "routes/api.topics.ts"),
   route("api/words", "routes/api.words.ts"),
   route("api/address-suggest", "routes/api.address-suggest.ts"),
+  route("api/transcribe", "routes/api.transcribe.ts"),
   // Campaigns
   route("campaigns", "routes/campaigns-index.tsx"),
   route("campaigns/new", "routes/campaigns-new.tsx"),

@@ -41,8 +41,10 @@ export default function Privacy() {
         city and state (never your street). We ask providers not to train on this data.
       </p>
       <p>
-        Voice notes use your browser's built-in speech recognition. Your browser may send the audio to its maker's speech service (Google
-        for Chrome, Apple for Safari) to turn it into text. The audio never reaches our servers; only the resulting text does, as above.
+        Voice notes are recorded in your browser and sent to us a phrase at a time while you talk. We pass the audio straight to a
+        speech-to-text model (Whisper) on Cloudflare Workers AI, which doesn't store it or train on it, and send the words back to your
+        notes box. We don't store or log the audio or the words. As with every feature that could be abused, we count requests against a
+        one-way hash of your IP address to limit how often it can be used.
       </p>
       <p>
         To show what's happening in Congress on a topic, we research recent news with an AI model and a web search provider (Exa, through

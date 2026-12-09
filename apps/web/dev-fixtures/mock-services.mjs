@@ -31,8 +31,10 @@ function json(res, status, body) {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${port}`);
-  let body = "";
-  for await (const chunk of req) body += chunk;
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks);
+  const body = raw.toString();
   const p = url.pathname;
 
   if (p.endsWith(".json")) {
@@ -42,6 +44,11 @@ createServer(async (req, res) => {
     } catch {
       return json(res, 404, {});
     }
+  }
+  // Workers AI Whisper stand-in: canned words, so voice notes can be tested without a Cloudflare login.
+  if (p === "/transcribe") {
+    const seconds = Math.max(0, (raw.length - 44) / 32000);
+    return json(res, 200, { text: `Test phrase, ${seconds.toFixed(1)} seconds.` });
   }
   if (p === "/captcha.svg") {
     res.writeHead(200, { "content-type": "image/svg+xml" });

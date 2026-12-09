@@ -5,7 +5,7 @@ import { legislatorPath, legislatorPhotoUrl, officesFor, stateByCode } from "@di
 import type { Route } from "./+types/legislator";
 import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
-import { StreetAddressField } from "~/components/street-address-field";
+import { StreetAddressField, ZipField } from "~/components/street-address-field";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { activeCampaignsInState, topTopicsFor } from "~/lib/seo-queries.server";
 import { legislatorDays } from "~/lib/send-counts.server";
@@ -292,16 +292,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             <Form method="post" action="/?index" className="flex flex-col gap-3.5">
               <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
               <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
-              <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.6fr_1fr]">
-                <label className={labelClass}>
-                  City
-                  <input name="city" autoComplete="address-level2" className={inputClass} />
-                </label>
-                <label className={labelClass}>
-                  ZIP
-                  <input name="zip" required inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{5}(-[0-9]{4})?" className={inputClass} />
-                </label>
-              </div>
+              <ZipField labelClassName={labelClass} inputClassName={inputClass} />
               <button type="submit" className={buttonPrimary + " mt-1 w-full"}>
                 Start my message <span aria-hidden="true" className="ml-2">→</span>
               </button>

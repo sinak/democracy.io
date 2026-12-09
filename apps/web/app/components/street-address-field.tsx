@@ -35,6 +35,20 @@ function looksAutofilled(input: HTMLInputElement, e: InputEvent | Event, before:
   return kind === "insertReplacementText" && before.trim() === "" && input.value.length > 12;
 }
 
+// What may follow a picked street and still be the same address: a unit ("Apt 4",
+// "#4", "Ste 300"), or the start of one while it's being typed ("A", "Ap").
+const DESIGNATORS = ["apt", "apartment", "unit", "ste", "suite", "fl", "floor", "rm", "room", "bldg", "building", "lot", "spc", "space", "trlr", "dept", "ph", "frnt", "rear", "lowr", "uppr"];
+export function onlyAddsUnit(rest: string): boolean {
+  if (rest === "") return true;
+  if (!/^[\s,]/.test(rest)) return false;
+  const r = rest.replace(/^[\s,]+/, "").toLowerCase();
+  if (r === "" || /^#\s*[\w-]*$/.test(r)) return true;
+  const m = /^([a-z]+)\.?(\s+[\w-]*)?$/.exec(r);
+  if (!m) return false;
+  // A whole designator may have a number after it; a partial one is still being typed.
+  return m[2] !== undefined ? DESIGNATORS.includes(m[1]) : DESIGNATORS.some((d) => d.startsWith(m[1]));
+}
+
 // Once the server says suggestions are off (no key), stop asking for this page view.
 let suggestionsOff = false;
 
@@ -58,7 +72,6 @@ export function StreetAddressField({
   label = "Street address",
   placeholder,
   defaultValue,
-  defaultCity,
   id: idProp,
 }: {
   className: string;
@@ -66,8 +79,6 @@ export function StreetAddressField({
   label?: string;
   placeholder?: string;
   defaultValue?: string;
-  /** The city of a suggestion picked before the form came back with an error. */
-  defaultCity?: string;
   id?: string;
 }) {
   const auto = useId();
@@ -90,10 +101,16 @@ export function StreetAddressField({
   // Bumped whenever pending work must be ignored (new text, Escape, blur, pick, autofill).
   const generation = useRef(0);
   // What the field held right after a pick, so adding "Apt 4" doesn't reopen the list.
-  const picked = useRef<string | null>(defaultCity && defaultValue ? defaultValue : null);
-  // The picked suggestion's town, sent along (hidden) and shown under the field.
-  // Cleared as soon as the street is edited into something else.
-  const [place, setPlace] = useState<{ city: string; state: string } | null>(defaultCity ? { city: defaultCity, state: "" } : null);
+  // The picked suggestion. Its town is sent along (hidden) and shown under the
+  // field while the street and ZIP still match it, so Smarty doesn't have to
+  // choose between towns that share a ZIP. Any other edit drops it for good.
+  const picked = useRef<AddressSuggestion | null>(null);
+  const [place, setPlace] = useState<{ city: string; state: string } | null>(null);
+
+  function dropPick() {
+    picked.current = null;
+    setPlace(null);
+  }
 
   const items = list.items;
   const expanded = open && items.length > 0;
@@ -109,6 +126,17 @@ export function StreetAddressField({
   }
 
   useEffect(() => cancelPending, []);
+
+  // A ZIP changed away from the picked one means a different town: drop the pick.
+  useEffect(() => {
+    const zip = inputRef.current?.form?.elements.namedItem("zip");
+    if (!(zip instanceof HTMLInputElement)) return;
+    const onZip = () => {
+      if (picked.current && zip.value.trim().slice(0, 5) !== picked.current.zip.slice(0, 5)) dropPick();
+    };
+    zip.addEventListener("input", onZip);
+    return () => zip.removeEventListener("input", onZip);
+  }, []);
 
   function close() {
     cancelPending();
@@ -176,7 +204,7 @@ export function StreetAddressField({
     if (nativeValue) nativeValue.call(input, s.street);
     else input.value = s.street;
     before.current = s.street;
-    picked.current = s.street;
+    picked.current = s;
     setPlace(s.city ? { city: s.city, state: s.state } : null);
     setFieldValue(input.form, "zip", s.zip);
     close();
@@ -186,19 +214,19 @@ export function StreetAddressField({
   }
 
   function onInput(e: React.FormEvent<HTMLInputElement>) {
-    const value = e.currentTarget.value;
     const prev = before.current;
+    handleText(e.currentTarget.value, looksAutofilled(e.currentTarget, e.nativeEvent, prev));
+  }
+
+  function handleText(value: string, autofilled: boolean) {
     before.current = value;
     // The text changed, so nothing is highlighted any more: Enter submits what's typed.
     setActive(-1);
-    const keepsPick = picked.current !== null && value.startsWith(picked.current);
-    if (!keepsPick) {
-      picked.current = null;
-      setPlace(null);
-    }
-    if (looksAutofilled(e.currentTarget, e.nativeEvent, prev) || keepsPick) {
-      // Autofill filled the whole address, or the person is adding to a picked
-      // one (say "Apt 4"). Stay out of the way.
+    const keepsPick = picked.current !== null && value.startsWith(picked.current.street) && onlyAddsUnit(value.slice(picked.current.street.length));
+    if (!keepsPick) dropPick();
+    if (autofilled || keepsPick) {
+      // Autofill filled the whole address, or the person is adding a unit to a
+      // picked one. Stay out of the way.
       close();
       return;
     }
@@ -220,7 +248,7 @@ export function StreetAddressField({
     if (!document.execCommand("insertText", false, joined)) {
       const input = e.currentTarget;
       input.setRangeText(joined, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, "end");
-      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+      handleText(input.value, false);
     }
   }
 
@@ -414,12 +442,12 @@ export function UnitAndZipFields({
   zipPlaceholder?: string;
 }) {
   return (
-    <div className="grid grid-cols-2 items-end gap-3">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(8.75rem,1fr))] items-end gap-3">
       <label className={labelClassName}>
         <span>
           Apt / unit <span className="font-normal text-muted">(optional)</span>
         </span>
-        <input name="unit" autoComplete="address-line2" maxLength={40} defaultValue={defaultUnit} className={inputClassName} />
+        <input name="unit" autoComplete="address-line2" maxLength={32} defaultValue={defaultUnit} className={inputClassName} />
       </label>
       <label className={labelClassName}>
         ZIP

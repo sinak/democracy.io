@@ -21,7 +21,7 @@ export interface AddressSuggestion {
 }
 
 /** The ZIP field's pattern: 5 digits, optional +4 (with or without the dash; iOS's number pad has no dash), stray spaces allowed. */
-export const ZIP_PATTERN = " *[0-9]{5}(-?[0-9]{4})? *";
+export const ZIP_PATTERN = "\\s*[0-9]{5}(-?[0-9]{4})?\\s*";
 
 /** "12345", "12345-6789" or "123456789", with stray spaces, to "12345" or "12345-6789"; null if it isn't a ZIP. */
 export function normalizeZip(raw: string): string | null {

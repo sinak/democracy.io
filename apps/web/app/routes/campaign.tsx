@@ -132,7 +132,7 @@ export async function action({ params, request }: Route.ActionArgs) {
 export default function CampaignPage({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
   const joinValues = actionData?.intent === "join" && "values" in actionData ? actionData.values : undefined;
-  const joining = nav.state === "submitting" && nav.formData?.get("intent") === "join";
+  const joining = nav.state !== "idle" && nav.formData?.get("intent") === "join";
   const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
   const to = d.c.recipients === "senate" ? "Goes to your two senators" : d.c.recipients === "house" ? "Goes to your House representative" : "Goes to your House rep and both senators";
   const shareUrl = `${d.site}/c/${d.c.slug}`;
@@ -240,7 +240,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                     {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
                   </div>
                 )}
-                <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} defaultCity={joinValues?.city} />
+                <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} />
                 <UnitAndZipFields labelClassName={labelClass} inputClassName={inputClass} defaultUnit={joinValues?.unit} defaultZip={joinValues?.zip} />
                 <button className={buttonPrimary} disabled={joining}>{joining ? "Finding your legislators…" : "Continue"}</button>
               </Form>

@@ -32,6 +32,7 @@ export function fromSmarty(c: SmartyCandidate): VerifiedAddress | null {
       streetPredirection: comp.street_predirection,
       streetPostdirection: comp.street_postdirection,
       streetSuffix: comp.street_suffix,
+      secondaryDesignator: comp.secondary_designator,
       secondaryNumber: comp.secondary_number,
       cityName: comp.city_name,
       stateAbbreviation: state,

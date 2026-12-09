@@ -14,7 +14,7 @@ export function readAddressForm(form: FormData): {
   lookup: { street: string; secondary?: string; city?: string; zip: string } | null;
 } {
   const text = (name: string, max: number) => String(form.get(name) ?? "").trim().slice(0, max);
-  const values = { street: text("street", 200), unit: text("unit", 40), city: text("city", 80), zip: text("zip", 20) };
+  const values = { street: text("street", 200), unit: text("unit", 32), city: text("city", 80), zip: text("zip", 20) };
   const zip = normalizeZip(values.zip);
   if (!values.street || !zip) return { values, lookup: null };
   return { values, lookup: { street: values.street, secondary: values.unit || undefined, city: values.city || undefined, zip } };

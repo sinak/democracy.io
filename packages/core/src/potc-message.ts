@@ -9,6 +9,8 @@ export interface AddressComponents {
   streetPredirection?: string;
   streetPostdirection?: string;
   streetSuffix?: string;
+  /** "Apt", "Ste", "Unit"...; without it a secondary number is sent as "#4B". */
+  secondaryDesignator?: string;
   secondaryNumber?: string;
   cityName?: string;
   stateAbbreviation?: string;
@@ -72,6 +74,8 @@ export function makePOTCMessage(
     components.streetName,
     components.streetPostdirection,
     components.streetSuffix,
+    // The apartment or suite, so a reply can reach the person.
+    components.secondaryNumber ? (components.secondaryDesignator ? `${components.secondaryDesignator} ${components.secondaryNumber}` : `#${components.secondaryNumber}`) : undefined,
   ]
     .filter(Boolean)
     .join(' ');

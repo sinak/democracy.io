@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readAddressForm } from "../app/lib/address-form.server";
 import { verifyAddress } from "../app/lib/address.server";
 import { normalizeZip, ZIP_PATTERN } from "../app/lib/constants";
+import { onlyAddsUnit } from "../app/components/street-address-field";
 
 function form(fields: Record<string, string>) {
   const f = new FormData();
@@ -25,6 +26,9 @@ describe("normalizeZip", () => {
       expect(normalizeZip(z)).not.toBeNull();
     }
     expect(re.test("2050")).toBe(false);
+    // A pasted non-breaking space must not block the form.
+    expect(re.test("20500\u00a0")).toBe(true);
+    expect(normalizeZip("20500\u00a0")).toBe("20500");
   });
 });
 
@@ -62,5 +66,14 @@ describe("verifyAddress with a unit", () => {
     await verifyAddress({ street: "350 5th Ave", secondary: "Ste 300", zip: "10118" }, { authId: "id", authToken: "t" }, fetchImpl);
     expect(requested?.searchParams.get("secondary")).toBe("Ste 300");
     expect(requested?.searchParams.has("city")).toBe(false);
+  });
+});
+
+describe("onlyAddsUnit (what may follow a picked street and keep its city)", () => {
+  it("keeps the pick for a unit, or one being typed", () => {
+    for (const rest of ["", " Apt 4", " apt", " Ap", " #4B", ", Ste 300", " Unit", " Fl 2"]) expect(onlyAddsUnit(rest)).toBe(true);
+  });
+  it("drops it when the street itself changes", () => {
+    for (const rest of ["reet", " NW", " N", " Main", " 4", " Apt 4 Rear X"]) expect(onlyAddsUnit(rest)).toBe(false);
   });
 });

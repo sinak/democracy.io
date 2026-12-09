@@ -136,7 +136,6 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 inputClassName={inputClass}
                 placeholder="1600 Pennsylvania Ave"
                 defaultValue={values?.street}
-                defaultCity={values?.city}
               />
               <UnitAndZipFields labelClassName={labelClass} inputClassName={inputClass} defaultUnit={values?.unit} defaultZip={values?.zip} zipPlaceholder="20500" />
               <button type="submit" className={buttonPrimary + " mt-1 w-full"} disabled={busy}>

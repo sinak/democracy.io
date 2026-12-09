@@ -21,8 +21,8 @@ export function WritingHelp(props: {
   campaignLetter: string | null;
   /** The topic the page already knows: a campaign's, or one chosen on a topic page. */
   topicSlug?: string | null;
-  /** City and state ("Oakland, CA"), used only for the fuller version of a short note. */
-  place?: string | null;
+  /** The signed address token; the server reads only its city and state, for the fuller version of a short note. */
+  addressToken?: string | null;
   onApply: (text: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("words");
@@ -104,8 +104,8 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, place, onApply }: Parameters<typeof WritingHelp>[0]) {
-  const hasDraft = draft.trim().length > 40 && draft !== campaignLetter;
+function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply }: Parameters<typeof WritingHelp>[0]) {
+  const hasDraft = draft.trim().length >= 10 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
   const [questions, setQuestions] = useState<string[]>([]);
@@ -116,9 +116,12 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
-  // A fuller version of a short note, and the text it replaced while it's in use.
+  // A short note can also get a fuller version: an editable draft of its own, shown in place of
+  // the person's text while they look at it. Edits always apply to the person's own text.
   const [fuller, setFuller] = useState<string | null>(null);
-  const [beforeFuller, setBeforeFuller] = useState<string | null>(null);
+  const [fullerState, setFullerState] = useState<"none" | "loading" | "ready" | "failed">("none");
+  const [view, setView] = useState<"own" | "fuller">("own");
+  const fullerRequest = useRef(0);
 
   async function askQuestions() {
     setBusy(true);
@@ -136,28 +139,38 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   async function tighten(fromDraft: boolean) {
     setBusy(true);
     setError(null);
-    const r = await post<{ draft: string; edits: Edit[]; fuller?: string | null; aiOff?: boolean }>({
-      step: "tighten",
+    const body = {
       draft: fromDraft ? draft : "",
       vent,
-      answers: questions.map((q, i) => ({ question: q, answer: answers[i] ?? "" })),
+      answers: fromDraft ? [] : questions.map((q, i) => ({ question: q, answer: answers[i] ?? "" })),
       recipients,
       maxLength,
-      topicId,
+      topicId: fromDraft ? null : topicId,
       topicSlug,
-      place: place ?? null,
-      campaign: Boolean(campaignLetter),
-    }).catch(() => null);
+    };
+    const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean }>({ step: "tighten", ...body }).catch(() => null);
     setBusy(false);
     if (!r || !r.draft) return setError(r?.error ?? "Something went wrong. Try again.");
     setText(r.draft);
     setEdits(r.edits.map((e) => ({ ...e, state: "open" as const })));
-    setFuller(r.fuller ?? null);
-    setBeforeFuller(null);
+    setFuller(null);
+    setView("own");
+    // Not on a campaign: there the story goes above a full campaign letter already.
+    const wantFuller = Boolean(r.thin) && !r.aiOff && !campaignLetter;
+    setFullerState(wantFuller ? "loading" : "none");
     if (r.error) setError(r.error);
     else if (r.aiOff) setError("Suggestions are off on this server. Your words are below.");
-    else if (!r.edits.length && !r.fuller) setError("No changes to suggest. It reads well as it is.");
+    else if (!r.edits.length && !wantFuller) setError("No changes to suggest. It reads well as it is.");
     setStage("edits");
+    if (wantFuller) {
+      const id = ++fullerRequest.current;
+      const f = await post<{ fuller: string | null }>({ step: "fuller", ...body, draft: r.draft, address: addressToken ?? null }).catch(() => null);
+      if (id !== fullerRequest.current) return; // Started over meanwhile.
+      if (f?.fuller) {
+        setFuller(f.fuller);
+        setFullerState("ready");
+      } else setFullerState("failed");
+    }
   }
 
   function decide(i: number, accept: boolean) {
@@ -166,83 +179,84 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     setEdits((all) => all.map((x, j) => (j === i ? { ...x, state: accept ? "accepted" : "rejected" } : x)));
   }
 
+  function startOver() {
+    fullerRequest.current++;
+    setError(null);
+    setNews(null);
+    setTopicId(null);
+    setFuller(null);
+    setFullerState("none");
+    setView("own");
+    setStage("vent");
+  }
+
   if (stage === "edits") {
-    // Edits were suggested for the person's own text; once the fuller version is in, hide the ones that no longer apply.
-    const shown = edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
+    const showingFuller = view === "fuller" && fuller !== null;
+    // Edits were suggested for the person's own text: show them only with it, and only while they still apply.
+    const shown = showingFuller ? [] : edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
     return (
       <div className="flex flex-col gap-3.5">
-        {(edits.length > 0 || !fuller) && (
-          <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>
+        {fullerState === "loading" && (
+          <p role="status" className="rounded-lg border border-line bg-sand p-3.5 text-sm text-muted">Your message is short. Writing a fuller version you can use if you like…</p>
         )}
-        {error && <p role="status" className="text-sm text-muted">{error}</p>}
-        {fuller && (
-          <section aria-labelledby="fuller-h" className="flex flex-col gap-2.5 rounded-lg border border-line bg-sand p-3.5" aria-live="polite">
-            {beforeFuller === null ? (
-              <>
-                <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Your message is short. Want a fuller version?</h3>
-                <p className="text-[13.5px] leading-normal text-muted">
-                  We built it from your words, where you live and who you're writing to. It adds nothing about you. Read it, and change anything that doesn't sound like you.
-                </p>
-                <p className="rounded-md border border-line bg-white p-3 text-sm leading-relaxed whitespace-pre-wrap text-body">{fuller}</p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={buttonDark + " !px-3 !py-1.5 !text-sm"}
-                    onClick={() => {
-                      setBeforeFuller(text);
-                      setText(fuller);
-                    }}
-                  >
-                    Use the fuller version
-                  </button>
-                  <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} onClick={() => setFuller(null)}>Keep mine</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">Using the fuller version</h3>
-                <p className="text-[13.5px] leading-normal text-muted">It's in the box below. Edit it as much as you like.</p>
-                <div>
-                  <button
-                    type="button"
-                    className={buttonOutline + " !px-3 !py-1.5 !text-sm"}
-                    onClick={() => {
-                      setText(beforeFuller);
-                      setBeforeFuller(null);
-                    }}
-                  >
-                    Go back to mine
-                  </button>
-                </div>
-              </>
-            )}
+        {fullerState === "failed" && (
+          <p role="status" className="text-sm text-muted">Your message is short, and we couldn't write a fuller version right now. A sentence or two on why this matters to you will help.</p>
+        )}
+        {fullerState === "ready" && fuller !== null && (
+          <section aria-labelledby="fuller-h" className="flex flex-col gap-2 rounded-lg border border-line bg-sand p-3.5">
+            <h3 id="fuller-h" className="text-[15px] font-semibold text-ink">
+              {showingFuller ? "You're looking at the fuller version" : "Your message is short. Want a fuller version?"}
+            </h3>
+            <p className="text-[13.5px] leading-normal text-muted">
+              {showingFuller
+                ? "It's an AI draft, in the box below. Check that it says what you mean and change anything that doesn't sound like you."
+                : "An AI draft built from your words, your city and state, and general background on the issue. It adds nothing about you."}
+            </p>
+            <div>
+              <button type="button" className={buttonOutline + " !px-3 !py-1.5 !text-sm"} aria-controls="fyw-text" onClick={() => setView(showingFuller ? "own" : "fuller")}>
+                {showingFuller ? "Back to my version" : "Show the fuller version"}
+              </button>
+            </div>
+            <p role="status" className="sr-only">{showingFuller ? "The box below now shows the fuller version." : ""}</p>
           </section>
         )}
-        <ul className="flex flex-col gap-2.5" aria-live="polite">
-          {shown.map(({ e, i }) => (
-            <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.state !== "open" ? "opacity-60" : ""}`}>
-              <p>
-                <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span> <ins className="text-[#1F6B3A] no-underline">{e.replacement}</ins>
-              </p>
-              {e.reason && <p className="mt-1 text-[13px] text-muted">{e.reason}</p>}
-              {e.state === "open" ? (
-                <div className="mt-2 flex gap-2">
-                  <button type="button" onClick={() => decide(i, true)} className={buttonDark + " !px-3 !py-1.5 !text-sm"}>Accept</button>
-                  <button type="button" onClick={() => decide(i, false)} className={buttonOutline + " !px-3 !py-1.5 !text-sm"}>Skip</button>
-                </div>
-              ) : (
-                <p className="mt-1 text-[13px] font-medium">{e.state === "accepted" ? "Accepted" : "Skipped"}</p>
-              )}
-            </li>
-          ))}
-        </ul>
+        {shown.length > 0 && <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>}
+        {error && <p role="status" className="text-sm text-muted">{error}</p>}
+        {shown.length > 0 && (
+          <ul className="flex flex-col gap-2.5" aria-live="polite">
+            {shown.map(({ e, i }) => (
+              <li key={i} className={`rounded-lg border border-line bg-white p-3 text-sm ${e.state !== "open" ? "opacity-60" : ""}`}>
+                <p>
+                  <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span> <ins className="text-[#1F6B3A] no-underline">{e.replacement}</ins>
+                </p>
+                {e.reason && <p className="mt-1 text-[13px] text-muted">{e.reason}</p>}
+                {e.state === "open" ? (
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => decide(i, true)} className={buttonDark + " !px-3 !py-1.5 !text-sm"}>Accept</button>
+                    <button type="button" onClick={() => decide(i, false)} className={buttonOutline + " !px-3 !py-1.5 !text-sm"}>Skip</button>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[13px] font-medium">{e.state === "accepted" ? "Accepted" : "Skipped"}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         <label className="flex flex-col gap-1.5 text-sm font-semibold">
-          Your message so far
-          <textarea value={text} onChange={(ev) => setText(ev.target.value)} rows={8} className="rounded-lg border border-field bg-white p-3 text-[15px] leading-normal font-normal" />
+          {showingFuller ? "Fuller version (AI draft)" : "Your message so far"}
+          <textarea
+            id="fyw-text"
+            value={showingFuller ? fuller : text}
+            onChange={(ev) => (showingFuller ? setFuller(ev.target.value) : setText(ev.target.value))}
+            rows={showingFuller ? 12 : 8}
+            className="rounded-lg border border-field bg-white p-3 text-base leading-normal font-normal sm:text-[15px]"
+          />
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={buttonDark} onClick={() => onApply(text)}>Use this as my message</button>
-          <button type="button" className={buttonOutline} onClick={() => setStage("vent")}>Start over</button>
+          <button type="button" className={buttonDark} onClick={() => onApply(showingFuller ? fuller : text)}>
+            {showingFuller ? "Use the fuller version as my message" : "Use this as my message"}
+          </button>
+          <button type="button" className={buttonOutline} onClick={startOver}>Start over</button>
         </div>
       </div>
     );
@@ -257,12 +271,12 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         {questions.map((q, i) => (
           <label key={i} className="flex flex-col gap-1.5 text-sm text-body">
             {q}
-            <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-[15px]" />
+            <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]" />
           </label>
         ))}
         {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me shape my message"}</button>
-        <p className="text-[13px] leading-normal text-muted">Suggestions show as edits you accept or reject. Your notes aren't stored.</p>
+        <p className="text-[13px] leading-normal text-muted">Next you'll see edits to accept or skip, and for a short message, an optional fuller version. Your notes aren't stored.</p>
       </div>
     );
   }

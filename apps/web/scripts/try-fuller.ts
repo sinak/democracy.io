@@ -2,7 +2,7 @@
 // Usage (from apps/web): npx tsx scripts/try-fuller.ts [model-id]
 // Reads OPENROUTER_API_KEY from .dev.vars or the environment; never prints it.
 import { readFileSync } from "node:fs";
-import { assembleOwnWords, fullerDraft, isThin, tightenSuggestions, wordCount } from "../app/lib/socratic.server";
+import { DEFAULT_QUESTIONS, assembleOwnWords, fullerDraft, isThin, tightenSuggestions, wordCount } from "../app/lib/socratic.server";
 
 function key(): string {
   try {
@@ -27,15 +27,17 @@ const CASES = [
     news: { id: "edu", topic: "School counselor funding", summary: "The House Education and Workforce Committee scheduled a markup of H.R. 4821, the School Counselor Workforce Act, for December 10, 2026. The Senate has no companion bill yet." },
   },
   { place: "Fresno, CA", to: ["Representative Valadao"], vent: "I'm a nurse and we are so short staffed", answers: ["", "pass safe staffing ratios", ""] },
+  { place: "Raleigh, NC", to: ["Senator Tillis", "Senator Budd", "Representative Ross"], vent: "school funding", answers: ["", "", "yes"] },
   { place: "Tucson, AZ", to: ["Senator Kelly"], vent: "what is going on with the border, I don't know what to think", answers: [] },
 ];
 
 for (const c of CASES) {
-  const draft = assembleOwnWords(c.vent, c.answers.map((answer) => ({ question: "", answer })));
+  const answers = c.answers.map((answer, i) => ({ question: DEFAULT_QUESTIONS[i], answer }));
+  const draft = assembleOwnWords(c.vent, answers);
   const t0 = Date.now();
   const [edits, fuller] = await Promise.all([
     tightenSuggestions(llm, { draft, recipients: c.to, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`),
-    isThin(draft) ? fullerDraft(llm, { draft, recipients: c.to, place: c.place, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`) : null,
+    isThin(draft) ? fullerDraft(llm, { draft, answers, recipients: c.to, place: c.place, maxLength: 3000, news: c.news ?? null }).catch((e) => `ERROR ${e.message}`) : null,
   ]);
   console.log("=".repeat(80));
   console.log(`NOTE (${wordCount(draft)} words, ${c.place}):\n${draft}`);

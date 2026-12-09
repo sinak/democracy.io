@@ -59,6 +59,34 @@ describe("Find your words", () => {
     expect(validFuller(note, 42, 2000)).toBeNull();
   });
 
+  it("rejects invented statistics, identities, family details, sign-offs and placeholders", () => {
+    const note = "Keep the 2 parks open.";
+    const base = "I live in Oakland, CA and I'm writing as your constituent. Please keep the 2 parks open. They matter to the people who live near them, and I hope you will act on it soon. Please reply with your position.";
+    expect(validFuller(note, base, 2000)).toBe(base);
+    expect(validFuller(note, base.replace("They matter", "They serve two million people and matter"), 2000)).toBeNull();
+    expect(validFuller(note, base.replace("They matter", "Half of our neighbors use them. They matter"), 2000)).toBeNull();
+    expect(validFuller(note, base.replace("Please keep", "As a parent and teacher, I ask you to keep"), 2000)).toBeNull();
+    expect(validFuller(note, base.replace("They matter", "My kids play there. They matter"), 2000)).toBeNull();
+    expect(validFuller(note, `${base}\n\nSincerely,\n[Your Name]`, 2000)).toBeNull();
+    expect(validFuller(note, `Senator Padilla, ${base}`, 2000)).toBeNull();
+    // Their own details and spelled-out numbers stay allowed.
+    expect(validFuller("I'm a nurse. Keep the 2 parks open.", base.replace("Please keep the 2 parks", "As a nurse, I ask you to keep the two parks"), 2000)).not.toBeNull();
+    expect(validFuller(note, base.replace("As a result", ""), 2000)).toBe(base);
+  });
+
+  it("reads answers with their questions and skips offices with tight limits", async () => {
+    let sent: any = null;
+    const capture = (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ message: "x" }) } }] }));
+    }) as unknown as typeof fetch;
+    await fullerDraft({ apiKey: "k" }, { draft: "Insulin.\n\nYes.", answers: [{ question: "Would you support a price cap?", answer: "Yes" }, { question: "Compromise?", answer: " " }], recipients: [], maxLength: 3000 }, capture);
+    expect(JSON.parse(sent.messages[1].content).answers).toEqual([{ question: "Would you support a price cap?", answer: "Yes" }]);
+    sent = null;
+    expect(await fullerDraft({ apiKey: "k" }, { draft: "Insulin.", recipients: [], maxLength: 500 }, capture)).toBeNull();
+    expect(sent).toBeNull();
+  });
+
   it("allows numbers from the news brief", async () => {
     const note = "Please support the counselor bill.";
     const fuller = "I live in Oakland, CA and write as your constituent. Please support H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and the bill is up for a vote soon. Please tell me where you stand on it and what you plan to do.";

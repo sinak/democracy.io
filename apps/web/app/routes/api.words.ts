@@ -2,7 +2,7 @@
 import type { Route } from "./+types/api.words";
 import { env } from "~/lib/config.server";
 import { hashIp } from "~/lib/crypto.server";
-import { clientIp } from "~/lib/flow.server";
+import { clientIp, readAddress } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
 import { DEFAULT_QUESTIONS, assembleOwnWords, fullerDraft, groundingQuestions, isThin, tightenSuggestions } from "~/lib/socratic.server";
 import { briefFor, currentBriefs, type TopicBrief } from "~/lib/news.server";
@@ -19,10 +19,8 @@ export async function action({ request }: Route.ActionArgs) {
     topicSlug?: string | null;
     recipients?: string[];
     maxLength?: number;
-    /** City and state from the person's verified address, e.g. "Oakland, CA". Never the street. */
-    place?: string | null;
-    /** True on a campaign, where the person's story goes above the campaign letter. */
-    campaign?: boolean;
+    /** The signed address token from the write page. Only its city and state are used. */
+    address?: string | null;
   } | null;
   if (!body) return Response.json({ error: "bad_request" }, { status: 400 });
   const llm = { baseUrl: env.OPENROUTER_BASE_URL, apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL };
@@ -46,30 +44,53 @@ export async function action({ request }: Route.ActionArgs) {
     const brief = r.topicId ? (briefs.find((b) => b.issueId === r.topicId) ?? (await briefFor(env.DB, r.topicId))) : null;
     return Response.json({ questions: r.questions, news: publicBrief(brief), topicId: brief?.issueId ?? null }, { headers });
   }
-  if (body.step === "tighten") {
+  if (body.step === "tighten" || body.step === "fuller") {
     const answers = (body.answers ?? []).slice(0, 5).map((a) => ({ question: String(a.question ?? ""), answer: String(a.answer ?? "").slice(0, 2000) }));
-    const draft = String(body.draft ?? "").trim() || assembleOwnWords(String(body.vent ?? "").slice(0, 4000), answers);
+    const fromDraft = String(body.draft ?? "").trim();
+    const draft = fromDraft || assembleOwnWords(String(body.vent ?? "").slice(0, 4000), answers);
     if (!draft) return Response.json({ error: "Write a few words first." }, { status: 400 });
-    if (!llm.apiKey) return Response.json({ draft, edits: [], aiOff: true }, { headers });
+    const maxLength = Math.min(Number(body.maxLength) || 10_000, 10_000);
+    if (body.step === "tighten") {
+      // A thin note can also get a fuller version; the page asks for it separately so the edits aren't held up.
+      const thin = isThin(draft);
+      if (!llm.apiKey) return Response.json({ draft, edits: [], thin: false, aiOff: true }, { headers });
+      try {
+        const edits = await tightenSuggestions(llm, { draft, recipients, maxLength, news: await newsFor(body) });
+        return Response.json({ draft, edits, thin }, { headers });
+      } catch {
+        return Response.json({ draft, edits: [], thin, error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
+      }
+    }
+    if (!llm.apiKey || !isThin(draft)) return Response.json({ fuller: null }, { headers });
     try {
-      const slugId = !body.topicId && body.topicSlug ? (await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>())?.id : null;
-      const tid = body.topicId ? String(body.topicId) : slugId;
-      const brief = tid ? await briefFor(env.DB, tid) : null;
-      const news = brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
-      const maxLength = Math.min(Number(body.maxLength) || 10_000, 10_000);
-      const place = typeof body.place === "string" ? body.place.slice(0, 80) : null;
-      // A thin note also gets a fuller version to use or ignore. Not on a campaign: there the
-      // story sits above a full campaign letter already.
-      const [edits, fuller] = await Promise.allSettled([
-        tightenSuggestions(llm, { draft, recipients, maxLength, news }),
-        !body.campaign && isThin(draft) ? fullerDraft(llm, { draft, recipients, place, maxLength, news }) : Promise.resolve(null),
-      ]);
-      const fullerText = fuller.status === "fulfilled" ? fuller.value : null;
-      if (edits.status === "rejected" && !fullerText) throw edits.reason;
-      return Response.json({ draft, edits: edits.status === "fulfilled" ? edits.value : [], fuller: fullerText }, { headers });
+      const fuller = await fullerDraft(llm, {
+        draft,
+        answers: fromDraft ? [] : answers,
+        recipients,
+        place: await placeFor(body.address),
+        maxLength,
+        news: await newsFor(body),
+      });
+      return Response.json({ fuller }, { headers });
     } catch {
-      return Response.json({ draft, edits: [], error: "Suggestions aren't available right now. Your words are below; you can edit them yourself." }, { headers });
+      return Response.json({ fuller: null, error: "unavailable" }, { headers });
     }
   }
   return Response.json({ error: "bad_request" }, { status: 400 });
+}
+
+/** The news brief for the topic the page knows or the questions step picked, if any. */
+async function newsFor(body: { topicId?: string | null; topicSlug?: string | null }) {
+  const slugId = !body.topicId && body.topicSlug ? (await env.DB.prepare("SELECT id FROM issues WHERE slug = ?").bind(String(body.topicSlug)).first<{ id: string }>())?.id : null;
+  const tid = body.topicId ? String(body.topicId) : slugId;
+  const brief = tid ? await briefFor(env.DB, tid) : null;
+  return brief ? { id: brief.issueId, topic: brief.name, summary: brief.summary } : null;
+}
+
+/** "San Francisco, CA" from the signed address token: city and state only, never the street. */
+async function placeFor(token: string | null | undefined): Promise<string | null> {
+  const a = await readAddress(token ? String(token) : null).catch(() => null);
+  // Military mail (APO/FPO) has no real city to name.
+  if (!a || ["AA", "AE", "AP"].includes(a.state)) return null;
+  return [a.components?.cityName, a.state].filter(Boolean).join(", ") || null;
 }

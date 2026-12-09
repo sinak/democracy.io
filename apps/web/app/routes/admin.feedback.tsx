@@ -27,6 +27,8 @@ interface FeedbackRow {
   category: string | null;
   github_issue: number | null;
   context: string | null;
+  notify_when_fixed: number;
+  notified_at: string | null;
   summary: string | null;
 }
 interface ErrorRow {
@@ -51,7 +53,7 @@ interface FormRow {
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdmin(request);
   const [feedback, errors, forms] = await Promise.all([
-    env.DB.prepare("SELECT id, created_at, kind, message, page, reply_email, browser, status, category, github_issue, context, summary FROM feedback WHERE status NOT IN ('spam', 'archived') ORDER BY (reply_email IS NOT NULL AND status != 'filed') DESC, created_at DESC LIMIT 200").all<FeedbackRow>(),
+    env.DB.prepare("SELECT id, created_at, kind, message, page, reply_email, browser, status, category, github_issue, context, summary, notify_when_fixed, notified_at FROM feedback WHERE status NOT IN ('spam', 'archived') ORDER BY (reply_email IS NOT NULL AND status != 'filed') DESC, created_at DESC LIMIT 200").all<FeedbackRow>(),
     env.DB.prepare("SELECT fingerprint, source, name, message, route, count, last_seen, status, github_issue FROM error_groups WHERE status != 'ignored' ORDER BY last_seen DESC LIMIT 100").all<ErrorRow>(),
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
   ]);
@@ -153,6 +155,17 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                   {f.summary && <p className="mt-1 text-sm text-muted">Filed as: {f.summary}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     {f.reply_email && <a href={`mailto:${encodeURIComponent(f.reply_email)}?subject=${encodeURIComponent("Your Democracy.io feedback")}`}>Reply to {f.reply_email}</a>}
+                    {f.notify_when_fixed === 1 && (
+                      <span className="text-sm text-muted">
+                        {!f.notified_at
+                          ? "Gets an email when it's fixed"
+                          : f.notified_at.startsWith("failed")
+                            ? "The \"it's fixed\" email failed: reply by hand"
+                            : f.notified_at.startsWith("sending")
+                              ? "\"It's fixed\" email may not have gone out"
+                              : `Told it's fixed ${f.notified_at.slice(0, 10)}`}
+                      </span>
+                    )}
                     <Form method="post" className="flex gap-2">
                       <input type="hidden" name="id" value={f.id} />
                       <button name="intent" value="archive" className={buttonOutline} disabled={busy === f.id}>Archive</button>

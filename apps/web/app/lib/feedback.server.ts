@@ -2,6 +2,7 @@
 // Worker. Both are kept privately in D1. The hourly triage job (triage.server.ts)
 // redacts them and files GitHub issues that the AI fixer works through.
 import { sha256Hex } from "./crypto.server";
+import { routeTemplate } from "./route-template";
 
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "./constants";
 export { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind };
@@ -67,10 +68,61 @@ export function safePage(raw: unknown): string | null {
 
 const MAX_DETAILS = 12_000;
 
+/** A same-site path as a route template (no handles, draft slugs, tokens or query strings), or undefined. */
+function templated(raw: unknown): string | undefined {
+  const p = safePage(raw);
+  return p ? routeTemplate(p) : undefined;
+}
+
+/** Error text from a browser: links, query strings and personal details out, length capped. */
+function cleanErrorText(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  // Cut before scrubbing, so a huge string can't make the regexes slow.
+  const s = raw.slice(0, 400).replace(/\s+/g, " ").trim();
+  if (!s || isClientNoise(s)) return undefined;
+  return scrub(s.replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]").replace(/(\/[\w./-]*)[?#]\S*/g, "$1"))
+    .replace(/@(?=\w)/g, "@​")
+    .slice(0, 200);
+}
+
+const CLICK = /^(a|button|summary|input|div|span|label|li)(#[\w:-]{1,60})?( submit| checkbox| radio)?( → (?:external|none|\/[\w/[\]-]{0,120}))?$/;
+const REQUEST = /^(GET|POST|PUT|PATCH|DELETE) (\/\S{0,120}) (\d{3}|failed)$/;
+
+/** One step of the trail, if it's in the exact shape the browser makes; anything else is dropped. */
+function cleanStep(raw: unknown): { t?: number; type: string; text: string } | null {
+  const item = (raw ?? {}) as Record<string, unknown>;
+  const text = typeof item.text === "string" ? item.text.slice(0, 200) : "";
+  const t = typeof item.t === "number" && Number.isFinite(item.t) ? Math.round(item.t * 10) / 10 : undefined;
+  let out: string | undefined;
+  switch (item.type) {
+    case "click": {
+      const m = CLICK.exec(text);
+      if (m) out = m[4]?.includes("/") ? text.replace(/ → (\/\S*)$/, (_, p: string) => ` → ${routeTemplate(p)}`) : text;
+      break;
+    }
+    case "page":
+      out = text === "error shown" ? text : templated(text);
+      break;
+    case "request": {
+      const m = REQUEST.exec(text);
+      if (m) out = `${m[1]} ${routeTemplate(m[2])} ${m[3]}`;
+      break;
+    }
+    case "tab":
+      out = text === "hidden" || text === "shown" ? text : undefined;
+      break;
+    case "net":
+      out = text === "online" || text === "offline" ? text : undefined;
+      break;
+  }
+  return out ? { t, type: item.type as string, text: out } : null;
+}
+
 /**
  * The technical details the Feedback button attaches (lib/feedback-context.ts),
- * rebuilt from known fields only: anything else is dropped, text is scrubbed
- * and clipped, and paths lose their query strings. Null if nothing usable.
+ * rebuilt from known fields in known shapes only: anything else is dropped,
+ * paths become route templates, error text is scrubbed and clipped. Null if
+ * nothing usable.
  */
 export function cleanDetails(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "string" || !raw || raw.length > MAX_DETAILS * 2) return null;
@@ -81,47 +133,30 @@ export function cleanDetails(raw: unknown): Record<string, unknown> | null {
     return null;
   }
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
-  const text = (v: unknown, n: number) => (typeof v === "string" ? scrub(v.replace(/\s+/g, " ").trim()).slice(0, n) : undefined);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : undefined);
   const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
   const pair = (v: unknown) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) ? v.map(Math.round) : undefined);
   const page = (d.page ?? {}) as Record<string, unknown>;
   const b = (d.browser ?? {}) as Record<string, unknown>;
   const out = {
-    page: {
-      path: safePage(page.path) ?? undefined,
-      title: text(page.title, 120),
-      seconds_on_site: num(page.seconds_on_site),
-      came_from: safePage(page.came_from) ?? undefined,
-    },
+    page: { path: templated(page.path), seconds_on_site: num(page.seconds_on_site), came_from: templated(page.came_from) },
     browser: {
       viewport: pair(b.viewport),
       screen: pair(b.screen),
       pixel_ratio: num(b.pixel_ratio),
-      language: typeof b.language === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(b.language) ? b.language : undefined,
+      language: typeof b.language === "string" && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(b.language) ? b.language : undefined,
       online: bool(b.online),
       touch: bool(b.touch),
       dark_mode: bool(b.dark_mode),
       reduced_motion: bool(b.reduced_motion),
       connection: typeof b.connection === "string" && /^(slow-2g|2g|3g|4g)$/.test(b.connection) ? b.connection : undefined,
     },
-    errors: (Array.isArray(d.errors) ? d.errors : []).slice(-5).map((e) => text(e, 200)).filter(Boolean),
-    trail: (Array.isArray(d.trail) ? d.trail : [])
-      .slice(-30)
-      .map((t) => {
-        const item = (t ?? {}) as Record<string, unknown>;
-        const type = ["click", "page", "request", "tab", "net"].includes(item.type as string) ? (item.type as string) : null;
-        const said = type === "page" || type === "request" ? text(item.text, 120)?.replace(/\?\S*/g, "") : text(item.text, 120);
-        return type && said ? { t: num(item.t), type, text: said } : null;
-      })
-      .filter(Boolean),
+    errors: (Array.isArray(d.errors) ? d.errors : []).slice(-5).map(cleanErrorText).filter((e): e is string => Boolean(e)),
+    trail: (Array.isArray(d.trail) ? d.trail : []).slice(-30).map(cleanStep).filter((t) => t !== null),
     problem_shown: bool(d.problem_shown),
   };
-  const json = JSON.stringify(out);
-  if (json === "{\"page\":{},\"browser\":{},\"errors\":[],\"trail\":[]}") return null;
-  // Too big even after clipping: keep the page, browser and errors, and the newest steps that fit.
-  while (JSON.stringify(out).length > MAX_DETAILS && out.trail.length) out.trail.shift();
-  return out;
+  const known = Object.values(out.page).some((v) => v !== undefined) || Object.values(out.browser).some((v) => v !== undefined) || out.errors.length || out.trail.length;
+  return known ? out : null;
 }
 
 export interface FeedbackInput {
@@ -133,6 +168,8 @@ export interface FeedbackInput {
   ipHash?: string | null;
   userAgent?: string | null;
   context?: Record<string, unknown> | null;
+  /** They left an email with a problem or idea, where the form says we'll email them when it's fixed. */
+  notifyWhenFixed?: boolean;
   spam?: boolean;
 }
 
@@ -154,20 +191,22 @@ export async function saveFeedback(db: D1Database, i: FeedbackInput): Promise<st
   const context = json && json.length <= MAX_DETAILS + 2000 ? json : null;
   await db
     .prepare(
-      `INSERT INTO feedback (id, kind, message, page, reply_email, user_id, ip_hash, browser, context, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO feedback (id, kind, message, page, reply_email, user_id, ip_hash, browser, context, status, notify_when_fixed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
       i.kind,
       i.message.trim(),
-      safePage(i.page),
+      // As a route template, so a profile handle or draft campaign isn't kept or filed.
+      safePage(i.page) ? routeTemplate(safePage(i.page)!) : null,
       i.replyEmail?.trim().toLowerCase() || null,
       i.userId ?? null,
       i.ipHash ?? null,
       browserLabel(i.userAgent),
       context,
       i.spam ? "spam" : "new",
+      i.notifyWhenFixed && i.replyEmail?.trim() && (i.kind === "problem" || i.kind === "idea") ? 1 : 0,
     )
     .run();
   return id;

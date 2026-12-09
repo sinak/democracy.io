@@ -10,7 +10,7 @@ const TRIAGE_SCHEMA = {
   schema: obj({ category: { type: "string", enum: ["bug", "idea", "question", "praise", "spam"] }, title: str, summary: str, duplicate_of: nullable({ type: "integer" }) }),
 };
 import { scrub } from "./feedback.server";
-import { commentOnIssue, createIssue, getIssue, githubConfigured, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
+import { closedIssuesSince, commentOnIssue, createIssue, getIssue, githubConfigured, issueComments, openIssues, repoIsPrivate, setIssueState, type GitHubConfig, type Issue } from "./github.server";
 
 export const LABELS = {
   fromSite: "from-site",
@@ -469,87 +469,97 @@ export async function feedbackDigest(db: D1Database, since: string): Promise<str
   ].filter((l) => l !== "");
 }
 
-/** A deploy takes a few minutes to reach every Cloudflare location. */
-const DEPLOY_GRACE_MS = 15 * 60_000;
-
 export interface FixedEmailOptions {
-  /** When this Worker version was deployed (CF_VERSION_METADATA.timestamp). Without it nobody is emailed. */
-  deployedAt?: string | null;
+  /** Short (12-character) hashes of the commits in the running build, from vite.config.ts. Empty: nobody is emailed. */
+  buildCommits: string[];
   siteUrl: string;
   send: (m: { to: string; subject: string; text: string }) => Promise<unknown>;
   now?: number;
-  limit?: number;
 }
+
+/** The commit named in the fixer's closing comment: "Fixed in sinak/democracy.io@<sha>" (docs/ai-fixer.md). */
+export const FIXED_IN = /\bFixed in (?:[\w.-]+\/[\w.-]+@)?([0-9a-f]{12,40})\b/i;
 
 /**
- * Emails people who left an address with a bug report or idea, once, when its
- * issue was closed as completed and a deploy of this site made after that
- * close has had time to roll out (so the fix is live here). The address is
- * then deleted. An issue closed as not planned emails nobody.
+ * Emails people who asked to hear when their problem or idea is fixed, once,
+ * when its issue was closed as completed with a "Fixed in <commit>" comment and
+ * that commit is in the build this Worker runs (so the fix is live here). Rows
+ * are claimed before sending, so overlapping runs can't email twice; one email
+ * per address per issue; the address is deleted after. Issues closed as not
+ * planned email nobody.
  */
 export async function emailFixedReports(db: D1Database, gh: TriageTarget, opts: FixedEmailOptions) {
-  const now = opts.now ?? Date.now();
-  const deployed = Date.parse(opts.deployedAt ?? "");
-  if (!Number.isFinite(deployed) || now < deployed + DEPLOY_GRACE_MS || !(await canFile(gh))) return { emailed: 0 };
-  const rows = (
+  const built = new Set(opts.buildCommits.map((c) => c.slice(0, 12).toLowerCase()));
+  const out = { emailed: 0, errors: [] as string[] };
+  if (!built.size || !(await canFile(gh))) return out;
+  const waiting = (
     await db
       .prepare(
-        `SELECT id, created_at, kind, category, message, page, reply_email, github_issue FROM feedback
-         WHERE status = 'filed' AND reply_email IS NOT NULL AND github_issue IS NOT NULL AND notified_at IS NULL
-         ORDER BY random() LIMIT ?`,
+        `SELECT DISTINCT github_issue FROM feedback
+         WHERE status = 'filed' AND notify_when_fixed = 1 AND reply_email IS NOT NULL AND notified_at IS NULL AND github_issue IS NOT NULL`,
       )
-      .bind(opts.limit ?? 10)
-      .all<{ id: string; created_at: string; kind: string; category: string | null; message: string; page: string | null; reply_email: string; github_issue: number }>()
-  ).results;
-  const issues = new Map<number, Issue>();
-  let emailed = 0;
-  for (const row of rows) {
-    let issue = issues.get(row.github_issue);
-    if (!issue) {
-      issue = await getIssue(gh, row.github_issue);
-      issues.set(row.github_issue, issue);
+      .all<{ github_issue: number }>()
+  ).results.map((r) => r.github_issue);
+  if (!waiting.length) return out;
+  const now = opts.now ?? Date.now();
+  // One call for every issue closed lately; older ones have had their chance.
+  const closed = await closedIssuesSince(gh, LABELS.fromSite, new Date(now - 45 * 86400_000).toISOString());
+  for (const issue of closed) {
+    if (!waiting.includes(issue.number) || issue.state_reason !== "completed") continue;
+    try {
+      const comments = await issueComments(gh, issue.number);
+      const fix = comments.map((c) => FIXED_IN.exec(c.body ?? "")?.[1]).filter(Boolean).pop();
+      if (!fix || !built.has(fix.slice(0, 12).toLowerCase())) continue;
+      const stamp = new Date(now).toISOString();
+      // Claim every waiting row for this issue at once: a second run finds none.
+      const claimed = (
+        await db
+          .prepare(
+            `UPDATE feedback SET notified_at = ? WHERE github_issue = ? AND status = 'filed' AND notify_when_fixed = 1
+             AND reply_email IS NOT NULL AND notified_at IS NULL RETURNING id, created_at, category, reply_email`,
+          )
+          .bind(`sending ${stamp}`, issue.number)
+          .all<{ id: string; created_at: string; category: string | null; reply_email: string }>()
+      ).results;
+      const byAddress = new Map<string, typeof claimed>();
+      for (const r of claimed) byAddress.set(r.reply_email.toLowerCase(), [...(byAddress.get(r.reply_email.toLowerCase()) ?? []), r]);
+      for (const rows of byAddress.values()) {
+        const first = rows.reduce((a, b) => (a.created_at <= b.created_at ? a : b));
+        const ids = rows.map((r) => r.id);
+        const marks = ids.map(() => "?").join(", ");
+        try {
+          await opts.send({ to: first.reply_email, ...fixedEmail(first, opts.siteUrl) });
+          // The address has done its job, so it isn't kept.
+          await db.prepare(`UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE id IN (${marks})`).bind(stamp, ...ids).run();
+          out.emailed++;
+        } catch (err) {
+          // Not retried: the email may have gone out. The address stays for a personal reply from /admin/feedback.
+          await db.prepare(`UPDATE feedback SET notified_at = ? WHERE id IN (${marks})`).bind(`failed ${stamp}`, ...ids).run();
+          out.errors.push(`email for issue #${issue.number}: ${(err as Error).name}`);
+        }
+      }
+    } catch (err) {
+      out.errors.push(`issue #${issue.number}: ${(err as Error).message}`);
     }
-    if (issue.state !== "closed" || !issue.closed_at) continue;
-    const stamp = new Date(now).toISOString();
-    if (issue.state_reason !== "completed") {
-      // Closed without a change: nothing to announce. The address stays for a personal reply from /admin/feedback.
-      await db.prepare("UPDATE feedback SET notified_at = ? WHERE id = ?").bind(stamp, row.id).run();
-      continue;
-    }
-    // The deploy running now must have been made after the fix closed the issue.
-    if (Date.parse(issue.closed_at) >= deployed) continue;
-    await opts.send(fixedEmail(row, opts.siteUrl));
-    // The address has done its job, so it isn't kept.
-    await db.prepare("UPDATE feedback SET notified_at = ?, reply_email = NULL WHERE id = ?").bind(stamp, row.id).run();
-    emailed++;
   }
-  return { emailed };
+  return out;
 }
 
-/** Their own words, shortened and with links taken out, so the email can't carry anyone else's message. */
-export function fixedEmail(row: { created_at: string; category: string | null; message: string; page: string | null; reply_email: string }, siteUrl: string) {
+/** A fixed text: no words from the report, so a mistyped or misused address gets nothing of anyone else's. */
+export function fixedEmail(row: { created_at: string; category: string | null }, siteUrl: string) {
   const site = siteUrl.replace(/\/$/, "");
-  const page = row.page && /^\/[\w\-./]*$/.test(row.page) && row.page !== "/sent" ? site + row.page : site;
-  let quote = row.message
-    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, "[link]")
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|us|gov|ru|xyz|info|biz|link|top|app|dev)\b\S*/gi, "[link]")
-    .trim();
-  if (quote.length > 300) quote = `${quote.slice(0, 299)}…`;
   const date = new Date(row.created_at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
   const idea = row.category === "idea";
   return {
-    to: row.reply_email,
     subject: idea ? "Your idea for Democracy.io is live" : "The problem you reported on Democracy.io is fixed",
     text: [
       "Hi,",
       "",
-      `On ${date} you wrote to us from Democracy.io:`,
+      idea
+        ? `On ${date} you sent Democracy.io an idea. We've built it, and it's live now: ${site}`
+        : `On ${date} you told Democracy.io about a problem. We've fixed it, and the fix is live now: ${site}`,
       "",
-      ...quote.split("\n").map((l) => `> ${l}`),
-      "",
-      `Thank you. We've made a change for ${idea ? "the idea you sent us" : "the problem you reported"}, and it's live now: ${page}`,
-      "",
-      "If it still isn't right, use the Feedback button on any page to tell us.",
+      "Thank you for telling us. If something still isn't right, use the Feedback button on any page.",
       "",
       "Democracy.io",
       "",

@@ -87,8 +87,9 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   useReporting();
   useEffect(() => {
     if (!isRouteErrorResponse(error)) reportError(error);
-    // The Feedback button turns into "Report a problem" on an error page (not on a 404).
-    if (!notFound) notePageProblem(isRouteErrorResponse(error) ? `Error ${error.status}` : "Something went wrong");
+    // The Feedback button turns into "Report a problem" on an error page (not on a 404). Thrown
+    // errors and server errors (5xx) were logged; other 4xx pages weren't.
+    if (!notFound) notePageProblem({ logged: !isRouteErrorResponse(error) || error.status >= 500 });
   }, [error, notFound]);
   let message = "Something went wrong";
   let details = "An unexpected error occurred.";

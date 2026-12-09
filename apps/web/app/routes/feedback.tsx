@@ -32,11 +32,41 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
-export async function action({ request }: Route.ActionArgs) {
-  if (Number(request.headers.get("Content-Length") ?? 0) > 64_000) {
-    return data({ sent: false as const, errors: ["That's too long to send. Please shorten it."], values: null }, { status: 413 });
+const MAX_BODY = 64_000;
+
+/** The form, read with a hard byte cap (a request without Content-Length could otherwise be any size). Null if too big. */
+async function readForm(request: Request): Promise<FormData | null> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_BODY || !request.body) return request.body ? null : new FormData();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
   }
-  const form = await request.formData();
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    body.set(c, at);
+    at += c.byteLength;
+  }
+  return new Response(body, { headers: { "Content-Type": request.headers.get("Content-Type") ?? "" } }).formData();
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  // The rate limit comes first, before the body is read.
+  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
+  if (!(await hit(env.DB, ip ? `feedback:${ip}` : "feedback:no-ip", { limit: ip ? 10 : 50, windowSeconds: 3600 })).ok) {
+    return data({ sent: false as const, errors: ["You've sent a lot of feedback this hour. Please try again later."], values: null }, { status: 429 });
+  }
+  const form = await readForm(request).catch(() => null);
+  if (!form) return data({ sent: false as const, errors: ["That's too long to send. Please shorten it."], values: null }, { status: 413 });
   const input = {
     kind: String(form.get("kind") ?? ""),
     message: String(form.get("message") ?? ""),
@@ -46,10 +76,6 @@ export async function action({ request }: Route.ActionArgs) {
   const errors = validateFeedback(input);
   const values = { ...input, kind: FEEDBACK_KINDS.includes(input.kind as FeedbackKind) ? (input.kind as FeedbackKind) : null, message: input.message.slice(0, MAX_FEEDBACK) };
   if (errors.length) return data({ sent: false as const, errors, values }, { status: 400 });
-  const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  if (!(await hit(env.DB, ip ? `feedback:${ip}` : "feedback:no-ip", { limit: ip ? 10 : 50, windowSeconds: 3600 })).ok) {
-    return data({ sent: false as const, errors: ["You've sent a lot of feedback this hour. Please try again later."], values }, { status: 429 });
-  }
   const user = await getUser(env.DB, request).catch(() => null);
   try {
     await saveFeedback(env.DB, {
@@ -65,6 +91,8 @@ export async function action({ request }: Route.ActionArgs) {
           return technical ? { technical } : {};
         })(),
       },
+      // Both forms say "we'll email you when it's fixed" for problems and ideas.
+      notifyWhenFixed: true,
       // Bots fill every field; people never see this one. Kept (as spam) rather than dropped, in case autofill filled it.
       spam: Boolean(String(form.get("dio_extra_field") ?? "")),
     });
@@ -168,7 +196,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
           </label>
           <label className={labelClass}>
             <span>
-              Email <span className="font-normal text-muted">(optional: for a reply, or to hear when it's fixed)</span>
+              Email <span className="font-normal text-muted">(optional: for a reply, or to hear if we fix it)</span>
             </span>
             <input name="email" type="email" autoComplete="email" defaultValue={values?.replyEmail ?? ""} className={inputClass} />
           </label>
@@ -176,7 +204,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
             {nav.state === "submitting" ? "Sending…" : "Send feedback"}
           </button>
           <p className="text-sm text-muted">
-            Your email is only used to reply to you. An AI model (through OpenRouter, which doesn't keep it) sorts feedback and removes personal details before anyone works on it. See our{" "}
+            Your email is only used to reply to you or to tell you it's fixed. An AI model (through OpenRouter, which doesn't keep it) sorts feedback and writes the summary our developers and AI tools work from, without personal details. See our{" "}
             <Link to="/privacy">privacy policy</Link>.
           </p>
         </Form>

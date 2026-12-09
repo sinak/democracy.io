@@ -24,8 +24,6 @@ interface CronEnv {
   TRIAGE_REPO?: string;
   SITE_URL?: string;
   OPENROUTER_RESEARCH_MODEL?: string;
-  /** This deploy's id and time (the version_metadata binding in wrangler.jsonc). */
-  CF_VERSION_METADATA?: { id: string; timestamp: string };
 }
 
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
@@ -98,11 +96,14 @@ export async function runTriage(env: CronEnv) {
       async () => {
         const email = env.EMAIL;
         if (!email || !env.SITE_URL) return;
-        return emailFixedReports(env.DB, gh, {
-          deployedAt: env.CF_VERSION_METADATA?.timestamp,
+        const r = await emailFixedReports(env.DB, gh, {
+          buildCommits: (typeof __BUILD_COMMITS__ === "string" ? __BUILD_COMMITS__ : "").split(" ").filter(Boolean),
           siteUrl: env.SITE_URL,
           send: (m) => email.send({ ...m, from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>") }),
         });
+        // One failure doesn't stop the rest; each is recorded (without addresses).
+        if (r.errors.length) throw new Error(r.errors.join("; ").slice(0, 500));
+        return r;
       },
     ],
   ];

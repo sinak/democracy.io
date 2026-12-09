@@ -129,8 +129,8 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
 export function SiteFooter() {
   return (
     <footer className="border-t border-line bg-sand">
-      {/* Extra room at the bottom on phones, so the round Feedback button never covers a footer link. */}
-      <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 pt-10 pb-20 text-center text-sm text-muted sm:px-6 sm:pb-10 md:py-12">
+      {/* Extra room at the bottom, so the floating Feedback button never covers a footer link. */}
+      <div className="mx-auto flex max-w-[1140px] flex-col items-center gap-4 px-5 pt-10 pb-20 text-center text-sm text-muted sm:px-6 md:pt-12">
         <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-muted uppercase">DEMOCRACY.IO</p>
         <p className="max-w-[520px] text-[15px] leading-relaxed text-balance text-body">
           We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own

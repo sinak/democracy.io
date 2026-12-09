@@ -27,9 +27,19 @@ daily Form check (GitHub Action) ───────────────�
 
 Modelled on the one on netsnaplab.com. A pill at the bottom right ("Feedback"; an icon-only circle on phones) opens a small panel: what it's about (something's wrong, idea, other), the message, an optional email, and **Include technical details** (on by default) with **See exactly what's sent**. On an error page the pill turns into "Report a problem" and the panel says the error was already logged.
 
-Technical details are the page path and title, viewport/screen/pixel ratio, language, online/touch/dark-mode/reduced-motion, connection type, up to 5 errors seen on the page, and the last 30 steps: page changes, clicks (the button or link's label, never a field's value) and same-site requests that failed (method, path, status). Never form input, cookies, storage, query strings or the full user agent. `cleanDetails` in `feedback.server.ts` rebuilds them from known fields only, scrubs them, and caps them at 12 KB; they're stored in `feedback.context.technical` and put in the triage issue in a collapsed block.
+The panel is a native modal `<dialog>` (inert page behind, Escape closes, focus returns); on phones it's a bottom sheet kept above the on-screen keyboard, and the round button hides while someone types into the page. Before JavaScript runs, the button is a plain link to `/feedback`. On /sent, an office that didn't accept the message also turns the button into "Report a problem" and attaches those offices.
 
-If someone leaves an email with a bug or idea, `emailFixedReports` (hourly) emails them once, after its issue is **closed as completed** and a deploy of that site made after the close has been live for 15 minutes (the Worker's `CF_VERSION_METADATA` timestamp). The address is then deleted. An issue closed as not planned emails nobody, and the address stays for a personal reply from /admin/feedback. So: close an issue as completed only when a fix for it has merged.
+Technical details are a snapshot taken when the panel opens (the preview shows exactly that snapshot): the page as a **route template** (`/u/[handle]`, `/c/[campaign]`, long ids as `[id]`), viewport/screen/pixel ratio, language, online/touch/dark-mode/reduced-motion, connection type, up to 5 errors seen, and the last 30 steps: page changes, clicks recorded by element, id and destination only (`button#find submit`, `a → /topics/[slug]`, never a label, since labels can show saved facts or addresses), and same-site requests that failed (method, route, status). Never form input, page text, titles, cookies, storage, query strings or the full user agent. `cleanDetails` in `feedback.server.ts` rebuilds them from known fields in exactly those shapes (anything else is dropped), scrubs and link-strips error text, and drops extension noise; they're stored in `feedback.context.technical` and put in the triage issue in a collapsed block. The `/feedback` action rate-limits before reading the body and reads at most 64 KB.
+
+### "It's fixed" emails
+
+Someone who leaves an email with a **problem or idea** (`notify_when_fixed`, migration 0008; older rows and "Other" feedback never get one) is emailed once by `emailFixedReports` (hourly) when all of these hold:
+
+- the issue was **closed as completed**;
+- it has a comment `Fixed in sinak/democracy.io@<commit>` (the AI fixer writes it; do the same when closing one by hand);
+- that commit is in the build this Worker runs. `vite.config.ts` bakes the build's last 120 days of commit hashes into the bundle, so the production Worker only emails once production has the fix. CI checks out full history for this.
+
+Rows for the issue are claimed before sending (two runs can't both send), one email goes to each address, and the address is then deleted. The email is a fixed text with no words from the report. A failed send is marked, not retried, and shows on /admin/feedback for a personal reply. Issues closed as not planned email nobody. Fixes that are only contact-congress YAML changes don't get a "Fixed in" commit here, so they email nobody.
 
 Errors are scrubbed before they're stored: emails, phone numbers, street addresses, ZIP codes, long numbers and URL query strings are replaced. Feedback is stored as written (it's private), deleted after a year, exported with an account and deleted with it.
 

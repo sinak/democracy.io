@@ -75,3 +75,18 @@ export async function openIssues(cfg: GitHubConfig, label: string): Promise<Issu
   const list = await gh<Array<Issue & { pull_request?: unknown }>>(cfg, "GET", `/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100&sort=created&direction=desc`);
   return list.filter((i) => !i.pull_request);
 }
+
+/** Issues with a label closed since a time (ISO), newest first (first 100; pull requests excluded). */
+export async function closedIssuesSince(cfg: GitHubConfig, label: string, since: string): Promise<Issue[]> {
+  const list = await gh<Array<Issue & { pull_request?: unknown }>>(
+    cfg,
+    "GET",
+    `/issues?state=closed&labels=${encodeURIComponent(label)}&since=${encodeURIComponent(since)}&per_page=100&sort=updated&direction=desc`,
+  );
+  return list.filter((i) => !i.pull_request);
+}
+
+/** An issue's comments, oldest first (first 100). */
+export async function issueComments(cfg: GitHubConfig, number: number): Promise<Array<{ body: string | null }>> {
+  return gh<Array<{ body: string | null }>>(cfg, "GET", `/issues/${number}/comments?per_page=100`);
+}

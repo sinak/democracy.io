@@ -23,7 +23,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       .bind(user.email)
       .all()
       .then((r) => r.results),
-    q("SELECT created_at, kind, message, page, reply_email FROM feedback WHERE user_id = ? ORDER BY created_at"),
+    q("SELECT created_at, kind, message, page, reply_email, browser, context AS details FROM feedback WHERE user_id = ? ORDER BY created_at"),
   ]);
   const body = JSON.stringify({ exported_at: new Date().toISOString(), account: account[0], profile: profile[0], saved_details: saved[0] ?? null, about_facts: facts, messages, campaigns, campaign_updates_subscribed: following, feedback }, null, 2);
   return new Response(body, {

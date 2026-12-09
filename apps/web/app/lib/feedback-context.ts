@@ -1,10 +1,14 @@
 // What the floating Feedback button (components/feedback-button.tsx) can attach
-// to a report when "Include technical details" is on: the page, the browser and
-// screen, errors on this page, and the last few clicks, page changes and failed
-// requests. Never anything typed into a form, cookies or storage, and never a
-// query string. The server cleans it again (feedback.server.ts, cleanDetails).
+// to a report when "Include technical details" is on: the page (as a route
+// template), the browser and screen, errors on the page, and the last few
+// steps on this site (pages, which button or link was clicked, failed
+// requests). Never text from the page or anything typed into a form: a click
+// is recorded by element, id and destination, not by its label, since labels
+// can show saved facts or addresses. The server cleans it again
+// (feedback.server.ts, cleanDetails).
 //
 // Browser-only. installFeedbackContext() runs once, from root.tsx.
+import { routeTemplate } from "./route-template";
 
 export interface TrailItem {
   /** Seconds since the page first loaded. */
@@ -14,7 +18,7 @@ export interface TrailItem {
 }
 
 export interface TechnicalDetails {
-  page: { path: string; title: string; seconds_on_site: number; came_from?: string };
+  page: { path: string; seconds_on_site: number; came_from?: string };
   browser: {
     viewport: [number, number];
     screen: [number, number];
@@ -31,11 +35,17 @@ export interface TechnicalDetails {
   problem_shown: boolean;
 }
 
+export interface PageProblem {
+  /** Whether the error was already recorded by the error tracker. */
+  logged: boolean;
+  /** Offices that didn't accept a message (on /sent). */
+  offices?: string[];
+}
+
 const started = typeof performance !== "undefined" ? performance.timeOrigin || Date.now() : Date.now();
 const trail: TrailItem[] = [];
 const errors: string[] = [];
-let problemShown = false;
-let firstPath = "";
+let problem: PageProblem | null = null;
 const listeners = new Set<() => void>();
 
 function clip(s: unknown, n: number): string {
@@ -45,57 +55,53 @@ function clip(s: unknown, n: number): string {
 function seconds() {
   return Math.round((Date.now() - started) / 100) / 10;
 }
-function push<T>(list: T[], item: T, max: number) {
-  list.push(item);
-  if (list.length > max) list.shift();
-}
 function note(type: TrailItem["type"], text: string) {
-  push(trail, { t: seconds(), type, text: clip(text, 120) }, 30);
+  trail.push({ t: seconds(), type, text: clip(text, 120) });
+  if (trail.length > 30) trail.shift();
 }
-/** A same-site path without its query string, or the other site's host. */
-function pathOf(url: string): string {
+function sameSite(url: string): URL | null {
   try {
     const u = new URL(url, location.href);
-    return u.origin === location.origin ? u.pathname : u.host;
+    return u.origin === location.origin ? u : null;
   } catch {
-    return "";
+    return null;
   }
 }
 
-/** Whether a failure the page showed the person is on screen; the button then says "Report a problem". */
-export function isProblemShown() {
-  return problemShown;
+/** The failure the page is showing, if any; the button then says "Report a problem". */
+export function currentProblem(): PageProblem | null {
+  return problem;
 }
 export function onProblemChange(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
-function setProblem(on: boolean) {
-  if (problemShown === on) return;
-  problemShown = on;
+function setProblem(p: PageProblem | null) {
+  problem = p;
   listeners.forEach((fn) => fn());
 }
 
 /** A page calls this when it shows the person an error (an error page, a failed send). */
-export function notePageProblem(message: string) {
-  note("page", `shown: ${message}`);
+export function notePageProblem(p: PageProblem) {
+  note("page", "error shown");
   if (typeof navigator !== "undefined" && navigator.onLine === false) return; // their connection, not our bug
-  setProblem(true);
+  setProblem(p);
 }
 /** Back to the plain "Feedback" button: after a report is sent, or on moving to another page. */
 export function clearPageProblem() {
-  setProblem(false);
+  if (problem) setProblem(null);
 }
 
 /** Errors on this page, from the error reporter (report-error.ts). */
 export function noteError(message: string) {
   const m = clip(message, 200);
-  if (m && !errors.includes(m)) push(errors, m, 5);
+  if (!m || errors.includes(m)) return;
+  errors.push(m);
+  if (errors.length > 5) errors.shift();
 }
 
 export function notePageChange(path: string) {
-  if (!firstPath) firstPath = path;
-  note("page", path);
+  note("page", routeTemplate(path));
 }
 
 /** Opens the panel from anywhere, e.g. the error page's "report the problem" link. */
@@ -107,17 +113,13 @@ export function openFeedback(kind?: "problem" | "idea" | "other"): boolean {
   return !window.dispatchEvent(ev);
 }
 
+/** A snapshot of the details. The panel takes one when it opens, shows it, and sends that same one. */
 export function technicalDetails(): TechnicalDetails {
   const mm = (q: string) => (typeof matchMedia === "function" ? matchMedia(q).matches : false);
   const c = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
-  let cameFrom: string | undefined;
-  try {
-    if (document.referrer && new URL(document.referrer).origin === location.origin) cameFrom = pathOf(document.referrer);
-  } catch {
-    /* no referrer */
-  }
+  const ref = document.referrer ? sameSite(document.referrer) : null;
   return {
-    page: { path: location.pathname, title: clip(document.title, 120), seconds_on_site: Math.round(seconds()), ...(cameFrom ? { came_from: cameFrom } : {}) },
+    page: { path: routeTemplate(location.pathname), seconds_on_site: Math.round(seconds()), ...(ref ? { came_from: routeTemplate(ref.pathname) } : {}) },
     browser: {
       viewport: [innerWidth, innerHeight],
       screen: [screen.width, screen.height],
@@ -130,20 +132,22 @@ export function technicalDetails(): TechnicalDetails {
       ...(c?.effectiveType ? { connection: c.effectiveType } : {}),
     },
     errors: errors.slice(),
-    trail: trail.slice(),
-    problem_shown: problemShown,
+    trail: trail.map((t) => ({ ...t })),
+    problem_shown: Boolean(problem),
   };
 }
 
-/** The label a person would read on a button or link: never a field's value. */
-function labelOf(el: Element): string {
-  const aria = el.getAttribute("aria-label");
-  if (aria) return aria;
-  if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-    const label = el.labels?.[0]?.textContent ?? el.name;
-    return `${label} ${el.checked ? "on" : "off"}`;
+/** "button#send submit", "a → /topics/[slug]": which control, never its label or value. */
+function describeClick(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const id = el.id && /^[\w:-]{1,60}$/.test(el.id) ? `#${el.id}` : "";
+  if (el instanceof HTMLAnchorElement) {
+    const u = el.href ? sameSite(el.href) : null;
+    return `${tag}${id} → ${u ? routeTemplate(u.pathname) : el.href ? "external" : "none"}`;
   }
-  return el.textContent ?? "";
+  if (el instanceof HTMLButtonElement && el.type === "submit") return `${tag}${id} submit`;
+  if (el instanceof HTMLInputElement) return `${tag}${id} ${el.type}`;
+  return `${tag}${id}`;
 }
 
 let installed = false;
@@ -152,9 +156,9 @@ export function installFeedbackContext(): () => void {
   installed = true;
   const onClick = (ev: MouseEvent) => {
     const t = (ev.target as Element | null)?.closest?.('button, a, summary, [role="button"], input[type="checkbox"], input[type="radio"]');
-    // Clicks inside the feedback panel itself aren't part of the story.
+    // Clicks on the feedback button and panel aren't part of the story.
     if (!t || t.closest("[data-feedback-ui]")) return;
-    note("click", `${t.tagName.toLowerCase()} ${clip(labelOf(t), 60)}`);
+    note("click", describeClick(t));
   };
   const onVisibility = () => note("tab", document.hidden ? "hidden" : "shown");
   const onOffline = () => note("net", "offline");
@@ -164,28 +168,22 @@ export function installFeedbackContext(): () => void {
   window.addEventListener("offline", onOffline);
   window.addEventListener("online", onOnline);
 
-  // Requests to this site that failed or answered with an error: method, path and status only.
+  // Requests to this site that failed or answered with an error: method, route and status only.
   const realFetch = window.fetch;
   window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const path = pathOf(url);
-    const mine = (() => {
-      try {
-        return new URL(url, location.href).origin === location.origin;
-      } catch {
-        return false;
-      }
-    })();
+    const u = sameSite(url);
+    const path = u ? routeTemplate(u.pathname) : "";
     // The error and feedback reports themselves would only add noise.
-    const quiet = path === "/api/errors" || path === "/feedback" || path === "/feedback.data";
+    const quiet = !u || path === "/api/errors" || path.startsWith("/feedback");
     return realFetch.call(window, input, init).then(
       (res) => {
-        if (mine && !quiet && res.status >= 400) note("request", `${method} ${path} ${res.status}`);
+        if (!quiet && res.status >= 400) note("request", `${method} ${path} ${res.status}`);
         return res;
       },
       (err: unknown) => {
-        if (mine && !quiet && (err as Error)?.name !== "AbortError") note("request", `${method} ${path} failed`);
+        if (!quiet && (err as Error)?.name !== "AbortError") note("request", `${method} ${path} failed`);
         throw err;
       },
     );

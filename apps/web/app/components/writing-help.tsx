@@ -171,7 +171,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     const shown = edits.map((e, i) => ({ e, i })).filter(({ e }) => e.state !== "open" || text.includes(e.original));
     return (
       <div className="flex flex-col gap-3.5">
-        <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>
+        {(edits.length > 0 || !fuller) && (
+          <p className="text-[15px] text-body">Suggestions for your words. Accept or skip each one; nothing changes unless you say so.</p>
+        )}
         {error && <p role="status" className="text-sm text-muted">{error}</p>}
         {fuller && (
           <section aria-labelledby="fuller-h" className="flex flex-col gap-2.5 rounded-lg border border-line bg-sand p-3.5" aria-live="polite">

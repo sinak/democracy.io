@@ -181,7 +181,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           {d.letter && (
             <section className="flex flex-col gap-3" aria-labelledby="letter-h">
               <h2 id="letter-h" className="font-display text-[26px] font-semibold">The letter</h2>
-              <div className="rounded-xl border border-line bg-[#FBFAF8] p-6">
+              <div className="rounded-xl border border-line bg-[#F9F9FA] p-6">
                 <p className="text-sm font-semibold text-muted">Subject: {d.letter.subject}</p>
                 <p className="mt-3 text-[15px] text-muted">Dear [your legislator],</p>
                 <div className="mt-2 flex flex-col gap-3 text-base leading-relaxed">

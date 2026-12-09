@@ -216,13 +216,13 @@ function TopicPicker({ office, value, suggested, onChange }: { office: Office; v
   if (!office.topics.length) return null;
   const label = office.topics.find((t) => t.value === value)?.label;
   return (
-    <label className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="min-w-[140px] font-medium">{office.name}</span>
+    <label className="flex flex-wrap items-center gap-2.5 text-sm">
+      <span className="min-w-[140px] font-medium text-ink">{office.name}</span>
       <select
         name={`topic_${office.bioguideId}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="max-w-full min-w-0 flex-1 rounded-lg border border-field bg-white px-2.5 py-2 text-[15px]"
+        className="min-h-[44px] max-w-full min-w-0 flex-1 rounded-[6px] border border-field bg-white px-3 py-2 text-base text-ink focus:border-ink"
       >
         <option value="">Pick for me when I send</option>
         {office.topics.map((t) => (
@@ -231,7 +231,7 @@ function TopicPicker({ office, value, suggested, onChange }: { office: Office; v
           </option>
         ))}
       </select>
-      {suggested && label && <span className="text-xs text-muted">suggested</span>}
+      {suggested && label && <span className="text-xs font-medium text-muted">suggested</span>}
     </label>
   );
 }
@@ -299,233 +299,301 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 
   return (
     <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>
-      <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-8 px-6 pt-9 pb-18">
-        <Form method="post" className="flex min-w-0 flex-[999_1_600px] flex-col gap-[22px]" aria-labelledby="write-h">
-          <input type="hidden" name="a" value={d.token} />
-          {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
-          {d.campaign && <input type="hidden" name="mode" value={mode} />}
-          {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
-          <div>
-            {d.campaign && (
-              <p className="mb-2 text-sm font-semibold text-link">
-                Campaign: <Link to={`/c/${d.campaign.slug}`}>{d.campaign.title}</Link>
-              </p>
-            )}
-            <h1 id="write-h" className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">
-              {d.campaign ? "Review and send" : "Write your message"}
-            </h1>
-            <p className="mt-2 text-[15px] text-muted">
-              From {d.address.label} · <Link to="/">change address</Link>
-            </p>
-          </div>
+      <div className="min-h-full bg-sand">
+        <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-7 px-4 py-6 sm:px-6 md:py-10">
+          <Form
+            method="post"
+            className="flex min-w-0 flex-[999_1_600px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
+            aria-labelledby="write-h"
+          >
+            <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
+            <div className="flex flex-col gap-6 p-5 sm:p-8">
+              <input type="hidden" name="a" value={d.token} />
+              {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
+              {d.campaign && <input type="hidden" name="mode" value={mode} />}
+              {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
 
-          <ErrorList errors={actionData?.errors} />
-          {d.toMissing && (
-            <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
-              {d.toMissing} doesn't represent this address, so we've picked the legislators who do.
-            </p>
-          )}
-          {d.offices.length === 0 && (
-            <p role="alert" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
-              {d.restrictedTo === "senate"
-                ? "This campaign only goes to senators, and this address has no senators in Congress."
-                : "We couldn't find anyone in Congress for this address."}{" "}
-              <Link to="/">Try another address</Link>.
-            </p>
-          )}
-          {d.relayDown && (
-            <p role="status" className="rounded-lg border border-line bg-sand p-3 text-sm text-body">
-              The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
-            </p>
-          )}
-
-          <fieldset className="flex flex-col gap-2.5">
-            <legend className="mb-2.5 text-[15px] font-semibold">To</legend>
-            <div className="flex flex-wrap gap-2.5">
-              {d.offices.map((o) =>
-                o.supported ? (
-                  <label key={o.bioguideId} className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-field px-3.5 py-2 text-[15px] has-[:checked]:border-ink has-[:checked]:bg-sand">
-                    <input
-                      type="checkbox"
-                      name="to"
-                      value={o.bioguideId}
-                      checked={checked[o.bioguideId]}
-                      onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
-                      className="size-4 accent-[#D23C17]"
-                    />
-                    {o.label}
-                  </label>
-                ) : (
-                  <span key={o.bioguideId} className="inline-flex items-center gap-2 rounded-full border border-dashed border-field px-3.5 py-2 text-[15px] text-muted">
-                    {o.label}: {o.contactUrl ? <a href={o.contactUrl} rel="noopener">use their own form</a> : "not available yet"}
-                  </span>
-                ),
-              )}
-            </div>
-          </fieldset>
-
-          {d.campaign && (
-            <div className="flex gap-1.5 rounded-[10px] bg-[#F4F1EC] p-1" role="radiogroup" aria-label="How to send">
-              {(["as-written", "own"] as const).map((m) =>
-                m === "own" && !d.campaign!.allowStories ? null : (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === m}
-                    onClick={() => setMode(m)}
-                    className={`flex-1 cursor-pointer rounded-lg border-0 px-3 py-2.5 text-sm ${mode === m ? "bg-white font-semibold text-ink shadow-sm" : "bg-transparent font-medium text-muted"}`}
-                  >
-                    {m === "as-written" ? "Send as written" : "Make it my own"}
-                  </button>
-                ),
-              )}
-            </div>
-          )}
-
-          <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
-            Subject
-            <input name="subject" required maxLength={200} value={subject} readOnly={!editable} onChange={(e) => setSubject(e.target.value)} className={`${inputClass} ${editable ? "" : "bg-sand"}`} />
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
-            Message
-            <span className="text-[13px] font-normal text-muted">
-              We add "Dear Senator …," for each office, so start with what you want to say.
-              {editable && (
-                <>
-                  {" "}
-                  <a href="#writing-help" className="lg:hidden">Need help finding your words?</a>
-                </>
-              )}
-            </span>
-            <textarea
-              ref={messageRef}
-              name="message"
-              required
-              rows={12}
-              value={message}
-              readOnly={!editable}
-              onChange={(e) => {
-                setMessage(e.target.value);
-                setApplied(false);
-              }}
-              aria-describedby="msg-count"
-              aria-invalid={over || undefined}
-              className={`${inputClass} leading-relaxed ${editable ? "" : "bg-sand"}`}
-            />
-            {applied && <span role="status" className="text-[13px] font-normal text-[#1F6B3A]">Added to your message. Read it through and edit anything.</span>}
-            <span id="msg-count" className={`text-[13px] font-normal ${over ? "text-[#A3201A]" : "text-muted"}`}>
-              {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
-              {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
-              {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
-            </span>
-          </label>
-
-          {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
-            <details className="rounded-xl border border-line p-4">
-              <summary className="cursor-pointer text-[15px] font-semibold">
-                Topic for each office <span className="font-normal text-muted">(filled in for you)</span>
-              </summary>
-              <p className="mt-2 text-sm text-muted">
-                Each office asks which topic your message is about. As you write, an AI model reads your message to suggest one; you can change it.
-                Your name and address aren't sent to it.
-              </p>
-              <div className="mt-3 flex flex-col gap-2.5">
-                {d.offices
-                  .filter((o) => checked[o.bioguideId])
-                  .map((o) => (
-                    <TopicPicker
-                      key={o.bioguideId}
-                      office={o}
-                      value={topics[o.bioguideId] ?? ""}
-                      suggested={Boolean(suggested[o.bioguideId])}
-                      onChange={(v) => {
-                        setTopics((t) => ({ ...t, [o.bioguideId]: v }));
-                        setSuggested((s) => ({ ...s, [o.bioguideId]: false }));
-                      }}
-                    />
-                  ))}
+              <div className="border-b border-line pb-5">
+                {d.campaign && (
+                  <p className="mb-2 text-[12.5px] font-semibold tracking-[0.07em] text-link uppercase">
+                    Campaign: <Link to={`/c/${d.campaign.slug}`} className="normal-case tracking-normal underline">{d.campaign.title}</Link>
+                  </p>
+                )}
+                <h1 id="write-h" className="font-display text-[clamp(1.85rem,4.5vw,2.45rem)] leading-[1.12] font-semibold tracking-[-0.015em] text-ink">
+                  {d.campaign ? "Review and send" : "Write your message"}
+                </h1>
+                <div className="mt-3 flex items-start justify-between gap-4 text-[15px] leading-snug">
+                  <p className="text-body">
+                    <span className="mb-0.5 block text-[12px] font-semibold tracking-[0.1em] text-muted uppercase">From</span>
+                    {d.address.label}
+                  </p>
+                  <Link to="/" className="shrink-0 font-medium underline">
+                    Change address
+                  </Link>
+                </div>
               </div>
-            </details>
-          )}
 
-          <section className="flex flex-col gap-3.5 rounded-xl border border-line p-[22px]" aria-labelledby="details-h">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id="details-h" className="font-display text-xl font-semibold">Your details</h2>
-              <span className="rounded-full bg-[#F4F1EC] px-2.5 py-1 text-sm text-body">
-                {d.signedIn ? "Signed in" : "Sending as a guest · no account needed"}
-              </span>
-            </div>
-            <p className="text-sm text-muted">Congressional offices require these to accept a message. We never make them public.</p>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+              <ErrorList errors={actionData?.errors} />
+              {d.toMissing && (
+                <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  {d.toMissing} doesn't represent this address, so we've picked the legislators who do.
+                </p>
+              )}
+              {d.offices.length === 0 && (
+                <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  {d.restrictedTo === "senate"
+                    ? "This campaign only goes to senators, and this address has no senators in Congress."
+                    : "We couldn't find anyone in Congress for this address."}{" "}
+                  <Link to="/">Try another address</Link>.
+                </p>
+              )}
+              {d.relayDown && (
+                <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
+                </p>
+              )}
+
+              <fieldset className="flex flex-col gap-2.5">
+                <legend className="mb-2 text-[15px] font-semibold text-ink">Recipients</legend>
+                <div className="flex flex-col divide-y divide-line overflow-hidden rounded-[6px] border border-line">
+                  {d.offices.map((o) =>
+                    o.supported ? (
+                      <label
+                        key={o.bioguideId}
+                        className="flex min-h-[46px] cursor-pointer items-center gap-3 bg-white px-3.5 py-2 text-[15.5px] font-medium text-ink transition-colors hover:bg-sand has-[:checked]:bg-tint/60"
+                      >
+                        <input
+                          type="checkbox"
+                          name="to"
+                          value={o.bioguideId}
+                          checked={checked[o.bioguideId]}
+                          onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
+                          className="size-4 accent-[#D23C0E]"
+                        />
+                        {o.label}
+                      </label>
+                    ) : (
+                      <span
+                        key={o.bioguideId}
+                        className="flex min-h-[46px] items-center gap-2 bg-sand/60 px-3.5 py-2 text-[15px] text-muted"
+                      >
+                        {o.label}: {o.contactUrl ? <a href={o.contactUrl} rel="noopener">use their own form</a> : "not available yet"}
+                      </span>
+                    ),
+                  )}
+                </div>
+              </fieldset>
+
+              {d.campaign && (
+                <div className="flex gap-1.5 rounded-[6px] border border-line bg-sand p-1" role="radiogroup" aria-label="How to send">
+                  {(["as-written", "own"] as const).map((m) =>
+                    m === "own" && !d.campaign!.allowStories ? null : (
+                      <button
+                        key={m}
+                        type="button"
+                        role="radio"
+                        aria-checked={mode === m}
+                        onClick={() => setMode(m)}
+                        className={`min-h-[44px] flex-1 cursor-pointer rounded-[4px] border-0 px-3 py-2 text-[15px] transition-colors ${
+                          mode === m ? "bg-white font-semibold text-ink shadow-xs" : "bg-transparent font-medium text-muted hover:text-ink"
+                        }`}
+                      >
+                        {m === "as-written" ? "Send as written" : "Make it my own"}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+
               <label className={labelClass}>
-                Prefix
-                <select name="prefix" defaultValue={d.saved?.name_prefix ?? ""} required className={inputClass}>
-                  <option value="" disabled>Choose…</option>
-                  {d.prefixes.map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
+                Subject
+                <input
+                  name="subject"
+                  required
+                  maxLength={200}
+                  value={subject}
+                  readOnly={!editable}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className={`${inputClass} ${editable ? "" : "bg-sand"}`}
+                />
               </label>
-              <label className={labelClass}>
-                First name
-                <input name="firstName" required autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} className={inputClass} />
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-[15px] font-semibold text-ink">Message</span>
+                <span className="text-[14px] leading-snug font-normal text-muted">
+                  We add "Dear Senator …," for each office, so start with what you want to say.
+                  {editable && (
+                    <>
+                      {" "}
+                      <a href="#writing-help" className="font-medium underline lg:hidden">
+                        Need help finding your words?
+                      </a>
+                    </>
+                  )}
+                </span>
+                <textarea
+                  ref={messageRef}
+                  name="message"
+                  required
+                  rows={11}
+                  value={message}
+                  readOnly={!editable}
+                  onChange={(e) => {
+                    setMessage(e.target.value);
+                    setApplied(false);
+                  }}
+                  aria-describedby="msg-count"
+                  aria-invalid={over || undefined}
+                  className={`${inputClass} mt-1 leading-relaxed ${editable ? "" : "bg-sand"}`}
+                />
+                {applied && (
+                  <span role="status" className="text-[14px] font-medium text-[#186032]">
+                    Added to your message. Read it through and edit anything.
+                  </span>
+                )}
+                <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-[#A3201A]" : "text-muted"}`}>
+                  {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
+                  {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
+                  {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
+                </span>
               </label>
-              <label className={labelClass}>
-                Last name
-                <input name="lastName" required autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} className={inputClass} />
-              </label>
-              <label className={labelClass}>
-                Email
-                <input name="email" type="email" required autoComplete="email" defaultValue={d.userEmail ?? ""} className={inputClass} />
-              </label>
-              <label className={labelClass}>
-                Phone
-                <input name="phone" type="tel" autoComplete="tel" placeholder={d.phoneRequired ? "Required by one of your offices" : "Optional"} required={d.phoneRequired} defaultValue={d.saved?.phone ?? ""} className={inputClass} />
-              </label>
-            </div>
-            {d.signedIn ? (
-              <Check name="saveDetails" defaultChecked>Save these details to my account for next time</Check>
-            ) : (
-              <p className="text-sm text-muted">
-                Want us to remember these next time? You can create a free account after sending.
+
+              {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
+                <details className="capitol-faq group rounded-[6px] border border-line bg-[#F9F9FA] px-4 py-2.5">
+                  <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 text-[15px] font-semibold text-ink">
+                    <span>
+                      Topic for each office <span className="font-normal text-muted">(filled in for you)</span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-white text-ink transition-transform group-open:rotate-180"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M2.5 4.5 6 8l3.5-3.5" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <p className="mt-2 text-[14px] leading-relaxed text-muted">
+                    Each office asks which topic your message is about. As you write, an AI model reads your message to suggest one; you can change it.
+                    Your name and address aren't sent to it.
+                  </p>
+                  <div className="mt-3 flex flex-col gap-3">
+                    {d.offices
+                      .filter((o) => checked[o.bioguideId])
+                      .map((o) => (
+                        <TopicPicker
+                          key={o.bioguideId}
+                          office={o}
+                          value={topics[o.bioguideId] ?? ""}
+                          suggested={Boolean(suggested[o.bioguideId])}
+                          onChange={(v) => {
+                            setTopics((t) => ({ ...t, [o.bioguideId]: v }));
+                            setSuggested((s) => ({ ...s, [o.bioguideId]: false }));
+                          }}
+                        />
+                      ))}
+                  </div>
+                </details>
+              )}
+
+              <section className="flex flex-col gap-4 rounded-[6px] border border-line bg-sand/70 p-5 sm:p-6" aria-labelledby="details-h">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 id="details-h" className="font-display text-[22px] font-semibold text-ink">
+                    Your details
+                  </h2>
+                  <span className="rounded-full border border-line bg-white px-2.5 py-1 text-[13px] font-medium text-body">
+                    {d.signedIn ? "Signed in" : "Sending as a guest · no account needed"}
+                  </span>
+                </div>
+                <p className="text-[15px] leading-snug text-muted">
+                  Congressional offices require these to accept a message. We never make them public.
+                </p>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3">
+                  <label className={labelClass}>
+                    Prefix
+                    <select name="prefix" defaultValue={d.saved?.name_prefix ?? ""} required className={inputClass}>
+                      <option value="" disabled>Choose…</option>
+                      {d.prefixes.map((p) => (
+                        <option key={p}>{p}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={labelClass}>
+                    First name
+                    <input name="firstName" required autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} className={inputClass} />
+                  </label>
+                  <label className={labelClass}>
+                    Last name
+                    <input name="lastName" required autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} className={inputClass} />
+                  </label>
+                  <label className={`${labelClass} sm:col-span-2 md:col-span-2`}>
+                    Email
+                    <input name="email" type="email" required autoComplete="email" defaultValue={d.userEmail ?? ""} className={inputClass} />
+                  </label>
+                  <label className={labelClass}>
+                    Phone
+                    <input
+                      name="phone"
+                      type="tel"
+                      autoComplete="tel"
+                      placeholder={d.phoneRequired ? "Required by one of your offices" : "Optional"}
+                      required={d.phoneRequired}
+                      defaultValue={d.saved?.phone ?? ""}
+                      className={inputClass}
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-col gap-2.5 pt-1">
+                  {d.signedIn ? (
+                    <Check name="saveDetails" defaultChecked>Save these details to my account for next time</Check>
+                  ) : (
+                    <p className="text-[14px] text-muted">
+                      Want us to remember these next time? You can create a free account after sending.
+                    </p>
+                  )}
+                  <Check name="copy">Email me a copy of my message</Check>
+                  {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
+                  {d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
+                </div>
+              </section>
+
+              <div className="flex flex-row items-center gap-4 border-t border-line pt-6 sm:gap-5">
+                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || count === 0 || over}>
+                  {sending ? "Sending…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
+                </button>
+                <Link
+                  to={d.campaign ? `/c/${d.campaign.slug}` : "/"}
+                  className="inline-flex min-h-[44px] items-center justify-center px-2 text-[15px] font-medium underline"
+                >
+                  Back
+                </Link>
+              </div>
+              <p className="text-[13.5px] leading-relaxed text-muted">
+                By sending you agree to our <Link to="/terms">terms</Link>. Your message goes to each office's official contact form. See our{" "}
+                <Link to="/privacy">privacy policy</Link>.
               </p>
-            )}
-            <Check name="copy">Email me a copy of my message</Check>
-            {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
-            {d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
-          </section>
+            </div>
+          </Form>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" className={buttonPrimary} disabled={sending || count === 0 || over}>
-              {sending ? "Sending…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
-            </button>
-            <Link to={d.campaign ? `/c/${d.campaign.slug}` : "/"} className="text-[15px]">Back</Link>
-          </div>
-          <p className="text-[13px] text-muted">
-            By sending you agree to our <Link to="/terms">terms</Link>. Your message goes to each office's official contact form. See our <Link to="/privacy">privacy policy</Link>.
-          </p>
-        </Form>
-
-        {editable && (
-          <WritingHelp
-            recipients={recipientsForHelp}
-            maxLength={maxLength}
-            draft={message}
-            subject={subject}
-            facts={d.facts}
-            campaignLetter={d.campaign?.letter ?? null}
-            topicSlug={d.topicSlug}
-            onApply={(text) => {
-              // On a campaign, the person's story goes above the campaign letter rather than replacing it.
-              setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
-              setApplied(true);
-              messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-              messageRef.current?.focus({ preventScroll: true });
-            }}
-          />
-        )}
+          {editable && (
+            <WritingHelp
+              recipients={recipientsForHelp}
+              maxLength={maxLength}
+              draft={message}
+              subject={subject}
+              facts={d.facts}
+              campaignLetter={d.campaign?.letter ?? null}
+              topicSlug={d.topicSlug}
+              onApply={(text) => {
+                // On a campaign, the person's story goes above the campaign letter rather than replacing it.
+                setMessage(d.campaign ? `${text.trim()}\n\n${d.campaign.letter}` : text);
+                setApplied(true);
+                messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                messageRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+        </div>
       </div>
     </Page>
   );
@@ -533,8 +601,8 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 
 function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
   return (
-    <label className="flex items-start gap-2.5 text-sm leading-snug">
-      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C17]" />
+    <label className="flex min-h-[36px] cursor-pointer items-start gap-2.5 py-1 text-[15px] leading-snug text-body">
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 shrink-0 accent-[#D23C0E]" />
       <span>{children}</span>
     </label>
   );

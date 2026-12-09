@@ -1,6 +1,6 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/home";
-import { ErrorList, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { ErrorList, Hemicycle, Page, Steps, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { AddressError } from "~/lib/address.server";
 import { lookupAddress, signAddress, clientIp } from "~/lib/flow.server";
@@ -78,108 +78,202 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const values = actionData?.values;
   return (
     <Page>
-      <section className="bg-sand">
-        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-12 px-6 pt-16 pb-14 md:pt-[72px] md:pb-16">
-          <div className="min-w-0 flex-[1_1_480px]">
-            <p className="mb-3.5 text-sm font-semibold tracking-[0.06em] text-link uppercase">Free · nonpartisan · we never sell your data</p>
-            <h1 className="font-display text-[clamp(2.5rem,6vw,3.75rem)] leading-[1.04] font-bold tracking-[-0.02em]">
-              Write to Congress in <span className="text-grad">two minutes.</span>
+      <section className="relative overflow-hidden border-b border-line bg-sand">
+        <Hemicycle className="pointer-events-none absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
+        <div className="relative mx-auto max-w-[760px] px-5 pt-5 pb-10 sm:px-6 md:pt-11 md:pb-16">
+          <div className="text-center">
+            <p className="text-[12px] font-semibold tracking-[0.1em] text-link uppercase sm:text-[12.5px]">Free &amp; nonpartisan</p>
+            <h1 className="mt-1.5 font-display text-[clamp(2.1rem,6.4vw,3.4rem)] leading-[1.06] font-semibold tracking-[-0.02em] text-ink sm:mt-2.5">
+              Write to Congress
             </h1>
-            <p className="mt-5 max-w-[560px] text-[19px] leading-relaxed text-body">
-              Enter your address. We find your representative and both senators, help you say it in your own words, and deliver it to their
-              official inboxes.
+            <p className="mx-auto mt-2 max-w-[520px] text-[17px] leading-snug text-body text-balance sm:mt-3 sm:text-[19px]">
+              Reach your representative and both senators in <em className="text-grad font-display font-semibold">two minutes.</em>
             </p>
           </div>
-          <Form method="post" action="/?index" className="flex min-w-0 flex-[1_1_420px] flex-col gap-3.5 rounded-[14px] border border-line bg-white p-7 shadow-sm" aria-labelledby="who-h">
-            <h2 id="who-h" className="font-display text-xl font-semibold">Who represents you?</h2>
-            {loaderData.deleted && <p role="status" className="rounded-lg bg-tint px-3 py-2 text-[15px] text-ink">Your account and its data have been deleted.</p>}
-            {loaderData.topic && (
-              <p className="text-[15px] text-body">
-                Writing about <strong className="text-ink">{loaderData.topic.name}</strong>. Enter your address to start.
-              </p>
-            )}
-            <input type="hidden" name="next" value={actionData?.next ?? (loaderData.topic ? `topic=${loaderData.topic.slug}` : "")} />
-            <ErrorList errors={actionData?.errors} />
-            {actionData?.choices && (
-              <div className="flex flex-col gap-2" role="status">
-                <p className="text-[15px] font-semibold">Which of these is your address?</p>
-                {actionData.choices.map((c) => (
-                  <Link key={c.href} to={c.href} className={buttonOutline + " text-left"}>
-                    {c.label}
-                  </Link>
-                ))}
+
+          <div className="mx-auto mt-4 mb-4 flex justify-center sm:mt-7 sm:mb-6">
+            <Steps current={1} />
+          </div>
+
+          <Form
+            method="post"
+            action="/?index"
+            className="mx-auto max-w-[580px] overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)]"
+            aria-labelledby="who-h"
+          >
+            <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
+            <div className="flex flex-col gap-3.5 p-5 sm:gap-4 sm:p-7">
+              <h2 id="who-h" className="font-display text-[21px] font-semibold text-ink sm:text-[22px]">
+                Who represents you?
+              </h2>
+              {loaderData.deleted && (
+                <p role="status" className="rounded-[6px] border border-[#E5B8AC] bg-tint px-3.5 py-2.5 text-[15px] text-ink">
+                  Your account and its data have been deleted.
+                </p>
+              )}
+              {loaderData.topic && (
+                <p className="rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
+                  Writing about <strong className="font-semibold text-ink">{loaderData.topic.name}</strong>. Enter your address to start.
+                </p>
+              )}
+              <input type="hidden" name="next" value={actionData?.next ?? (loaderData.topic ? `topic=${loaderData.topic.slug}` : "")} />
+              <ErrorList errors={actionData?.errors} />
+              {actionData?.choices && (
+                <div className="flex flex-col gap-2" role="status">
+                  <p className="text-[15px] font-semibold text-ink">Which of these is your address?</p>
+                  {actionData.choices.map((c) => (
+                    <Link key={c.href} to={c.href} className={buttonOutline + " justify-start text-left"}>
+                      {c.label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+              <label className={labelClass}>
+                Street address
+                <input
+                  id="street"
+                  name="street"
+                  required
+                  autoComplete="street-address"
+                  placeholder="1600 Pennsylvania Ave"
+                  defaultValue={values?.street}
+                  className={inputClass}
+                />
+              </label>
+              <div className="grid grid-cols-[1.45fr_1fr] gap-3 sm:grid-cols-[1.65fr_1fr] sm:gap-3.5">
+                <label className={labelClass}>
+                  City
+                  <input
+                    name="city"
+                    autoComplete="address-level2"
+                    placeholder="Washington"
+                    defaultValue={values?.city}
+                    className={inputClass}
+                  />
+                </label>
+                <label className={labelClass}>
+                  ZIP
+                  <input
+                    name="zip"
+                    required
+                    inputMode="numeric"
+                    autoComplete="postal-code"
+                    placeholder="20500"
+                    pattern="[0-9]{5}(-[0-9]{4})?"
+                    defaultValue={values?.zip}
+                    className={inputClass}
+                  />
+                </label>
               </div>
-            )}
-            <label className={labelClass}>
-              Street address
-              <input id="street" name="street" required autoComplete="street-address" placeholder="1600 Pennsylvania Ave" defaultValue={values?.street} className={inputClass} />
-            </label>
-            <div className="flex flex-wrap gap-3">
-              <label className={`${labelClass} flex-[2_1_160px]`}>
-                City
-                <input name="city" autoComplete="address-level2" placeholder="Washington" defaultValue={values?.city} className={inputClass} />
-              </label>
-              <label className={`${labelClass} flex-[1_1_100px]`}>
-                ZIP
-                <input name="zip" required inputMode="numeric" autoComplete="postal-code" placeholder="20500" pattern="[0-9]{5}(-[0-9]{4})?" defaultValue={values?.zip} className={inputClass} />
-              </label>
+              <button type="submit" className={buttonPrimary + " mt-1 w-full"} disabled={busy}>
+                {busy ? "Finding your legislators…" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
+              </button>
             </div>
-            <button type="submit" className={buttonPrimary} disabled={busy}>
-              {busy ? "Finding your legislators…" : "Find my legislators"}
-            </button>
-            <p className="text-sm text-muted">No account needed.</p>
+            <p className="flex items-center justify-center gap-2 border-t border-line bg-[#F9F9FA] px-5 py-3 text-center text-[14px] text-muted sm:px-7">
+              <svg width="14" height="17" viewBox="0 0 16 18" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
+                <rect x="2.5" y="8" width="11" height="8" rx="1.5" />
+                <path d="M5 8V5a3 3 0 0 1 6 0v3m-3 3v2" />
+              </svg>
+              No account needed. We never sell your data.
+            </p>
           </Form>
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1180px] px-6 pt-14 pb-2">
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
+      <section className="capitol-fill" aria-label="How delivery works">
+        <p className="mx-auto max-w-[760px] px-5 py-6 text-center font-display text-[clamp(1.25rem,3vw,1.6rem)] leading-snug text-white text-balance sm:px-6 md:py-8">
+          democracy.io delivers your message to official congressional inboxes.
+        </p>
+      </section>
+
+      <section className="mx-auto max-w-[1140px] px-5 py-9 sm:px-6 md:py-14" aria-label="Ways to participate">
+        <div className="grid grid-cols-1 divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
           {[
-            { to: "#street", title: "Send one message", body: "Write about anything. Not sure what to say? We'll ask a few questions to help you find your words." },
-            { to: "/campaigns", title: "Join a campaign", body: "Start from a letter someone else wrote, then add why it matters to you." },
-            { to: "/campaigns/new", title: "Start a campaign", body: "Write the letter once, share the link, and watch others add their voices." },
-          ].map((c) => (
-            <Link key={c.title} to={c.to} className="flex flex-col gap-2 rounded-xl border border-line p-[22px] text-ink no-underline hover:border-field hover:bg-sand">
-              <span className="font-display text-[19px] font-semibold">{c.title}</span>
-              <span className="text-[15px] leading-normal text-muted">{c.body}</span>
+            {
+              to: "#street",
+              title: "Send one message",
+              body: "Write about anything. Not sure what to say? We'll ask a few questions to help you find your words.",
+            },
+            {
+              to: "/campaigns",
+              title: "Join a campaign",
+              body: "Start from a letter someone else wrote, then add why it matters to you.",
+            },
+            {
+              to: "/campaigns/new",
+              title: "Start a campaign",
+              body: "Write the letter once, share the link, and watch others add their voices.",
+            },
+          ].map((c, idx) => (
+            <Link
+              key={c.title}
+              to={c.to}
+              className={`group flex flex-col gap-2 py-5 text-ink no-underline md:py-2 ${
+                idx === 0 ? "md:pr-8" : idx === 1 ? "md:px-8" : "md:pl-8"
+              }`}
+            >
+              <span className="flex items-baseline justify-between gap-3 font-display text-[22px] font-semibold text-ink group-hover:underline">
+                {c.title}
+                <span aria-hidden="true" className="font-sans text-[16px] text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-link">
+                  →
+                </span>
+              </span>
+              <span className="text-[16px] leading-relaxed text-body">{c.body}</span>
             </Link>
           ))}
         </div>
       </section>
 
       {loaderData.topics.length > 0 && (
-        <section className="mx-auto max-w-[1180px] px-6 pt-12 pb-2" aria-labelledby="trend-h">
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 id="trend-h" className="font-display text-[30px] font-semibold">Trending this week</h2>
-            <Link to="/topics" className="text-[15px]">All topics</Link>
+        <section className="border-t border-line bg-white" aria-labelledby="trend-h">
+          <div className="mx-auto max-w-[1140px] px-5 py-11 sm:px-6 md:py-14">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 id="trend-h" className="font-display text-[28px] leading-tight font-semibold tracking-[-0.015em] text-ink sm:text-[32px]">
+                Trending this week
+              </h2>
+              <Link to="/topics" className="inline-flex min-h-[44px] items-center text-[15px] font-medium no-underline hover:underline">
+                All topics →
+              </Link>
+            </div>
+            <ul className="mt-5 flex flex-wrap gap-2 sm:gap-2.5">
+              {loaderData.topics.map((t) => (
+                <li key={t.slug}>
+                  <Link
+                    to={`/topics/${t.slug}`}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-[15px] font-medium text-ink no-underline transition-colors hover:border-ink hover:bg-sand sm:gap-2.5 sm:px-4"
+                  >
+                    <span>{t.name}</span>
+                    <span className="text-[13px] font-medium text-muted tabular-nums">
+                      {t.count.toLocaleString()}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="mt-5 flex flex-wrap gap-2.5">
-            {loaderData.topics.map((t) => (
-              <li key={t.slug}>
-                <Link to={`/topics/${t.slug}`} className="inline-flex items-center gap-2 rounded-full border border-line bg-sand px-4 py-2.5 text-[15px] font-medium text-ink no-underline hover:border-field">
-                  {t.name}
-                  <span className="font-normal text-muted">{t.count.toLocaleString()}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
         </section>
       )}
 
       {loaderData.campaigns.length > 0 && (
-        <section className="mx-auto max-w-[1180px] px-6 pt-12 pb-18" aria-labelledby="camp-h">
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 id="camp-h" className="font-display text-[30px] font-semibold">Campaigns gaining momentum</h2>
-            <Link to="/campaigns" className="text-[15px]">Browse campaigns</Link>
-          </div>
-          <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-5">
-            {loaderData.campaigns.map((c) => (
-              <CampaignCard key={c.slug} c={c} />
-            ))}
+        <section className="border-t border-line bg-[#F9F9FA]" aria-labelledby="camp-h">
+          <div className="mx-auto max-w-[1140px] px-5 py-12 sm:px-6 md:py-16">
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 id="camp-h" className="font-display text-[28px] leading-tight font-semibold tracking-[-0.015em] text-ink sm:text-[32px]">
+                Campaigns gaining momentum
+              </h2>
+              <Link to="/campaigns" className="inline-flex min-h-[44px] items-center text-[15px] font-medium no-underline hover:underline">
+                Browse campaigns →
+              </Link>
+            </div>
+            <div className="mt-4 grid grid-cols-1 md:mt-6 md:grid-cols-3 md:gap-5">
+              {loaderData.campaigns.map((c) => (
+                <CampaignCard key={c.slug} c={c} />
+              ))}
+            </div>
           </div>
         </section>
       )}
-      <div className="h-12" />
+
     </Page>
   );
 }

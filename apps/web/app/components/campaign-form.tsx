@@ -120,11 +120,11 @@ export function CampaignForm({
               different, choose a new version.
             </p>
             <label className="flex items-start gap-2.5 text-[15px]">
-              <input type="radio" name="changeKind" value="minor" defaultChecked={suggestion === "minor"} className="mt-1 size-4 accent-[#D23C17]" />
+              <input type="radio" name="changeKind" value="minor" defaultChecked={suggestion === "minor"} className="mt-1 size-4 accent-[#D23C0E]" />
               <span><strong>Small fix</strong>: typos or a sentence. Same letter version.</span>
             </label>
             <label className="flex items-start gap-2.5 text-[15px]">
-              <input type="radio" name="changeKind" value="major" defaultChecked={suggestion === "major"} className="mt-1 size-4 accent-[#D23C17]" />
+              <input type="radio" name="changeKind" value="major" defaultChecked={suggestion === "major"} className="mt-1 size-4 accent-[#D23C0E]" />
               <span><strong>New version</strong>: offices see it as a new campaign. Your page and totals carry over.</span>
             </label>
           </fieldset>
@@ -140,7 +140,7 @@ export function CampaignForm({
             <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field px-2.5 py-2" />
           </label>
           <label className="flex items-center gap-2.5 text-[15px]">
-            <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-[#D23C17]" />
+            <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-[#D23C0E]" />
             Organized by an organization
           </label>
           {org && (
@@ -180,7 +180,7 @@ export function CampaignForm({
             <span className="text-[15px] font-semibold">Write to your legislators: {title || "your campaign"}</span>
           </div>
         </div>
-        <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-[#FBFAF8] p-5">
+        <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-[#F9F9FA] p-5">
           <h2 className="font-display text-lg font-semibold">What supporters see</h2>
           <p className="text-sm leading-normal text-body">
             Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email
@@ -195,7 +195,7 @@ export function CampaignForm({
 function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
   return (
     <label className="flex items-start gap-2.5 text-[15px] leading-snug">
-      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C17]" />
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C0E]" />
       <span>{children}</span>
     </label>
   );

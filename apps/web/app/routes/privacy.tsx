@@ -13,8 +13,9 @@ export default function Privacy() {
       <h2>What happens when you send a message</h2>
       <ul>
         <li>
-          As you type your street address, what you've typed so far is sent to Mapbox to suggest matching addresses. Your IP address
-          isn't sent with it, and Mapbox isn't allowed to store the results.
+          As you type your street address, what you've typed so far is sent to Geoapify, an address search service, to suggest
+          matching addresses. So that nearby addresses come first, we also send your rough area (about a kilometre, estimated from your
+          IP address), but never the IP address itself.
         </li>
         <li>Your address is checked with Smarty, an address verification service, to find your congressional district.</li>
         <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>

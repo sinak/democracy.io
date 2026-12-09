@@ -10,7 +10,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | - | - |
 | `RELAY_SECRET` | Shared HMAC secret with `apps/relay`. At least 32 characters. Must match the relay's `RELAY_SECRET`. |
 | `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN` | Smarty US Street API credentials, for address verification and the congressional district. |
-| `MAPBOX_ACCESS_TOKEN` | Optional. Mapbox token for street address suggestions as people type (Geocoding API v6, temporary results only, called from `/api/address-suggest` so the token stays server-side). A secret token with no extra scopes is enough. Without it the street field is a plain text box. |
+| `GEOAPIFY_API_KEY` | Optional. Geoapify key for street address suggestions as people type (Address Autocomplete API, called from `/api/address-suggest` so the key stays server-side; the free plan allows 3,000 requests a day with a "Powered by Geoapify" link, which the list shows). Without it the street field is a plain text box. Not Mapbox Geocoding: its terms only allow results shown on a Mapbox map. |
 | `OPENROUTER_API_KEY` | OpenRouter key for topic suggestions, the "Find your words" editor, issue tagging and moderation. Without it these fall back (keywords) or switch off. |
 | `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. At least 32 random characters. Rotating it signs everyone out and voids in-flight tokens. |
 | `IP_SALT` | Salt for hashing IP addresses before they're used for rate limits. IPs are never stored raw. |
@@ -30,7 +30,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `OPENROUTER_STRONG_MODEL` | `anthropic/claude-sonnet-5.5` | Moderation appeals. |
 | `CAMPAIGN_TAG` | `democracy.io` | Tag sent to Phantom on non-campaign messages. |
 | `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
-| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `MAPBOX_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
+| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `GEOAPIFY_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
 
 ## Bindings
 

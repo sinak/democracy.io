@@ -21,7 +21,7 @@ then kept.
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | (none) | Same token as staging. |
 | `RELAY_SECRET_PRODUCTION` | `RELAY_SECRET` | Must equal `RELAY_SECRET` in the relay's `relay.env`. Without it, production can't deliver. |
 | `OPENROUTER_API_KEY_PRODUCTION` | `OPENROUTER_API_KEY` | Optional own key and spending cap. Falls back to `OPENROUTER_API_KEY`. |
-| `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN`, `MAPBOX_ACCESS_TOKEN`, `ADMIN_EMAIL` | same | Shared with staging. |
+| `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN`, `GEOAPIFY_API_KEY`, `ADMIN_EMAIL` | same | Shared with staging. |
 | `TRIAGE_GITHUB_TOKEN` (+ variable `TRIAGE_REPO`) | same | See docs/feedback-loop.md. |
 
 Make the relay secret once, on a machine with `gh` signed in:

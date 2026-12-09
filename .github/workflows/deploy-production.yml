@@ -92,7 +92,7 @@ jobs:
           SECRETS_FILE: ${{ runner.temp }}/production-secrets.json
           SMARTY_AUTH_ID: ${{ secrets.SMARTY_AUTH_ID }}
           SMARTY_AUTH_TOKEN: ${{ secrets.SMARTY_AUTH_TOKEN }}
-          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
+          GEOAPIFY_API_KEY: ${{ secrets.GEOAPIFY_API_KEY }}
           # A separate production key (own spending cap) when set, otherwise the shared one.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY_PRODUCTION || secrets.OPENROUTER_API_KEY }}
           # Must equal the production relay's RELAY_SECRET. Without it the Worker gets a random
@@ -126,7 +126,7 @@ jobs:
             echo "::warning title=No relay secret::RELAY_SECRET_PRODUCTION is not set, so production can't deliver yet. See docs/production.md."
           fi
 
-          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY MAPBOX_ACCESS_TOKEN ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
+          for name in SMARTY_AUTH_ID SMARTY_AUTH_TOKEN OPENROUTER_API_KEY GEOAPIFY_API_KEY ADMIN_EMAIL TRIAGE_GITHUB_TOKEN TRIAGE_REPO; do
             if [ -n "${!name}" ]; then
               add "$name" "${!name}"
               echo "Syncing $name"

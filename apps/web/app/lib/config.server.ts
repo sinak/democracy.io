@@ -12,9 +12,9 @@ export interface AppEnv {
   SMARTY_BASE_URL?: string;
   SMARTY_AUTH_ID?: string;
   SMARTY_AUTH_TOKEN?: string;
-  /** Mapbox token for street address suggestions as people type. Unset: no suggestions. */
-  MAPBOX_ACCESS_TOKEN?: string;
-  MAPBOX_BASE_URL?: string;
+  /** Geoapify key for street address suggestions as people type. Unset: no suggestions. */
+  GEOAPIFY_API_KEY?: string;
+  GEOAPIFY_BASE_URL?: string;
   OPENROUTER_BASE_URL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;

@@ -79,8 +79,11 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const values = actionData?.values;
   return (
     <Page>
-      <section id="start" className="relative overflow-hidden border-b border-line bg-sand">
-        <Hemicycle className="pointer-events-none absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
+      <section id="start" className="relative border-b border-line bg-sand">
+        {/* Only the decoration is clipped, so the address suggestions can hang below the hero. */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <Hemicycle className="absolute bottom-[-44px] left-1/2 w-[760px] max-w-none -translate-x-1/2 text-ink/[0.06] md:bottom-[-110px] md:w-[1000px]" />
+        </div>
         <div className="relative mx-auto max-w-[760px] px-5 pt-5 pb-10 sm:px-6 md:pt-11 md:pb-16">
           <div className="text-center">
             <p className="text-[12px] font-semibold tracking-[0.1em] text-link uppercase sm:text-[12.5px]">Free &amp; nonpartisan</p>

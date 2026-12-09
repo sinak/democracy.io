@@ -9,6 +9,7 @@ import { hashIp } from "~/lib/crypto.server";
 import { hit } from "~/lib/rate-limit.server";
 import { solveCaptcha } from "~/lib/send.server";
 import { ShareButtons } from "~/components/share";
+import { NoteFromSina } from "~/components/from-sina";
 
 interface Outcome {
   id: string;
@@ -163,6 +164,8 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
             <ShareButtons url={shareUrl} text={shareText} />
           </section>
         )}
+
+        {allDone && delivered > 0 && <NoteFromSina />}
 
         {!result.signedIn && allDone && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">

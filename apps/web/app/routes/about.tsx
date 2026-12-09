@@ -1,0 +1,69 @@
+import { Link } from "react-router";
+import { Page } from "~/components/site";
+import { WAVEFORM_URL } from "~/components/from-sina";
+
+export function meta() {
+  return [
+    { title: "About · democracy.io" },
+    {
+      name: "description",
+      content: "Who built democracy.io, how it started at EFF, and how your message reaches your members of Congress.",
+    },
+  ];
+}
+
+export default function About() {
+  return (
+    <Page>
+      <main className="mx-auto max-w-[720px] px-6 pt-12 pb-20">
+        <h1 className="font-display text-4xl font-bold">About democracy.io</h1>
+        <div className="mt-8 flex flex-col gap-4 text-[17px] leading-relaxed text-body [&_h2]:mt-6 [&_h2]:font-display [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:text-ink">
+          <p className="text-lg text-ink">
+            Hi, I'm Sina Khanifar. I built democracy.io, and I still run it. It's a simple way to write to your senators and
+            representative at once, without hunting down three different contact forms.
+          </p>
+
+          <h2>How it started</h2>
+          <p>
+            I started democracy.io while I was at the{" "}
+            <a href="https://www.eff.org/">Electronic Frontier Foundation (EFF)</a>. There I helped lead the work on{" "}
+            <a href="https://github.com/unitedstates/contact-congress">contact-congress</a>, an open project that maps every
+            congressional office's contact form so software can fill it in on your behalf. Most offices don't take email from the
+            public, only their own web forms, so this was the piece that made a site like this possible.
+          </p>
+
+          <h2>How your message gets delivered</h2>
+          <p>
+            When you hit send, democracy.io hands your message to{" "}
+            <a href="https://actionnetwork.org/">Action Network</a>'s hosted version of{" "}
+            <a href="https://github.com/EFForg/phantom-of-the-capitol">Phantom of the Capitol</a>, the open-source tool that grew
+            out of that EFF work. It fills in each office's official form for you, and uses Congress's APIs where an office
+            offers one. Your message lands in the same inbox it would if you'd gone to each website yourself.
+          </p>
+          <p>
+            Some offices add a CAPTCHA to their form. When that happens we'll show it to you so you can finish sending, and if a
+            form is broken we'll point you to the office's own site.
+          </p>
+
+          <h2>What it isn't</h2>
+          <p>
+            democracy.io doesn't take sides. It's for anyone who wants their members of Congress to hear from them, whatever they
+            want to say. We never sell your information or add you to a mailing list; the <Link to="/privacy">privacy policy</Link>{" "}
+            has the details.
+          </p>
+
+          <h2>Open source</h2>
+          <p>
+            The code is on <a href="https://github.com/sinak/democracy.io">GitHub</a>. If something breaks or you have an idea,{" "}
+            <Link to="/feedback">tell me</Link>. I read everything that comes in.
+          </p>
+
+          <p>
+            When I'm not working on democracy.io, I run <a href={WAVEFORM_URL}>Waveform</a>.
+          </p>
+          {/* Room for an optional "help keep democracy.io running" note, once Sina decides on one. */}
+        </div>
+      </main>
+    </Page>
+  );
+}

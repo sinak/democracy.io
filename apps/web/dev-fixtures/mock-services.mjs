@@ -104,7 +104,7 @@ createServer(async (req, res) => {
   }
   if (p === "/fill-out-form") {
     const msg = JSON.parse(body);
-    console.log(`[mock relay] fill-out-form ${msg.bio_id} topic=${msg.fields.$TOPIC ?? "-"} tag=${msg.campaign_tag} campaign=${msg.fields.$CAMPAIGN_UUID ?? "-"}`);
+    console.log(`[mock relay] fill-out-form ${msg.bio_id} has_unit=${/ (Apt|Unit|Ste|Fl|Rm|Bldg|Lot|Spc|Trlr|Dept) \S+$| #\S+$| (Rear|Ph|Bsmt|Frnt|Lowr|Uppr|Side|Ofc|Lbby)$/.test(msg.fields.$ADDRESS_STREET ?? "")} topic=${msg.fields.$TOPIC ?? "-"} tag=${msg.campaign_tag} campaign=${msg.fields.$CAMPAIGN_UUID ?? "-"}`);
     if (msg.bio_id === "K000397") return json(res, 200, { status: "captcha_needed", url: `http://localhost:${port}/captcha.svg`, uid: "uid-" + Date.now() });
     return json(res, 200, { status: "success" });
   }

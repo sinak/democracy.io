@@ -176,7 +176,7 @@ export async function fullerDraft(
       "Keep that background factual and uncontroversial, the kind any encyclopedia would state, never an argument for a side.",
       "If the subject is a local place or project you don't recognize, never describe it or speculate about what it might be, and never say what you don't know or won't assume.",
       "Instead, name it, say it matters to them and the people who live near it, and ask the legislator a concrete question, such as whether any federal decision, funding or permit affects it and what they can do.",
-      "Paragraph 3: one clear, specific request that follows from the note, then ask the legislator to reply with their position.",
+      "Paragraph 3: one clear, specific request that follows from the note, then ask the legislator to reply with their position. Ask for a reply once, and ask any question only once.",
       "If the note doesn't make their position clear, don't pick one: ask the legislator what they plan to do and why.",
       "Never invent anything about the writer: no job, family, age, health, history, experiences or feelings they didn't express.",
       "No statistics, numbers, dates, quotes, bill names, or claims about the place or the legislator unless they appear in the note or in news.",

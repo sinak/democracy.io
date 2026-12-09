@@ -20,6 +20,11 @@ export default function Privacy() {
         </li>
         <li>We never add you to a Democracy.io mailing list. We only email you about your own messages, sign-in, and campaign updates you ask for.</li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
+        <li>
+          We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
+          These never include names, message text or anything else that identifies you. They include messages sent through the
+          earlier version of Democracy.io, counted the same way.
+        </li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>
 

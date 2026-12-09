@@ -264,8 +264,8 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               </h2>
               <p className="mt-1.5 text-[15px] leading-relaxed text-body">
                 {l.chamber === "senate"
-                  ? `Senators only accept messages from their own state, so we check your address first.`
-                  : `Representatives only accept messages from their own district, so we check your address first.`}
+                  ? `Senators answer mail from their own state, so we check your address first.`
+                  : `Representatives answer mail from their own district, so we check your address first.`}
               </p>
             </div>
             <Form method="post" action="/?index" className="flex flex-col gap-3.5">

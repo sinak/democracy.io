@@ -77,8 +77,8 @@ export function faqFor(l: Legislator): Faq[] {
       q: l.chamber === "senate" ? `Do I have to live in ${stateName(l)}?` : `Do I have to live in ${where}?`,
       a:
         l.chamber === "senate"
-          ? `Yes. Senate offices only accept messages from constituents, so your address must be in ${stateName(l)}.`
-          : `Yes. House offices only accept messages from people in their district. Enter your address and we'll find your representative.`,
+          ? `To write through democracy.io, yes. Senate offices answer mail from their own state, and Senate.gov notes that many senators acknowledge but don't respond to other senators' constituents. If you live elsewhere, write to your own senators: their votes count the same on every bill.`
+          : `Yes. We deliver House messages through the House's official system for constituent mail, which is matched to the sender's district. Enter your address and we'll find your representative.`,
     },
     {
       q: `Will ${who}'s office read my message?`,

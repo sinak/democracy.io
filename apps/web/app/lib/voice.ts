@@ -232,7 +232,9 @@ export function cleanTranscript(text: string): string {
  */
 export function appendPhrase(notes: string, phrase: string, joined = true): string {
   if (!phrase) return notes;
-  if (!notes.trim()) return phrase;
+  if (!notes) return phrase;
+  // Typed blank lines or indentation stay.
+  if (!notes.trim()) return notes + phrase;
   if (joined && /^[a-z]/.test(phrase)) notes = notes.replace(/(\w\w)\.([ \t]*)$/, "$1$2");
   return /\s$/.test(notes) ? notes + phrase : `${notes} ${phrase}`;
 }
@@ -306,9 +308,11 @@ export function fixSeams(phrases: string[], whole: string): string {
     const first = hay[at + left.length];
     const body = out.replace(/[ \t]+$/, "");
     if (/[.?!]["')\]]*$/.test(end) && !/\.\.\.$|\u2026$/.test(end)) {
-      // A sentence ends here in the whole version too: keep the stop, with a capital after it.
-      if (/[.?!]["')\]]*$/.test(body) && /^[A-Z]/.test(first) && /^[a-z]/.test(next)) {
-        out = `${body} ${next[0].toUpperCase()}${next.slice(1)}`;
+      // A sentence ends here in the whole version too: keep the stop, with a capital after it
+      // if the whole version has one ("iPhones" keeps its small i).
+      if (/[.?!]["')\]]*$/.test(body)) {
+        const cap = /^[A-Z]/.test(first) && /^[a-z]/.test(next);
+        out = `${body} ${cap ? next[0].toUpperCase() + next.slice(1) : next}`;
       } else out = appendPhrase(out, next);
       continue;
     }
@@ -329,6 +333,30 @@ export function fixSeams(phrases: string[], whole: string): string {
     out = `${joined}${comma ? "," : ""} ${lower ? next[0].toLowerCase() + next.slice(1) : next}`;
   }
   return out;
+}
+
+/**
+ * Where a cursor at `offset` in `prev` belongs in `next`, when dictation changed only
+ * punctuation, capitals and spaces in `prev` (and maybe added words at the end).
+ * Letters and digits survive one for one and in order, so the cursor is placed after
+ * the same number of them, then as far into the following gap as it was.
+ */
+export function mapCaret(prev: string, next: string, offset: number): number {
+  const word = /[\p{L}\p{N}]/u;
+  let count = 0;
+  let lastWord = -1;
+  for (let i = 0; i < offset && i < prev.length; i++) {
+    if (word.test(prev[i])) {
+      count++;
+      lastWord = i;
+    }
+  }
+  const extra = Math.min(offset, prev.length) - (lastWord + 1);
+  let at = 0;
+  for (let seen = 0; at < next.length && seen < count; at++) if (word.test(next[at])) seen++;
+  let gap = 0;
+  while (at + gap < next.length && !word.test(next[at + gap])) gap++;
+  return at + Math.min(extra, gap);
 }
 
 /**

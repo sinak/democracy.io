@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { applyEdits, locate, refreshContexts, toggleAt, type AppliedEdit, type Edit } from "~/lib/applied-edits";
 import { Link } from "react-router";
-import { appendPhrase, replaceDraft } from "~/lib/voice";
+import { appendPhrase, mapCaret, replaceDraft } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
@@ -204,6 +204,8 @@ function FindYourWords({
   const textNow = useRef<Record<string, string>>({});
   textNow.current = { vent, ...Object.fromEntries(answers.map((a, i) => [`q${i}`, a])) };
   const voiceLeft = useRef<Record<string, string>>({});
+  // The unbroken run of dictated words at the end of each box: the tidy pass may only touch that.
+  const voiceSpan = useRef<Record<string, string>>({});
   // Where the cursor was in the box dictation is changing, to put it back once the new text is in.
   const caret = useRef<{ el: HTMLTextAreaElement; prev: string; from: number; to: number; dir: "forward" | "backward" | "none" } | null>(null);
   const scrollDown = useRef<HTMLTextAreaElement | null>(null);
@@ -211,13 +213,7 @@ function FindYourWords({
     const c = caret.current;
     caret.current = null;
     if (c && document.activeElement === c.el && c.el.value !== c.prev) {
-      // The change is one stretch of the box: positions before it stay, positions after it move with it.
-      const next = c.el.value;
-      let head = 0;
-      while (head < c.prev.length && head < next.length && c.prev[head] === next[head]) head++;
-      const shift = next.length - c.prev.length;
-      const map = (o: number) => (o <= head ? o : Math.min(next.length, Math.max(head, o + shift)));
-      c.el.setSelectionRange(map(c.from), map(c.to), c.dir);
+      c.el.setSelectionRange(mapCaret(c.prev, c.el.value, c.from), mapCaret(c.prev, c.el.value, c.to), c.dir);
     }
     const el = scrollDown.current;
     scrollDown.current = null;
@@ -237,13 +233,28 @@ function FindYourWords({
       textNow.current[key] = voiceLeft.current[key] = next;
       const box = el();
       if (box && document.activeElement === box) {
-        caret.current = { el: box, prev, from: box.selectionStart, to: box.selectionEnd, dir: box.selectionDirection ?? "none" };
+        // Two changes before the box updates: keep the first snapshot, which matches what's on screen.
+        if (caret.current?.el !== box) {
+          caret.current = { el: box, prev: box.value, from: box.selectionStart, to: box.selectionEnd, dir: box.selectionDirection ?? "none" };
+        }
       } else scrollDown.current = box ?? null;
       set(next);
     };
     return {
-      onText: (t: string, joined: boolean) => apply((x, ours) => appendPhrase(x, t, joined && ours)),
-      onReplace: (draft: string, tidy: string) => apply((x, ours) => (ours ? replaceDraft(x, draft, tidy) : x)),
+      onText: (t: string, joined: boolean) =>
+        apply((x, ours) => {
+          const join = joined && ours;
+          voiceSpan.current[key] = join ? appendPhrase(voiceSpan.current[key] ?? "", t) : t;
+          return appendPhrase(x, t, join);
+        }),
+      onReplace: (draft: string, tidy: string) =>
+        apply((x, ours) => {
+          const span = voiceSpan.current[key] ?? "";
+          const fixed = replaceDraft(span, draft, tidy);
+          if (!ours || fixed === span) return x;
+          voiceSpan.current[key] = fixed;
+          return replaceDraft(x, span, fixed);
+        }),
     };
   };
   const resultsRef = useRef<HTMLHeadingElement>(null);

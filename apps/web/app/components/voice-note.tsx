@@ -322,11 +322,9 @@ export function VoiceNote({
       if (session.current === s) setPending(s.inFlight);
       if (!r || s.abandoned || s.terminal) return;
       if (r.out.enabled === false || r.out.stop) {
-        // Refused (rate limit, voice off): the words already in the box stay, and recording stops.
-        s.terminal = true;
+        // Refused (rate limit, voice off): recording stops. Phrases already on their way still land.
         s.serverOff = r.out.enabled === false;
         s.failed = r.out.error ?? "Voice notes aren't available right now. You can type instead.";
-        s.requests.forEach((c) => c.abort());
         if (session.current === s && !s.ended) void stop();
         return;
       }
@@ -624,6 +622,11 @@ export function VoiceNote({
     void ctx.resume().catch(() => {});
     const old = s.audio;
     await flushAudio(old);
+    // Stopped meanwhile (the tab was hidden, or Stop pressed): stop() takes it from here.
+    if (session.current !== s || s.ended) {
+      void ctx.close().catch(() => {});
+      return;
+    }
     const phrase = s.segmenter.flush();
     if (phrase) send(s, phrase);
     closeStretch(s);
@@ -701,6 +704,12 @@ export function VoiceNote({
         )}
         <span aria-hidden="true">{live ? "Stop" : "Talk"}</span>
       </button>
+      {/* Absolutely placed (sr-only), so it takes no room in the row. */}
+      {done === ANSWER_ADDED && !problem && phase === "idle" && (
+        <p role="status" className="sr-only">
+          {done}
+        </p>
+      )}
       {/* basis-full puts the status on its own line under the notes box (the parent row wraps). */}
       <div className="flex basis-full flex-col gap-2 text-[13px] leading-snug empty:hidden">
         {phase === "starting" && (
@@ -741,8 +750,8 @@ export function VoiceNote({
             {problem}
           </p>
         )}
-        {done && !problem && phase === "idle" && (
-          <p role="status" className={done === ANSWER_ADDED ? "sr-only" : "text-muted"}>
+        {done && done !== ANSWER_ADDED && !problem && phase === "idle" && (
+          <p role="status" className="text-muted">
             {done}
           </p>
         )}

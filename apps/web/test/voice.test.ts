@@ -5,6 +5,7 @@ import {
   appendPhrase,
   draftOf,
   fixSeams,
+  mapCaret,
   replaceDraft,
   cleanTranscript,
   clock,
@@ -231,6 +232,22 @@ describe("small helpers", () => {
     expect(fixSeams(["Only one."], "Only one")).toBe("Only one.");
     // Matches the draft when nothing needs fixing.
     expect(fixSeams(["A b.", "C d."], "")).toBe(draftOf(["A b.", "C d."]));
+  });
+  it("keeps the cursor on the same words when dictation changes the box", () => {
+    // A period dropped before a new phrase: an end cursor stays at the end of the old words.
+    const prev = "We need you to vote against.";
+    const next = "We need you to vote against the cuts.";
+    expect(mapCaret(prev, next, 5)).toBe(5);
+    expect(next.slice(0, mapCaret(prev, next, prev.length))).toMatch(/against $|against$/);
+    // Seams fixed after the cursor don't move it; "600" stays selected.
+    const a = "My son's school has one counselor. For 600 students. And no nurse.";
+    const b = "My son's school has one counselor for 600 students and no nurse.";
+    const from = a.indexOf("600");
+    expect(b.slice(mapCaret(a, b, from), mapCaret(a, b, from + 3))).toBe("600");
+  });
+  it("keeps typed blank lines when dictating into them, and a confirmed break before a lower-case word", () => {
+    expect(appendPhrase("\n\n  ", "Hello there.", false)).toBe("\n\n  Hello there.");
+    expect(fixSeams(["We finished.", "iPhones kept ringing."], "We finished. iPhones kept ringing.")).toBe("We finished. iPhones kept ringing.");
   });
   it("leaves seams alone when the whole version is unclear (found in review and on real Whisper)", () => {
     // Real Whisper: the whole stretch came back unpunctuated. It must not remove a real period.

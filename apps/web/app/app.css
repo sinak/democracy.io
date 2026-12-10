@@ -129,7 +129,7 @@ details.capitol-faq > summary::-webkit-details-marker {
 /* Embedded send forms (components/embed.tsx). The wrapper sets the --dio-* and
    theme variables from the embedder's options; these rules apply them. */
 .dio-embed .text-grad {
-  background: var(--dio-fill, linear-gradient(90deg, #e2421a 0%, #d8215f 100%));
+  background: var(--dio-accent, linear-gradient(90deg, #e2421a 0%, #d8215f 100%));
   -webkit-background-clip: text;
   background-clip: text;
 }

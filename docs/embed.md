@@ -21,12 +21,23 @@ their code from `/embed-code`; the terms (`/terms#embedding`) ask them to keep t
     Powered-by line sits on a white pill so it stays readable on dark pages)
   - `compact=1`: smaller heading, no intro or progress steps.
 - `EmbedFrame` posts `democracy-io:height` to the parent as the content changes,
-  and `democracy-io:navigate` when the flow moves to its next step. `public/embed.js`
-  (optional, loaded by the snippet) resizes the iframe and scrolls it back into
-  view. The messages never carry URLs: `/write` and `/sent` URLs hold tokens.
+  `democracy-io:navigate` when the flow moves to its next step (height first), and
+  `democracy-io:scroll` with an offset when an error needs to be seen (only the host
+  page can scroll a frame that grows to fit). `public/embed.js` (optional, loaded
+  async by the snippet) resizes the iframe and scrolls the host page; it sends
+  `democracy-io:ping` on load, which the frame answers with its height, in case
+  the first report came before the script. It checks each message against the
+  origin of the iframe that sent it, so it also works when self-hosted. The
+  messages never carry URLs: `/write` and `/sent` URLs hold tokens.
+- The snippet sets `color-scheme:light` on the iframe and the frame declares it
+  too: a mismatch makes browsers paint an opaque backdrop on dark-scheme sites.
+- A form set up for a legislator who left office or a removed topic shows an
+  "isn't available" state rather than quietly becoming a general form; merged
+  topics follow the topic they joined.
 - Links that leave the flow (privacy, a campaign page, writing help's links) open
-  the full site in a new tab: `EmbedFrame` catches clicks on any link that isn't
-  a frameable page.
+  the full site in a new tab. They carry `target="_blank"` in the markup (works
+  before the script loads), and `EmbedFrame` also catches every click on a link
+  that isn't a frameable page, so React Router never navigates the frame to it.
 - Sends from an embed are stored with endpoint `/embed` or `/embed?c`.
 
 ## Framing and clickjacking
@@ -35,15 +46,21 @@ their code from `/embed-code`; the terms (`/terms#embedding`) ask them to keep t
   `/write` and `/sent` with `embed=1` send `frame-ancestors *`. Every other
   response sends `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so sign-in,
   account, the assistant confirm page, admin and campaign editing can't be framed.
-- Embedded pages ignore the sign-in cookie (the cookie is also `SameSite=Lax`, so
+- Embedded pages (the root loader, /write) ignore the sign-in cookie (the cookie is also `SameSite=Lax`, so
   browsers don't send it to a cross-site frame). A framing site can never show or
   send with someone's saved details. Every embedded send needs the visitor to type
   their own name, email and address.
 - The cross-site POST check still applies: the frame posts to its own origin, so
   it passes; another site can't post into the flow.
 - The Feedback button is hidden in embeds (it would float over the host page).
-- The microphone needs `allow="microphone"` on the iframe (in the snippet). Without
-  it, the voice-note button hides itself.
+- The snippet delegates `microphone; clipboard-write; web-share`. Without the
+  microphone, the voice-note button hides itself; if sharing and copying are both
+  blocked, the receipt shows the link to copy by hand.
+- Known limit: a hostile embedder could still cover or relabel the final Send
+  button. Every send needs the visitor to type their own name, email and address
+  first, and the same sends are already possible by posting to /write directly.
+  If that ever matters more, the options are an allow-list of framing origins or
+  a final confirmation step on a top-level Democracy.io page.
 
 ## Testing locally
 

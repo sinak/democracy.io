@@ -12,7 +12,7 @@ import { hit } from "~/lib/rate-limit.server";
 import { solveCaptcha } from "~/lib/send.server";
 import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
-import { EmbedFrame, useEmbed } from "~/components/embed";
+import { EmbedFrame, NewTab, outside, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
 
 interface Outcome {
@@ -145,7 +145,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </div>
         )}
         <div>
-          <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">
+          <h1 className={`font-display leading-tight font-bold ${embed?.compact ? "text-[24px]" : "text-[clamp(2rem,5vw,2.75rem)]"}`}>
             {allDone ? (delivered > 0 ? "Your message is on its way." : "Your message didn't go through.") : "Almost there."}
           </h1>
           <p className="mt-3 text-lg text-body">
@@ -196,6 +196,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                   We track these failures and fix broken forms; you can also{" "}
                   <Link
                     to={`/feedback?kind=problem&from=%2Fsent&offices=${o.bioguideId}`}
+                    {...(embed ? outside : {})}
                     onClick={(e) => {
                       // With JavaScript running, the Feedback panel opens here, with the offices attached.
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
@@ -203,6 +204,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                     }}
                   >
                     tell us what happened
+                    {embed && <NewTab />}
                   </Link>
                   .
                 </p>

@@ -250,7 +250,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
 export function ErrorList({ errors }: { errors?: string[] | null }) {
   if (!errors?.length) return null;
   return (
-    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-tint p-4 text-[15px] text-[#7A1E10]">
+    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-[#FDEEE8] p-4 text-[15px] text-[#7A1E10]">
       {errors.length === 1 ? (
         <p>{errors[0]}</p>
       ) : (

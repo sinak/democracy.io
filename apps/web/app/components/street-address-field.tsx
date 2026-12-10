@@ -322,6 +322,12 @@ export function StreetAddressField({
   useIsoLayoutEffect(() => {
     if (!expanded) return;
     const vv = window.visualViewport;
+    // In another site's frame that grows to fit (embed.js), the frame is as tall as
+    // its content: measuring against it only shrinks the list. Use a fixed height.
+    if (window.parent !== window) {
+      if (listRef.current) listRef.current.style.maxHeight = "240px";
+      return;
+    }
     function fit(scroll: boolean) {
       const input = inputRef.current;
       const popup = popupRef.current;

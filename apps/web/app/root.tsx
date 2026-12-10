@@ -18,10 +18,12 @@ import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
 import { FeedbackButton } from "~/components/feedback-button";
 import { EmbedFrame, useEmbed } from "~/components/embed";
-import { embedStartHref } from "~/lib/embed";
+import { embedStartHref, readEmbed } from "~/lib/embed";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
+  // Embedded pages never act as (or reveal) a signed-in visitor.
+  if (readEmbed(new URL(request.url).searchParams)) return { user: null };
   const user = await getUser(env.DB, request).catch(() => null);
   // Only whether someone is signed in reaches every page; never the email.
   return { user: user ? { signedIn: true } : null };
@@ -87,7 +89,7 @@ export default function App() {
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const embed = useEmbed();
   useReporting();
   // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
@@ -121,7 +123,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
           <h1 className="font-display text-2xl font-semibold">{message}</h1>
           <p className="mt-2 text-[15.5px] text-body">{details}</p>
           <p className="mt-4">
-            <a href={embedStartHref(embed)}>Start again</a>
+            <a href={embedStartHref(embed, Object.fromEntries(new URLSearchParams(search)))}>Start again</a>
           </p>
         </main>
       </EmbedFrame>

@@ -1,13 +1,14 @@
+import { useEffect, useRef } from "react";
 import { Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/embed";
 import { ErrorList, Steps, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
-import { EmbedFrame, outside, useEmbed } from "~/components/embed";
+import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env } from "~/lib/config.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
 import { getLegislatorData } from "~/lib/legislators.server";
-import { getIssueBySlug } from "~/lib/issues.server";
+import { getIssue, getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
 import { legislatorPath } from "@dio/core";
 import { DEFAULT_EMBED, readEmbed, withEmbed } from "~/lib/embed";
@@ -28,7 +29,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   // A bare /embed link still gets the embedded layout (and may be framed).
   if (!readEmbed(url.searchParams)) {
     url.searchParams.set("embed", "1");
-    throw redirect(`${url.pathname}${url.search}`);
+    throw redirect(`/embed${url.search}`);
   }
   const param = (k: string) => {
     const v = url.searchParams.get(k);
@@ -40,7 +41,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     const row = await getCampaignBySlug(env.DB, c);
     // Drafts and hidden campaigns look the same as missing ones from outside.
     if (!row || row.status === "draft" || row.status === "disabled" || row.moderation_status === "blocked") {
-      return { kind: "missing" as const, next: "" };
+      return { kind: "missing" as const, next: "", missing: "This campaign isn't available. It may have ended or been taken down." };
     }
     const v = isJoinable(row) ? await currentVersion(env.DB, row) : null;
     return {
@@ -56,13 +57,18 @@ export async function loader({ request }: Route.LoaderArgs) {
       },
     };
   }
+  // A form someone installed for one legislator or topic never quietly turns into a general one.
   if (to) {
     const l = (await getLegislatorData()).index.byBioguideId(to.toUpperCase());
     if (l) return { kind: "legislator" as const, next: `to=${l.bioguideId}`, legislator: { name: recipientName(l), path: legislatorPath(l) } };
+    return { kind: "missing" as const, next: "", missing: "The legislator this form was set up for is no longer in office." };
   }
   if (topicSlug) {
-    const t = await getIssueBySlug(env.DB, topicSlug).catch(() => null);
+    let t = await getIssueBySlug(env.DB, topicSlug);
+    // Merged topics live on under the topic they joined, as on the topic pages.
+    if (t?.status === "merged" && t.merged_into) t = await getIssue(env.DB, t.merged_into);
     if (t && t.status === "active") return { kind: "topic" as const, next: `topic=${t.slug}`, topic: { name: t.name, slug: t.slug } };
+    return { kind: "missing" as const, next: "", missing: "The topic this form was set up for isn't available any more." };
   }
   return { kind: "general" as const, next: "" };
 }
@@ -76,6 +82,10 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
   const options = useEmbed() ?? DEFAULT_EMBED;
   const nav = useNavigation();
   const busy = nav.state !== "idle" && nav.formMethod === "POST";
+  const errorsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (actionData?.errors?.length || actionData?.choices) reveal(errorsRef.current);
+  }, [actionData]);
   const values = actionData?.values;
   const compact = options.compact;
   // On a white background the frame itself is the card; on a transparent one the card needs its own edge.
@@ -97,10 +107,10 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
         <div className={compact ? "px-4 pt-3 pb-4" : "px-5 pt-4 pb-6 sm:px-7 sm:pt-5"}>
         {d.kind === "missing" ? (
           <>
-            <h1 className="font-display text-[22px] font-semibold">This campaign isn't available</h1>
-            <p className="mt-2 text-[15px] text-body">
-              It may have ended or been taken down. You can still{" "}
-              <Link to={withEmbed("/embed", options)}>write to your legislators about anything</Link>.
+            <h1 className="font-display text-[22px] font-semibold">This form isn't available</h1>
+            <p className="mt-2 text-[15px] text-body">{d.missing}</p>
+            <p className="mt-3 text-[15px]">
+              <Link to={withEmbed("/embed", options)}>Write to your own legislators about something else</Link>
             </p>
           </>
         ) : (
@@ -151,6 +161,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
             ) : (
               <Form method="post" className={`flex flex-col ${compact ? "mt-3 gap-3" : "mt-4 gap-3.5"}`} aria-label="Your address">
                 <input type="hidden" name="next" value={actionData?.next ?? d.next} />
+                <div ref={errorsRef} className="flex flex-col gap-2 empty:hidden focus:outline-none">
                 <ErrorList errors={actionData?.errors} />
                 {actionData?.choices && (
                   <div className="flex flex-col gap-2" role="status">
@@ -162,7 +173,8 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                     ))}
                   </div>
                 )}
-                <div className={compact ? "flex flex-wrap items-end gap-3 [&>*:first-child]:min-w-[min(100%,15rem)] [&>*:first-child]:flex-[1_1_15rem]" : "flex flex-col gap-3.5"}>
+                </div>
+                <div className={compact ? "flex flex-wrap items-start gap-3 [&>*:first-child]:min-w-[min(100%,15rem)] [&>*:first-child]:flex-[1_1_15rem]" : "flex flex-col gap-3.5"}>
                   <StreetAddressField id="street" className={labelClass} inputClassName={inputClass} placeholder="1600 Pennsylvania Ave" defaultValue={values?.street} />
                   <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={values?.zip} placeholder="20500" />
                 </div>
@@ -176,6 +188,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                       {" "}
                       <a href={`/c/${d.campaign.slug}`} {...outside}>
                         About this campaign
+                        <NewTab />
                       </a>
                     </>
                   )}
@@ -184,6 +197,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                       {" "}
                       <a href={d.legislator.path} {...outside}>
                         About {d.legislator.name}
+                        <NewTab />
                       </a>
                     </>
                   )}

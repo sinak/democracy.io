@@ -78,9 +78,44 @@ export function embedStartHref(o: EmbedOptions, start: EmbedStart = {}): string 
   return withEmbed(`/embed${s ? `?${s}` : ""}`, o);
 }
 
+/** What a pasted Democracy.io link points at, as /embed parameters. `host` is this site's own host (staging, previews). */
+export function startFromLink(raw: string, host: string): EmbedStart | null {
+  let url: URL;
+  try {
+    const text = raw.trim();
+    // "democracy.io/c/x" without https://, or a bare path.
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : text.startsWith("/") ? `https://democracy.io${text}` : `https://${text}`);
+  } catch {
+    return null;
+  }
+  const h = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (h !== "democracy.io" && !h.endsWith(".democracy.io") && h !== host.toLowerCase()) return null;
+  const parts = url.pathname.split("/").filter(Boolean);
+  const q = (k: string) => {
+    const v = url.searchParams.get(k);
+    return v && SLUG.test(v) ? v : null;
+  };
+  // The home page or an embed link: /?topic=x, /embed?c=x
+  if (parts.length === 0 || (parts.length === 1 && parts[0] === "embed")) {
+    if (q("c")) return { c: q("c") };
+    if (q("to")) return { to: q("to")!.toUpperCase() };
+    if (q("topic")) return { topic: q("topic") };
+    return parts.length === 0 ? {} : null;
+  }
+  const [kind, slug] = parts;
+  if (parts.length !== 2 || !SLUG.test(slug)) return null;
+  if (kind === "c") return { c: slug };
+  if (kind === "topics") return { topic: slug };
+  if (kind === "l") return { to: slug.toUpperCase() };
+  if (kind === "senator" || kind === "representative") return { to: `slug:${slug}` };
+  return null;
+}
+
 /** Whether a response for this URL may be framed by other sites. */
 export function frameable(url: URL): boolean {
-  return FRAMEABLE_PATHS.includes(url.pathname) && url.searchParams.get("embed") === "1";
+  // Some site builders add a trailing slash to pasted links.
+  const path = url.pathname.replace(/(.)\/+$/, "$1");
+  return FRAMEABLE_PATHS.includes(path) && url.searchParams.get("embed") === "1";
 }
 
 /**
@@ -129,19 +164,25 @@ export function darkenFor(h: string, ratio = 4.5): string {
   return hex(c);
 }
 
+function mix(h: string, toward: string, amount: number): string {
+  const a = rgb(h);
+  const b = rgb(toward);
+  return hex(a.map((v, i) => v + (b[i] - v) * amount) as [number, number, number]);
+}
+
 export interface AccentColors {
   /** Button and progress fill. */
   fill: string;
+  /** The fill on hover: moves away from the text color, so it only gets more readable. */
+  fillHover: string;
   /** Text on the fill: white or ink, whichever stays readable. */
   onFill: string;
-  /** Links and small accent text on white. */
+  /** Links, checkboxes and small accent text on white. */
   link: string;
   linkHover: string;
-  /** Whether we had to darken the chosen color to keep text readable. */
-  adjusted: boolean;
 }
 
-/** Readable colors from an embedder's accent: every pair passes WCAG AA (4.5:1). */
+/** Readable colors from an embedder's accent: every text pair passes WCAG AA (4.5:1). */
 export function accentColors(accent: string): AccentColors {
   let fill = accent;
   let onFill = "ffffff";
@@ -149,8 +190,9 @@ export function accentColors(accent: string): AccentColors {
     if (contrast(accent, INK) >= 4.5) onFill = INK;
     else fill = darkenFor(accent);
   }
+  const fillHover = onFill === INK ? mix(fill, "ffffff", 0.3) : mix(fill, "000000", 0.15);
   const link = darkenFor(accent);
-  return { fill, onFill, link, linkHover: darkenFor(link, Math.min(contrast(link, "ffffff") + 2, 12)), adjusted: fill !== accent || link !== accent };
+  return { fill, fillHover, onFill, link, linkHover: mix(link, "000000", 0.2) };
 }
 
 /** CSS custom properties for the embed wrapper (see .dio-embed in app.css). */
@@ -159,12 +201,13 @@ export function embedStyle(o: EmbedOptions): Record<string, string> {
   if (o.accent) {
     const c = accentColors(o.accent);
     style["--dio-fill"] = `#${c.fill}`;
-    style["--dio-fill-hover"] = `#${darkenFor(c.fill, Math.min(contrast(c.fill, "ffffff") + 1.5, 12))}`;
+    style["--dio-fill-hover"] = `#${c.fillHover}`;
     style["--dio-on-fill"] = `#${c.onFill}`;
     // A gradient, not a plain color: .capitol-top layers it over the card's white.
     style["--dio-bar"] = `linear-gradient(#${c.fill}, #${c.fill})`;
     style["--dio-ring"] = `color-mix(in srgb, #${c.fill} 18%, transparent)`;
-    style["--dio-accent"] = `#${c.fill}`;
+    // Checkboxes and the wordmark use the link shade: they need contrast on white too.
+    style["--dio-accent"] = `#${c.link}`;
     style["--color-link"] = `#${c.link}`;
     style["--color-link-hover"] = `#${c.linkHover}`;
     style["--color-tint"] = `color-mix(in srgb, #${c.fill} 9%, white)`;
@@ -187,3 +230,7 @@ export function embedStyle(o: EmbedOptions): Record<string, string> {
 export const MSG_HEIGHT = "democracy-io:height";
 /** The frame moved to a new step; embed.js scrolls its top back into view. */
 export const MSG_NAVIGATE = "democracy-io:navigate";
+/** Something inside the frame (an error) needs to be seen: { top } is its offset in the frame. */
+export const MSG_SCROLL = "democracy-io:scroll";
+/** embed.js asks the frame for its height (it may have missed the first report). */
+export const MSG_PING = "democracy-io:ping";

@@ -27,7 +27,7 @@ import { hit } from "~/lib/rate-limit.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { honorific } from "~/lib/legislator-page";
 import { embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
-import { EmbedFrame, outside, useEmbed } from "~/components/embed";
+import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 
 export function meta() {
   return [{ title: "Write your message · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -261,6 +261,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const d = loaderData;
   const embed = useEmbed();
   const startHref = embed ? embedStartHref(embed, d.start) : "/";
+  // In an embed the error box can be screens above the Send button, and only the host page can scroll.
+  const errorsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (embed && actionData?.errors?.length) reveal(errorsRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionData]);
   const nav = useNavigation();
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
@@ -331,7 +337,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
             aria-labelledby="write-h"
           >
             <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
-            <div className="flex flex-col gap-6 p-5 sm:p-8">
+            <div className={`flex flex-col ${embed?.compact ? "gap-5 p-4" : "gap-6 p-5 sm:p-8"}`}>
               {/* The form's default button, disabled: Enter in a field (the unit, the subject)
                   never sends the letter, with or without JavaScript. Only the Send button does. */}
               <button type="submit" disabled hidden aria-hidden="true" tabIndex={-1} />
@@ -352,10 +358,14 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     Campaign:{" "}
                     <Link to={`/c/${d.campaign.slug}`} {...(embed ? outside : {})} className="normal-case tracking-normal underline">
                       {d.campaign.title}
+                      {embed && <NewTab />}
                     </Link>
                   </p>
                 )}
-                <h1 id="write-h" className="font-display text-[clamp(1.85rem,4.5vw,2.45rem)] leading-[1.12] font-semibold tracking-[-0.015em] text-ink">
+                <h1
+                  id="write-h"
+                  className={`font-display leading-[1.12] font-semibold tracking-[-0.015em] text-ink ${embed?.compact ? "text-[22px]" : "text-[clamp(1.85rem,4.5vw,2.45rem)]"}`}
+                >
                   {d.campaign ? "Review and send" : "Write your message"}
                 </h1>
                 <div className="mt-3 flex items-start justify-between gap-4 text-[15px] leading-snug">
@@ -393,7 +403,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 )}
               </div>
 
-              <ErrorList errors={actionData?.errors} />
+              <div ref={errorsRef} className="empty:hidden focus:outline-none">
+                <ErrorList errors={actionData?.errors} />
+              </div>
               {d.toMissing && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   {d.toMissing} doesn't represent this address. Offices answer mail from their own constituents, so we've picked the legislators who do.
@@ -437,7 +449,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         key={o.bioguideId}
                         className="flex min-h-[46px] items-center gap-2 bg-sand/60 px-3.5 py-2 text-[15px] text-muted"
                       >
-                        {o.label}: {o.contactUrl ? <a href={o.contactUrl} rel="noopener">use their own form</a> : "not available yet"}
+                        {o.label}: {o.contactUrl ? (
+                          <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })}>
+                            use their own form{embed && <NewTab />}
+                          </a>
+                        ) : (
+                          "not available yet"
+                        )}
                       </span>
                     ),
                   )}
@@ -498,7 +516,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   id="message"
                   name="message"
                   required
-                  rows={11}
+                  rows={embed?.compact ? 7 : 11}
                   value={message}
                   readOnly={!editable}
                   onChange={(e) => {
@@ -645,10 +663,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 By sending you agree to our{" "}
                 <Link to="/terms" {...(embed ? outside : {})}>
                   terms
+                  {embed && <NewTab />}
                 </Link>
                 . Your message goes to each office's official contact form. See our{" "}
                 <Link to="/privacy" {...(embed ? outside : {})}>
                   privacy policy
+                  {embed && <NewTab />}
                 </Link>
                 .
               </p>

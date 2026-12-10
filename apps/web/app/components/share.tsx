@@ -3,6 +3,8 @@ import { buttonOutline } from "./site";
 
 export function ShareButtons({ url, text }: { url: string; text: string }) {
   const [copied, setCopied] = useState(false);
+  // Sharing and the clipboard can both be blocked (in another site's frame, say): then show the link to copy by hand.
+  const [manual, setManual] = useState(false);
   const enc = encodeURIComponent;
   const links = [
     { label: "Bluesky", href: `https://bsky.app/intent/compose?text=${enc(`${text} ${url}`)}` },
@@ -17,11 +19,18 @@ export function ShareButtons({ url, text }: { url: string; text: string }) {
         className={buttonOutline}
         onClick={async () => {
           if (navigator.share) {
-            await navigator.share({ url, text }).catch(() => {});
-            return;
+            const shared = await navigator.share({ url, text }).then(
+              () => true,
+              // Closing the share sheet isn't a failure.
+              (err: Error) => err?.name === "AbortError",
+            );
+            if (shared) return;
           }
           const ok = await navigator.clipboard?.writeText(url).then(() => true, () => false);
-          if (!ok) return;
+          if (!ok) {
+            setManual(true);
+            return;
+          }
           setCopied(true);
           setTimeout(() => setCopied(false), 2000);
         }}
@@ -34,6 +43,18 @@ export function ShareButtons({ url, text }: { url: string; text: string }) {
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       ))}
+      {manual && (
+        <label className="flex w-full flex-col gap-1 text-[14px] text-muted">
+          Copy this link:
+          <input
+            readOnly
+            value={url}
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+            className="min-h-[44px] w-full rounded-[6px] border border-field bg-white px-3 text-[15px] text-ink"
+          />
+        </label>
+      )}
     </div>
   );
 }

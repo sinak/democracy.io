@@ -10,9 +10,9 @@ import { getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
 import {
   DEFAULT_EMBED,
-  MSG_HEIGHT,
   accentColors,
   embedStartHref,
+  startFromLink,
   type EmbedBackground,
   type EmbedFont,
   type EmbedOptions,
@@ -36,23 +36,6 @@ type Target =
   | { kind: "legislator"; bioguideId: string; name: string; path: string }
   | { kind: "topic"; slug: string; name: string };
 
-/** What a pasted Democracy.io link points at, as /embed parameters. */
-function startFromLink(raw: string): EmbedStart | null {
-  let url: URL;
-  try {
-    url = new URL(raw.trim(), "https://democracy.io");
-  } catch {
-    return null;
-  }
-  const [, kind, slug] = url.pathname.replace(/\/+$/, "").split("/");
-  if (!slug || !SLUG.test(slug)) return null;
-  if (kind === "c") return { c: slug };
-  if (kind === "topics") return { topic: slug };
-  if (kind === "l") return { to: slug.toUpperCase() };
-  if (kind === "senator" || kind === "representative") return { to: `slug:${slug}` };
-  return null;
-}
-
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const link = url.searchParams.get("link");
@@ -63,9 +46,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
   let linkError: string | null = null;
   if (link?.trim()) {
-    const found = startFromLink(link);
+    // On a bad link, the form you had picked (sent along as hidden fields) stays.
+    const found = startFromLink(link, url.host);
     if (found) start = found;
-    else linkError = "That doesn't look like a Democracy.io campaign, topic or legislator page. Paste the whole link from your browser's address bar.";
+    else linkError = "That doesn't look like a link to a Democracy.io campaign, topic or legislator page. Copy it from your browser's address bar.";
   }
 
   let target: Target = { kind: "general" };
@@ -108,7 +92,8 @@ function titleFor(t: Target): string {
         : "Write to Congress (Democracy.io)";
 }
 
-const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const escapeAttr = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
 
 export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [accentOn, setAccentOn] = useState(false);
@@ -117,26 +102,18 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [bg, setBg] = useState<EmbedBackground>("white");
   const [compact, setCompact] = useState(false);
   const [phone, setPhone] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "yes" | "manual">("");
+  const [darkHost, setDarkHost] = useState(false);
+  const codeRef = useRef<HTMLTextAreaElement>(null);
 
   const options: EmbedOptions = { ...DEFAULT_EMBED, accent: accentOn && /^[0-9a-f]{6}$/i.test(accent) ? accent.toLowerCase() : null, font, bg, compact };
   const path = embedStartHref(options, startOf(d.target));
   const snippet =
     `<iframe src="${escapeAttr(d.site + path)}" title="${escapeAttr(titleFor(d.target))}" ` +
-    `style="width:100%;max-width:680px;height:${compact ? 560 : 720}px;border:0" allow="microphone" loading="lazy"></iframe>\n` +
+    `style="width:100%;max-width:680px;height:${compact ? 560 : 720}px;border:0;color-scheme:light" allow="microphone; clipboard-write; web-share" loading="lazy"></iframe>\n` +
     `<script src="${escapeAttr(d.site)}/embed.js" async></script>`;
   const colors = options.accent ? accentColors(options.accent) : null;
 
-  // The preview is sized the same way embed.js sizes it on your site.
-  const frame = useRef<HTMLIFrameElement>(null);
-  useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      if (e.origin !== location.origin || e.source !== frame.current?.contentWindow) return;
-      if (e.data?.type === MSG_HEIGHT && frame.current) frame.current.style.height = `${Math.ceil(Number(e.data.height))}px`;
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, []);
   // Typing a color reloads the preview only once you pause.
   const [previewSrc, setPreviewSrc] = useState(path);
   useEffect(() => {
@@ -177,7 +154,10 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   This campaign isn't taking letters right now, so the form will say so.
                 </p>
               )}
-              <Form method="get" className="flex flex-col gap-2" preventScrollReset>
+              <Form method="get" className="flex flex-col gap-2" preventScrollReset key={`${d.link}|${targetLabel}`}>
+                {Object.entries(startOf(d.target)).map(([k, v]) => (
+                  <input key={k} type="hidden" name={k} value={v ?? ""} />
+                ))}
                 <label className={labelClass} htmlFor="link">
                   {targetLabel ? "Or use a different page" : "For a campaign, topic or legislator, paste its Democracy.io link"}
                 </label>
@@ -185,8 +165,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   <input
                     id="link"
                     name="link"
-                    type="url"
+                    type="text"
                     inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="off"
                     defaultValue={d.link}
                     placeholder="https://democracy.io/c/your-campaign"
                     aria-invalid={d.linkError ? true : undefined}
@@ -231,8 +214,9 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                       <span className="sr-only">Hex color</span>
                       <input
                         value={accent}
+                        // Pasting "#1a5fb4" works: the # is dropped.
                         onChange={(e) => setAccent(e.target.value.replace(/[^0-9a-f]/gi, "").slice(0, 6))}
-                        maxLength={6}
+                        maxLength={7}
                         spellCheck={false}
                         autoCapitalize="off"
                         className={`${inputClass} w-[8.5rem] font-mono`}
@@ -281,6 +265,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <h2 id="code-h" className="font-display text-[22px] font-semibold">3. Copy the code</h2>
               <p className="text-[15px] text-body">Paste it into your page's HTML where the form should go. The script sizes the form to fit as people write.</p>
               <textarea
+                ref={codeRef}
                 readOnly
                 value={snippet}
                 rows={9}
@@ -293,16 +278,24 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   type="button"
                   className={buttonOutline}
                   onClick={() => {
-                    navigator.clipboard?.writeText(snippet).then(() => {
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 2000);
-                    });
+                    const done = (how: "yes" | "manual") => {
+                      setCopied(how);
+                      if (how === "manual") {
+                        codeRef.current?.focus();
+                        codeRef.current?.select();
+                      } else setTimeout(() => setCopied(""), 2000);
+                    };
+                    if (!navigator.clipboard) return done("manual");
+                    navigator.clipboard.writeText(snippet).then(
+                      () => done("yes"),
+                      () => done("manual"),
+                    );
                   }}
                 >
-                  {copied ? "Copied" : "Copy code"}
+                  {copied === "yes" ? "Copied" : "Copy code"}
                 </button>
-                <span className="sr-only" aria-live="polite">
-                  {copied ? "Embed code copied to clipboard" : ""}
+                <span className="text-[14px] text-muted" aria-live="polite">
+                  {copied === "yes" ? <span className="sr-only">Embed code copied to clipboard</span> : copied === "manual" ? "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac)." : ""}
                 </span>
               </div>
               <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-4 text-[14.5px] leading-relaxed text-body">
@@ -312,8 +305,8 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   <Link to="/terms#embedding">embedding terms</Link>.
                 </p>
                 <p>
-                  Can't use scripts (some site builders strip them)? The iframe alone works too: it keeps the height you set and scrolls inside. The
-                  microphone for voice notes only works if you keep <code className="text-[13px]">allow="microphone"</code>.
+                  Can't use scripts (some site builders strip them)? The iframe alone works too: it keeps the height you set and scrolls inside. Keep
+                  the <code className="text-[13px]">allow</code> part: voice notes and the share buttons need it.
                 </p>
               </div>
             </section>
@@ -322,42 +315,53 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
           <section aria-labelledby="preview-h" className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="preview-h" className="font-display text-[22px] font-semibold">Preview</h2>
-              <div className="flex gap-1 rounded-[6px] border border-line bg-sand p-1" role="radiogroup" aria-label="Preview width">
+              <fieldset className="flex gap-1 rounded-[6px] border border-line bg-sand p-1">
+                <legend className="sr-only">Preview width</legend>
                 {[
                   { v: false, label: "Desktop" },
                   { v: true, label: "Phone" },
                 ].map((o) => (
-                  <button
+                  <label
                     key={o.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={phone === o.v}
-                    onClick={() => setPhone(o.v)}
-                    className={`min-h-[40px] cursor-pointer rounded-[4px] border-0 px-3.5 text-[14.5px] ${
-                      phone === o.v ? "bg-white font-semibold text-ink shadow-xs" : "bg-transparent font-medium text-muted hover:text-ink"
+                    className={`flex min-h-[40px] cursor-pointer items-center rounded-[4px] px-3.5 text-[14.5px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
+                      phone === o.v ? "bg-white font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
                     }`}
                   >
+                    <input type="radio" name="previewWidth" className="sr-only" checked={phone === o.v} onChange={() => setPhone(o.v)} />
                     {o.label}
-                  </button>
+                  </label>
                 ))}
-              </div>
+              </fieldset>
             </div>
             <p className="text-[14px] text-muted">
               The preview works for real: what you send from it goes to your legislators.
             </p>
+            {bg === "transparent" && (
+              <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
+                <input type="checkbox" checked={darkHost} onChange={(e) => setDarkHost(e.target.checked)} className="size-4 accent-[#D23C0E]" />
+                Show it on a dark page
+              </label>
+            )}
             <div
               className="rounded-[8px] border border-dashed border-field p-3 sm:p-5"
-              style={bg === "transparent" ? { background: "repeating-conic-gradient(#f1f1f3 0 25%, #fff 0 50%) 0 0 / 20px 20px" } : undefined}
+              style={
+                bg !== "transparent"
+                  ? undefined
+                  : darkHost
+                    ? { background: "#1d2330", colorScheme: "dark" }
+                    : { background: "repeating-conic-gradient(#f1f1f3 0 25%, #fff 0 50%) 0 0 / 20px 20px" }
+              }
             >
+              {/* Sized by the same embed.js your site loads. */}
               <iframe
-                ref={frame}
                 key={previewSrc}
                 src={previewSrc}
                 title={`Preview: ${titleFor(d.target)}`}
-                allow="microphone"
+                allow="microphone; clipboard-write; web-share"
                 className="mx-auto block w-full border-0 transition-[max-width]"
-                style={{ maxWidth: phone ? 375 : 680, height: compact ? 560 : 720 }}
+                style={{ maxWidth: phone ? 375 : 680, height: compact ? 560 : 720, colorScheme: "light" }}
               />
+              <script src="/embed.js" async />
             </div>
           </section>
         </div>

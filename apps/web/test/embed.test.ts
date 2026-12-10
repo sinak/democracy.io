@@ -9,6 +9,7 @@ import {
   frameHeaders,
   frameable,
   readEmbed,
+  startFromLink,
   withEmbed,
 } from "../app/lib/embed";
 
@@ -56,7 +57,7 @@ describe("withEmbed and embedStartHref", () => {
 describe("frame headers", () => {
   const u = (s: string) => new URL(`https://democracy.io${s}`);
   it("lets other sites frame only the embedded send flow", () => {
-    for (const p of ["/embed?embed=1", "/write?a=x&embed=1", "/sent?r=x&embed=1"]) {
+    for (const p of ["/embed?embed=1", "/embed/?embed=1", "/write?a=x&embed=1", "/sent?r=x&embed=1"]) {
       expect(frameable(u(p))).toBe(true);
       expect(frameHeaders(u(p))).toEqual({ "Content-Security-Policy": "frame-ancestors *" });
     }
@@ -71,16 +72,17 @@ describe("frame headers", () => {
 });
 
 describe("accentColors", () => {
-  const colors = ["ffff00", "f5f5f5", "777777", "1a5fb4", "00b140", "ff5b21", "000000", "e91e63", "8ab4f8"];
+  const colors = ["ffff00", "f5f5f5", "777777", "1a5fb4", "00b140", "ff5b21", "000000", "e91e63", "8ab4f8", "7a9cc6", "ffffff"];
   it.each(colors)("keeps every text pair readable for #%s", (accent) => {
     const c = accentColors(accent);
     expect(contrast(c.fill, c.onFill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.fillHover, c.onFill)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.link, "ffffff")).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.linkHover, "ffffff")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("leaves a dark enough color as it is", () => {
-    expect(accentColors("1a5fb4")).toMatchObject({ fill: "1a5fb4", onFill: "ffffff", link: "1a5fb4", adjusted: false });
+    expect(accentColors("1a5fb4")).toMatchObject({ fill: "1a5fb4", onFill: "ffffff", link: "1a5fb4" });
   });
 
   it("puts dark text on a light accent rather than changing it", () => {
@@ -93,5 +95,27 @@ describe("accentColors", () => {
     expect(style["--dio-bar"]).toBe("linear-gradient(#1a5fb4, #1a5fb4)");
     expect(style["--font-sans"]).toContain("system-ui");
     expect(embedStyle(DEFAULT_EMBED)).toEqual({});
+  });
+});
+
+describe("startFromLink", () => {
+  const host = "pr-204-democracy-io-staging.waveform.workers.dev";
+  it("reads campaign, topic and legislator links on Democracy.io", () => {
+    expect(startFromLink("https://democracy.io/c/fund-parks", host)).toEqual({ c: "fund-parks" });
+    expect(startFromLink("democracy.io/topics/climate", host)).toEqual({ topic: "climate" });
+    expect(startFromLink("https://www.democracy.io/senator/alex-padilla/", host)).toEqual({ to: "slug:alex-padilla" });
+    expect(startFromLink("https://democracy.io/l/p000145", host)).toEqual({ to: "P000145" });
+    expect(startFromLink("https://democracy.io/?topic=climate#start", host)).toEqual({ topic: "climate" });
+    expect(startFromLink("https://democracy.io/embed?c=fund-parks&embed=1", host)).toEqual({ c: "fund-parks" });
+    expect(startFromLink(`https://${host}/c/x`, host)).toEqual({ c: "x" });
+    expect(startFromLink("/c/x", host)).toEqual({ c: "x" });
+  });
+
+  it("refuses other sites and pages it can't embed", () => {
+    expect(startFromLink("https://evil.example/c/fund-parks", host)).toBeNull();
+    expect(startFromLink("https://democracy.io.evil.example/c/x", host)).toBeNull();
+    expect(startFromLink("https://democracy.io/c/x/edit", host)).toBeNull();
+    expect(startFromLink("https://democracy.io/account", host)).toBeNull();
+    expect(startFromLink("not a link at all", host)).toBeNull();
   });
 });

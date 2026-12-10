@@ -21,6 +21,8 @@
      option of a segmented control: white in light, a step lighter than the page in dark. */
   --color-overlay: #ffffff;
   --color-raised: #ffffff;
+  /* Edge of a raised option: none in light (the shadow does it), visible in dark. */
+  --color-raised-line: transparent;
   /* Borders of tinted (tint) boxes, and of alert boxes. */
   --color-tint-line: #e5b8ac;
   --color-alert-line: #dc9786;
@@ -58,8 +60,9 @@
     --color-tint: #3a211a;
     --color-paper: #17171a;
     --color-paper-2: #1c1c20;
-    --color-overlay: #222226;
+    --color-overlay: #1c1c20;
     --color-raised: #3a3a41;
+    --color-raised-line: #6a6a73;
     --color-tint-line: #6e3a2b;
     --color-alert-line: #8a4433;
     --color-alert-ink: #ffb9a6;
@@ -80,6 +83,13 @@
 }
 :root[data-embed] {
   color-scheme: light;
+}
+
+/* In dark, a translucent scrim barely dims an already dark page: dim dialogs' backdrops harder. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
 }
 
 @layer base {

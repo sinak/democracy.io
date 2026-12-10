@@ -279,7 +279,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 Type "delete" to confirm
                 <input name="confirm" autoComplete="off" className={`${inputClass} max-w-[240px]`} />
               </label>
-              <button className="self-start cursor-pointer rounded-lg border-0 bg-[#A3201A] px-4 py-2.5 font-semibold text-white">Delete my account</button>
+              <button className="self-start cursor-pointer rounded-lg border-0 bg-[#A3201A] px-4 py-2.5 font-semibold text-white ring-1 ring-danger hover:bg-[#8a1b16]">Delete my account</button>
             </Form>
           </details>
         </Section>

@@ -81,6 +81,10 @@ describe("accentColors", () => {
     expect(contrast(c.linkHover, "ffffff")).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps links readable on the gray (sand) panels too", () => {
+    for (const accent of [...colors, "757575", "767676"]) expect(contrast(accentColors(accent).link, "f6f6f7")).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("leaves a dark enough color as it is", () => {
     expect(accentColors("1a5fb4")).toMatchObject({ fill: "1a5fb4", onFill: "ffffff", link: "1a5fb4" });
   });

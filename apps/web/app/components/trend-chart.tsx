@@ -86,7 +86,7 @@ export function TrendChart({
                 onClick={() => pick(r)}
                 className={
                   "min-h-[36px] rounded-full px-3.5 font-medium transition-colors " +
-                  (range === r ? "bg-raised text-ink shadow-[0_1px_3px_rgba(0,0,0,0.14)]" : "text-muted hover:text-ink")
+                  (range === r ? "bg-raised font-semibold text-ink shadow-[0_1px_3px_rgba(0,0,0,0.14)] ring-1 ring-inset ring-raised-line" : "text-muted hover:text-ink")
                 }
               >
                 {r === "year" ? "Past year" : "All time"}

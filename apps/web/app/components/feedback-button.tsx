@@ -356,7 +356,7 @@ export function FeedbackButton() {
                   <label
                     key={k.value}
                     className={`flex min-h-11 flex-[1_1_auto] cursor-pointer items-center justify-center rounded-[7px] px-2.5 text-center text-[14px] leading-tight font-semibold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
-                      kind === k.value ? "bg-tint text-link-hover forced-colors:outline-2 forced-colors:outline-[Highlight]" : "text-body hover:bg-sand"
+                      kind === k.value ? "bg-tint text-link-hover ring-1 ring-inset ring-tint-line forced-colors:outline-2 forced-colors:outline-[Highlight]" : "text-body hover:bg-sand"
                     }`}
                   >
                     <input type="radio" name="kind" value={k.value} checked={kind === k.value} onChange={() => setKind(k.value)} className="sr-only" />

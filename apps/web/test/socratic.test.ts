@@ -105,36 +105,23 @@ describe("Find your words", () => {
   });
 });
 
-import { applyEdits, refreshContexts, toggleAt, toggleEdit } from "../app/lib/applied-edits";
+import { applyEdits } from "../app/lib/applied-edits";
 
-describe("edits made directly, with undo", () => {
-  const edits = [
-    { original: "please take action", replacement: "please act", reason: "" },
-    { original: " really", replacement: "", reason: "" },
-  ];
-  it("makes the edits and undoes the right one, even when the wording repeats", () => {
-    const { text, applied } = applyEdits("I ask you, please act. It is really bad, so please take action.", edits);
+describe("edits made directly", () => {
+  it("makes each edit at its one spot", () => {
+    const { text, applied } = applyEdits("I ask you, please act. It is really bad, so please take action.", [
+      { original: "please take action", replacement: "please act", reason: "" },
+      { original: " really", replacement: "", reason: "" },
+    ]);
     expect(text).toBe("I ask you, please act. It is bad, so please act.");
-    const undone = toggleEdit(text, applied[0])!;
-    expect(undone).toBe("I ask you, please act. It is bad, so please take action.");
-    // A deletion can be undone at its own spot, not at the start.
-    expect(toggleEdit(text, applied[1])).toBe("I ask you, please act. It is really bad, so please act.");
-    // Redo after the person typed elsewhere.
-    const typed = `${undone} Thanks.`;
-    expect(toggleEdit(typed, { ...applied[0], undone: true })).toBe("I ask you, please act. It is bad, so please act. Thanks.");
-  });
-  it("gives up rather than guess when the spot is gone", () => {
-    const { applied } = applyEdits("so please take action", edits);
-    expect(toggleEdit("please act, please act", applied[0])).toBeNull();
-    expect(toggleEdit("something else entirely", applied[0])).toBeNull();
+    expect(applied).toBe(2);
   });
   it("finds each edit in the text as written, not in words an earlier edit put in", () => {
-    const { text, applied } = applyEdits("The plan is bad.", [
+    const { text } = applyEdits("The plan is bad.", [
       { original: "bad", replacement: "a bad plan", reason: "" },
       { original: "plan", replacement: "proposal", reason: "" },
     ]);
     expect(text).toBe("The proposal is a bad plan.");
-    expect(applied.map((e) => e.original)).toEqual(["bad", "plan"]);
     // Wording that appears twice is left alone rather than guessed at.
     expect(applyEdits("I oppose a ban. We can ban dumping.", [{ original: "ban", replacement: "prohibit", reason: "" }]).text).toBe(
       "I oppose a ban. We can ban dumping.",
@@ -145,59 +132,7 @@ describe("edits made directly, with undo", () => {
       { original: "action", replacement: "steps", reason: "" },
     ]);
     expect(o.text).toBe("please act now");
-    expect(o.applied).toHaveLength(1);
-  });
-  it("never undoes a common word somewhere else once its own spot is gone", () => {
-    const { applied } = applyEdits("I think we need the funding.", [{ original: "I think we need", replacement: "We need", reason: "" }]);
-    // The person rewrote everything around it; "We need" appears in new words only.
-    expect(toggleEdit("Honestly. We need roads. Also more.", applied[0])).toBeNull();
-    // One side of the context is enough when it's unique.
-    expect(toggleEdit("We need the funding. Thanks!", applied[0])).toBe("I think we need the funding. Thanks!");
-  });
-  it("doesn't undo on a full stop's worth of context", () => {
-    const { text, applied } = applyEdits("Please act. We need help. Please do take action.", [
-      { original: "Please do take action", replacement: "Please act", reason: "" },
-    ]);
-    expect(text).toBe("Please act. We need help. Please act.");
-    // They rewrote the edited sentence; the first one must stay as it is.
-    expect(toggleEdit("Please act. We need help. Please vote.", applied[0])).toBeNull();
-  });
-  it("doesn't put a removed phrase back into new words typed at its spot", () => {
-    const { text, applied } = applyEdits("The road is really very dangerous for kids.", [{ original: " really very", replacement: "", reason: "" }]);
-    expect(text).toBe("The road is dangerous for kids.");
-    expect(toggleEdit("The road is now dangerous for kids.", applied[0])).toBeNull();
-  });
-  it("undoes removals side by side in their own order", () => {
-    const { text, applied } = applyEdits("Please really truly act.", [
-      { original: " really", replacement: "", reason: "" },
-      { original: " truly", replacement: "", reason: "" },
-    ]);
-    expect(text).toBe("Please act.");
-    const a = toggleAt(text, applied, 1)!;
-    expect(a.text).toBe("Please truly act.");
-    expect(toggleAt(a.text, a.edits, 0)!.text).toBe("Please really truly act.");
-  });
-  it("keeps neighbouring undos working after one is toggled", () => {
-    const { text, applied } = applyEdits("It is very very bad and very sad.", [
-      { original: "very very bad", replacement: "terrible", reason: "" },
-      { original: " and very sad", replacement: "", reason: "" },
-    ]);
-    expect(text).toBe("It is terrible.");
-    const a = toggleAt(text, applied, 1)!;
-    expect(a.text).toBe("It is terrible and very sad.");
-    const b = toggleAt(a.text, a.edits, 0)!;
-    expect(b.text).toBe("It is very very bad and very sad.");
-    const c = toggleAt(b.text, b.edits, 1)!;
-    expect(c.text).toBe("It is very very bad.");
-    const d = toggleAt(c.text, c.edits, 0)!;
-    expect(d.text).toBe("It is terrible.");
-  });
-  it("reads contexts from the text that goes in the Message box", () => {
-    const { text, applied } = applyEdits("Fix the road.", [{ original: "Fix", replacement: "Please fix", reason: "" }]);
-    const box = `My earlier note.\n\n${text}`;
-    const edits = refreshContexts(box, applied);
-    expect(edits[0].before).toBe("My earlier note.\n\n".slice(-16));
-    expect(toggleEdit(box, edits[0])).toBe("My earlier note.\n\nFix the road.");
+    expect(o.applied).toBe(1);
   });
   it("leaves $ patterns alone", () => {
     const { text } = applyEdits("costs a lot", [{ original: "a lot", replacement: "$5's worth", reason: "" }]);

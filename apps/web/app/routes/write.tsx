@@ -276,6 +276,56 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
   const [note, setNote] = useState<MessageNote | null>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  // Writing help at work: the Message box pulses while it writes, then types the result in.
+  const [writing, setWriting] = useState(false);
+  const [typing, setTyping] = useState<string | null>(null);
+  const [flash, setFlash] = useState(false);
+  const typingTimer = useRef<ReturnType<typeof setInterval>>(undefined);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(
+    () => () => {
+      clearInterval(typingTimer.current);
+      clearTimeout(flashTimer.current);
+    },
+    [],
+  );
+  function showOff(box: HTMLElement | null) {
+    // Bring the box fully into view (on a phone, Writing help sits below it), so they see it fill in.
+    if (!box) return;
+    const r = box.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) {
+      const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      box.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+    }
+  }
+  function writingChanged(on: boolean) {
+    setWriting(on);
+    if (on) showOff(messageRef.current);
+  }
+  /** Types the text into the Message box over a second or so. The real value is set at once. */
+  function typeIn(text: string) {
+    clearInterval(typingTimer.current);
+    clearTimeout(flashTimer.current);
+    const done = () => {
+      setTyping(null);
+      setFlash(true);
+      flashTimer.current = setTimeout(() => setFlash(false), 1800);
+    };
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return done();
+    const parts = text.split(/(\s+)/);
+    const step = Math.max(1, Math.ceil(parts.length / 70));
+    let shown = 0;
+    setTyping("");
+    typingTimer.current = setInterval(() => {
+      shown += step;
+      const box = messageRef.current;
+      if (shown >= parts.length) {
+        clearInterval(typingTimer.current);
+        done();
+      } else setTyping(parts.slice(0, shown).join(""));
+      if (box) box.scrollTop = box.scrollHeight;
+    }, 22);
+  }
   // What was typed in the unit field, kept when the form comes back with an error.
   const typedUnit = (actionData as { unit?: string } | undefined)?.unit;
   const [topics, setTopics] = useState<Record<string, string>>({});
@@ -511,34 +561,47 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     </>
                   )}
                 </span>
+                <div className="relative mt-1">
                 <textarea
                   ref={messageRef}
                   id="message"
                   name="message"
                   required
                   rows={embed?.compact ? 7 : 11}
-                  value={message}
-                  readOnly={!editable}
+                  value={typing ?? message}
+                  readOnly={!editable || writing || typing !== null}
+                  aria-busy={writing || typing !== null || undefined}
+                  placeholder={writing ? "Writing your message…" : undefined}
                   onChange={(e) => {
                     setMessage(e.target.value);
                     setNote(null);
                   }}
                   aria-describedby="msg-help msg-count"
                   aria-invalid={over || undefined}
-                  className={`${inputClass} mt-1 leading-relaxed ${editable ? "" : "bg-sand"}`}
+                  className={`${inputClass} w-full leading-relaxed ${editable ? "" : "bg-sand"} ${editable && (writing || typing !== null) ? "msg-writing" : ""} ${editable && flash ? "msg-done" : ""}`}
                 />
-                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note && editable ? "" : "sr-only"}`}>
-                  {editable && note === "added" && <>Writing help added this to your message. Read it through and edit anything.</>}
-                  {editable && note === "edits" && (
+                {editable && (writing || typing !== null) && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-3 right-3 flex items-center gap-1.5 rounded-full bg-[#C8340F] px-2.5 py-1 text-[12.5px] font-semibold text-white shadow-sm"
+                  >
+                    <span className="msg-dot inline-block h-1.5 w-1.5 rounded-full bg-white" />
+                    {writing ? "Writing your message" : "Adding it here"}
+                  </span>
+                )}
+                </div>
+                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note && editable && !writing ? "" : "sr-only"}`}>
+                  {editable && writing && "Writing help is writing your message."}
+                  {editable && !writing && note === "written" && (
                     <>
-                      Writing help put this in your message. Read it through and edit anything;{" "}
-                      <a href="#writing-help" className="underline">Writing help</a> lists each change, with undo.
+                      Writing help put this in your message. Read it through and change anything.{" "}
+                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your own words.
                     </>
                   )}
-                  {editable && note === "fuller" && (
+                  {editable && !writing && note === "fuller" && (
                     <>
-                      This is an AI draft. Check every fact and that it says what you mean.{" "}
-                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your version.
+                      AI wrote this from your words. Check every fact, and that it says what you mean.{" "}
+                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your own words.
                     </>
                   )}
                 </span>
@@ -675,7 +738,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
             </div>
           </Form>
 
-          {/* Stays mounted while a campaign letter is shown as written, so its undo list survives. */}
+          {/* Stays mounted while a campaign letter is shown as written, so the way back to their own words survives. */}
           {(!d.campaign || d.campaign.allowStories) && (
             <WritingHelp
               hidden={!editable}
@@ -687,11 +750,17 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               campaignLetter={d.campaign?.letter ?? null}
               topicSlug={d.topicSlug}
               addressToken={d.token}
-              onApply={(text, next) => {
-                // Focus stays in Writing help, next to the list of changes; it links back up here.
+              onApply={(text, next, opts) => {
+                // Focus stays in Writing help; the Message box shows the change, and its note links back.
                 setMessage(text);
                 if (next !== undefined) setNote(next);
+                if (opts?.animate) typeIn(text);
+                else {
+                  clearInterval(typingTimer.current);
+                  setTyping(null);
+                }
               }}
+              onWriting={writingChanged}
             />
           )}
         </div>

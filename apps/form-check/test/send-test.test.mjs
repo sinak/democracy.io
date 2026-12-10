@@ -13,6 +13,7 @@ const FORM = `<!doctype html><title>Contact</title>
   <textarea id="msg" name="msg" required></textarea>
   <button id="go" type="submit">Send</button>
 </form>`;
+const INTRO_FORM = "<p>Thank you for your message, we read them all.</p>" + FORM;
 const CAPTCHA_FORM = FORM.replace("<button", '<div class="g-recaptcha"></div><button');
 
 let server, base, browser;
@@ -28,6 +29,8 @@ beforeAll(async () => {
       });
       return;
     }
+    if (req.url === "/intro") return res.writeHead(200, { "content-type": "text/html" }).end(INTRO_FORM);
+    if (req.url === "/intro-stuck") return res.writeHead(200, { "content-type": "text/html" }).end(INTRO_FORM.replace('method="post" action="/submit"', 'onsubmit="event.preventDefault()"'));
     res.writeHead(200, { "content-type": "text/html" }).end(req.url === "/captcha" ? CAPTCHA_FORM : FORM);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -100,6 +103,13 @@ describe("sendTest", () => {
     expect(posts[0].get("prefix")).toBe("MR");
     expect(posts[0].get("zip")).toBe("50309-9998");
     expect(posts[0].get("topic")).toBe("TEL");
+  });
+
+  it("doesn't count success text that was on the page before submitting", async () => {
+    const m = (p) => ({ ...member(p), steps: member(p).steps.filter((st) => st.kind !== "find") });
+    expect((await run(m("/intro"), { send: true })).status).toBe("delivered");
+    const stuck = await run(m("/intro-stuck"), { send: true });
+    expect(stuck.status).toBe("not_confirmed");
   });
 
   it("stops at a CAPTCHA without submitting", async () => {

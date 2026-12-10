@@ -95,6 +95,7 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
   const notes = [];
   const result = (status, extra = {}) => ({ bioguide: member.bioguide, status, sent: send && submitted, notes, ...extra, at: new Date().toISOString() });
   let submitted = false;
+  let submitButton = null;
   if (isStub(member)) return result("skipped", { notes: ["This office takes messages through CWC, not a web form."] });
 
   const context = await browser.newContext({
@@ -195,6 +196,12 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
           }
           const frame = await frameFor(page, item);
           const loc = frame.locator(item.selector).first();
+          const want = member.success?.body?.contains;
+          if (want && !submitButton) {
+            // Some pages show the success text before submitting (e.g. in the intro), so remember the button too.
+            const before = await page.locator("body").innerText().catch(() => "");
+            if (before.toLowerCase().includes(String(want).toLowerCase())) submitButton = loc;
+          }
           submitted = true;
           await Promise.all([page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined), loc.click({ timeout: timeoutMs })]);
           await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
@@ -208,7 +215,11 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
     if (!submitted) return result(send ? "error" : "dry_run_ok", { notes: [...notes, "The YAML has no click_on step."] });
     const want = member.success?.body?.contains;
     const body = await page.locator("body").innerText().catch(() => "");
-    const found = want ? body.toLowerCase().includes(String(want).toLowerCase()) : null;
+    let found = want ? body.toLowerCase().includes(String(want).toLowerCase()) : null;
+    if (found && submitButton && (await submitButton.isVisible().catch(() => false))) {
+      found = false;
+      notes.push("The success text was already on the page before submitting and the submit button is still there, so delivery isn't confirmed: check after-submit.jpg.");
+    }
     if (await page.locator(CAPTCHA).count()) notes.push("A CAPTCHA is on the page after submitting.");
     const status = want ? (found ? "delivered" : "not_confirmed") : "submitted";
     notes.push(want ? `Success text "${want}" ${found ? "found" : "not found"} on the page after submitting (HTTP ${lastStatus ?? "?"}).` : "The YAML has no success text to check.");

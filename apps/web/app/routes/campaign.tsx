@@ -5,7 +5,7 @@ import { ShareButtons } from "~/components/share";
 import { CampaignEmbed } from "~/components/campaign-embed";
 import { launchTrendingNote, organizerEmbedPlacement } from "~/lib/campaign-embed";
 import { useEffect } from "react";
-import { StreetAddressField, ZipField } from "~/components/street-address-field";
+import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp } from "~/lib/crypto.server";
@@ -272,8 +272,10 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                     {actionData.choices.map((ch) => <Link key={ch.href} to={ch.href} className={buttonOutline + " text-left"}>{ch.label}</Link>)}
                   </div>
                 )}
-                <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} />
-                <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={joinValues?.zip} />
+                <AddressRow gapY="gap-y-3">
+                  <StreetAddressField className={labelClass} inputClassName={inputClass} defaultValue={joinValues?.street} />
+                  <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={joinValues?.zip} />
+                </AddressRow>
                 <button className={buttonPrimary} disabled={joining}>{joining ? "Finding your legislators…" : "Continue"}</button>
               </Form>
             </>

@@ -1,6 +1,6 @@
 // Street address suggestions as the person types, from HERE's Autocomplete API
-// (Geocoding and Search v7). HERE's terms don't require a HERE map, and the
-// list credits HERE. Suggestions only fill the form: Smarty still verifies the
+// (Geocoding and Search v7). HERE's terms don't require a HERE map or a credit in the list; our
+// Terms and Privacy pages credit HERE and link its notices. Suggestions only fill the form: Smarty still verifies the
 // address and finds the district on submit. Results aren't stored.
 import type { AddressSuggestion } from "./constants";
 

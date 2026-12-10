@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { applyEdits, locate, refreshContexts, toggleAt, type AppliedEdit, type Edit } from "~/lib/applied-edits";
 import { Link } from "react-router";
-import { appendPhrase } from "~/lib/voice";
+import { appendPhrase, replaceDraft } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
@@ -172,8 +172,21 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const fullerBody = useRef<Record<string, unknown> | null>(null);
   const [view, setView] = useState<"own" | "fuller">("own");
   const fullerRequest = useRef(0);
-  const [voiceBusy, setVoiceBusy] = useState(false);
+  /** Which box's voice note is recording or finishing ("vent", "q0", "q1"…), if any. Only one at a time. */
+  const [voiceOwner, setVoiceOwner] = useState<string | null>(null);
+  const voiceBusy = voiceOwner !== null;
+  const voiceProps = (key: string) => ({
+    addressToken,
+    disabled: voiceBusy && voiceOwner !== key,
+    onBusyChange: (b: boolean) => setVoiceOwner((o) => (b ? key : o === key ? null : o)),
+  });
   const ventRef = useRef<HTMLTextAreaElement>(null);
+  const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  /** Keep the newest dictated words in view, unless the person is editing in that box. */
+  const showEnd = (el: HTMLTextAreaElement | null | undefined) =>
+    requestAnimationFrame(() => {
+      if (el && document.activeElement !== el) el.scrollTop = el.scrollHeight;
+    });
   const resultsRef = useRef<HTMLHeadingElement>(null);
   const questionsRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
@@ -487,13 +500,38 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         <p className="text-sm text-muted">Answer what you can, in a sentence or two. Skip any.</p>
         {news && <NewsBox news={news} />}
         {questions.map((q, i) => (
-          <label key={i} className="flex flex-col gap-1.5 text-sm text-body">
-            {q}
-            <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]" />
-          </label>
+          <div key={i} className="flex flex-col gap-1.5">
+            <label htmlFor={`answer-${i}`} className="text-sm text-body">
+              {q}
+            </label>
+            <div className="flex flex-wrap items-start gap-2">
+              <textarea
+                id={`answer-${i}`}
+                ref={(el) => {
+                  answerRefs.current[i] = el;
+                }}
+                rows={2}
+                value={answers[i]}
+                onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))}
+                className="min-w-0 flex-1 rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]"
+              />
+              <VoiceNote
+                {...voiceProps(`q${i}`)}
+                compact
+                label="voice answer"
+                onText={(t) => {
+                  setAnswers((a) => a.map((x, j) => (j === i ? appendPhrase(x, t) : x)));
+                  showEnd(answerRefs.current[i]);
+                }}
+                onReplace={(draft, tidy) => setAnswers((a) => a.map((x, j) => (j === i ? replaceDraft(x, draft, tidy) : x)))}
+              />
+            </div>
+          </div>
         ))}
         {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
-        <button type="button" className={buttonDark} disabled={busy} onClick={() => tighten(false)}>{busy ? "Thinking…" : "Help me shape my message"}</button>
+        <button type="button" className={buttonDark} disabled={busy || voiceBusy} onClick={() => tighten(false)}>
+          {busy ? "Thinking…" : voiceBusy ? "Finish your voice answer first" : "Help me shape my message"}
+        </button>
         <p className="text-[13px] leading-normal text-muted">We'll add your message to the Message box, with a few edits to make it clearer. You can undo any of them. Your notes aren't stored.</p>
       </div>
     );
@@ -507,7 +545,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       {hasDraft && (
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
           <p className="text-sm font-medium text-ink">Already have a draft?</p>
-          <button type="button" className={buttonOutline} disabled={busy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Tighten my message"}</button>
+          <button type="button" className={buttonOutline} disabled={busy || voiceBusy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Tighten my message"}</button>
         </div>
       )}
       <label htmlFor="vent" className="text-[15px] font-semibold text-ink">What's on your mind?</label>
@@ -522,16 +560,12 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           className="min-w-0 flex-1 rounded-[6px] border border-field bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder focus:border-ink"
         />
         <VoiceNote
-          addressToken={addressToken}
-          onBusyChange={setVoiceBusy}
+          {...voiceProps("vent")}
           onText={(t) => {
             setVent((v) => appendPhrase(v, t));
-            // Keep the newest words in view, unless the person is editing in the box.
-            requestAnimationFrame(() => {
-              const el = ventRef.current;
-              if (el && document.activeElement !== el) el.scrollTop = el.scrollHeight;
-            });
+            showEnd(ventRef.current);
           }}
+          onReplace={(draft, tidy) => setVent((v) => replaceDraft(v, draft, tidy))}
         />
       </div>
       {facts.length > 0 && (

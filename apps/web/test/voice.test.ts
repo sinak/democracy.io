@@ -3,6 +3,8 @@ import {
   Segmenter,
   TARGET_RATE,
   appendPhrase,
+  draftOf,
+  replaceDraft,
   cleanTranscript,
   clock,
   downsample,
@@ -173,6 +175,21 @@ describe("small helpers", () => {
     expect(appendPhrase("Hello.", "Second.")).toBe("Hello. Second.");
     expect(appendPhrase("Hello. ", "Second.")).toBe("Hello. Second.");
     expect(appendPhrase("Hello.", "")).toBe("Hello.");
+  });
+  it("drops a phrase-ending period when the next phrase carries the sentence on", () => {
+    expect(appendPhrase("We need you to vote against.", "the cuts to Medicaid.")).toBe("We need you to vote against the cuts to Medicaid.");
+    expect(appendPhrase("Our roads are falling apart.", "Please fund the bill.")).toBe("Our roads are falling apart. Please fund the bill.");
+    expect(appendPhrase("I live in the U.S.", "and work here.")).toBe("I live in the U.S. and work here.");
+  });
+  it("swaps a draft stretch for its tidy version, unless the person edited it", () => {
+    const draft = draftOf(["My son's school has one counselor.", "For 600 students."]);
+    expect(draft).toBe("My son's school has one counselor. For 600 students.");
+    const notes = `I'm a parent. ${draft}`;
+    expect(replaceDraft(notes, draft, "My son's school has one counselor for 600 students.")).toBe(
+      "I'm a parent. My son's school has one counselor for 600 students.",
+    );
+    expect(replaceDraft("I'm a parent. My son's school has two counselors.", draft, "x")).toBe("I'm a parent. My son's school has two counselors.");
+    expect(draftOf(["We need you to vote against.", "the cuts."])).toBe("We need you to vote against the cuts.");
   });
   it("names microphones readably", () => {
     expect(micLabel("MacBook Pro Microphone (Built-in)", 0)).toBe("MacBook Pro Microphone");

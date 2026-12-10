@@ -223,11 +223,31 @@ export function cleanTranscript(text: string): string {
   return t;
 }
 
-/** Joins a new phrase onto the notes, with a space or a new sentence as needed. */
+/**
+ * Joins a new phrase onto the notes, with a space. When the speech model starts the
+ * phrase in lower case, it heard the sentence carry on, so a period it put at the end
+ * of the last phrase (it ends every phrase with one) is dropped.
+ */
 export function appendPhrase(notes: string, phrase: string): string {
   if (!phrase) return notes;
   if (!notes.trim()) return phrase;
+  if (/^[a-z]/.test(phrase)) notes = notes.replace(/(\w\w)\.(\s*)$/, "$1$2");
   return /\s$/.test(notes) ? notes + phrase : `${notes} ${phrase}`;
+}
+
+/** The text a run of phrases put in the box (see appendPhrase). */
+export function draftOf(phrases: string[]): string {
+  return phrases.reduce((acc, p) => appendPhrase(acc, p), "");
+}
+
+/**
+ * Swaps the last copy of `draft` in the notes for `tidy`. If the person has edited
+ * those words meanwhile, the draft isn't found and their edit is kept as it is.
+ */
+export function replaceDraft(notes: string, draft: string, tidy: string): string {
+  const at = notes.lastIndexOf(draft);
+  if (!draft || at < 0) return notes;
+  return notes.slice(0, at) + tidy + notes.slice(at + draft.length);
 }
 
 /** What to tell the person when the browser won't give us the microphone. */

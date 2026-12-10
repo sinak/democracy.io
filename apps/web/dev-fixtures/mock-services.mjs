@@ -48,7 +48,9 @@ createServer(async (req, res) => {
   // Workers AI Whisper stand-in: canned words, so voice notes can be tested without a Cloudflare login.
   if (p === "/transcribe") {
     const seconds = Math.max(0, (raw.length - 44) / 32000);
-    return json(res, 200, { text: `Test phrase, ${seconds.toFixed(1)} seconds.` });
+    // About three words a second, like real speech, ending in a period like Whisper does.
+    const words = Math.max(1, Math.round(seconds * 3));
+    return json(res, 200, { text: `Heard ${seconds.toFixed(1)}s ${Array(words).fill("word").join(" ")}.` });
   }
   if (p === "/captcha.svg") {
     res.writeHead(200, { "content-type": "image/svg+xml" });

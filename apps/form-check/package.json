@@ -7,7 +7,8 @@
   "scripts": {
     "check": "node src/cli.mjs",
     "test": "vitest run test/steps.test.mjs test/issues.test.mjs",
-    "test:browser": "vitest run test/browser.test.mjs"
+    "test:browser": "vitest run test/browser.test.mjs test/send-test.test.mjs",
+    "send-test": "node src/send-test.mjs"
   },
   "dependencies": {
     "playwright": "1.63.0",

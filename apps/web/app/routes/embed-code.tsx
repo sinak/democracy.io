@@ -146,7 +146,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                       targetLabel
                     )}
                   </span>
-                  <Link to="/embed-code" className="inline-flex min-h-[44px] items-center text-[15px]" preventScrollReset>
+                  <Link to="/embed-code" className="inline-flex min-h-[44px] items-center text-[15px] underline" preventScrollReset>
                     Use a general form instead
                   </Link>
                 </div>

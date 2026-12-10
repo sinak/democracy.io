@@ -7,7 +7,16 @@ export function ShareButtons({ url, text }: { url: string; text: string }) {
   const [manual, setManual] = useState(false);
   // The phone's share sheet, where there is one (desktops have the buttons below). Checked after hydration: the server can't know.
   const [canShare, setCanShare] = useState(false);
-  useEffect(() => setCanShare(typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches), []);
+  useEffect(
+    () =>
+      setCanShare(
+        typeof navigator.share === "function" &&
+          // False where the page is framed without allow="web-share".
+          (navigator.canShare?.({ url, text }) ?? true) &&
+          Boolean(window.matchMedia?.("(pointer: coarse)").matches),
+      ),
+    [url, text],
+  );
   const enc = encodeURIComponent;
   const links = [
     { label: "Bluesky", href: `https://bsky.app/intent/compose?text=${enc(`${text} ${url}`)}` },

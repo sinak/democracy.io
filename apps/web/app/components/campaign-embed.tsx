@@ -21,9 +21,9 @@ export function CampaignEmbed({ site, slug, title, headingLevel = 2, rows = 7 }:
       <CopyCode code={code} label="Embed code for this campaign" rows={rows} />
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-[14.5px] leading-relaxed text-body">
         <li>
-          On WordPress, Squarespace, Wix and most site builders, add a <strong className="font-semibold text-ink">Custom HTML</strong> or{" "}
-          <strong className="font-semibold text-ink">Code</strong> block (not a link or embed block) and paste the code there. If your site removes the
-          form, link to your campaign page instead.
+          In your site builder, choose the block that accepts HTML code and paste it there: <strong className="font-semibold text-ink">Custom HTML</strong>{" "}
+          on WordPress, <strong className="font-semibold text-ink">Code</strong> on Squarespace, <strong className="font-semibold text-ink">Embed Code</strong>{" "}
+          on Wix. (A block that only takes a link won't work.) If your site removes the form, add a button that links to your campaign page instead.
         </li>
         <li>
           <Link to={`/embed-code?c=${encodeURIComponent(slug)}`} className="font-semibold underline">

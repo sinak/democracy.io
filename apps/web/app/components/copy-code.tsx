@@ -9,13 +9,23 @@ export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutlin
   const [copied, setCopied] = useState<"" | "yes" | "manual">("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Bumped when the code changes or the box goes away, so a clipboard write still in flight can't mark newer code as copied.
+  const generation = useRef(0);
   // New code (a style changed on /embed-code) hasn't been copied yet.
   useEffect(() => {
+    generation.current++;
     clearTimeout(timer.current);
     setCopied("");
   }, [code]);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const done = (how: "yes" | "manual") => {
+  useEffect(
+    () => () => {
+      generation.current++;
+      clearTimeout(timer.current);
+    },
+    [],
+  );
+  const done = (how: "yes" | "manual", gen: number) => {
+    if (gen !== generation.current) return;
     clearTimeout(timer.current);
     setCopied(how);
     if (how === "manual") {
@@ -39,10 +49,11 @@ export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutlin
           type="button"
           className={buttonClassName}
           onClick={() => {
-            if (!navigator.clipboard) return done("manual");
+            const gen = generation.current;
+            if (!navigator.clipboard) return done("manual", gen);
             navigator.clipboard.writeText(code).then(
-              () => done("yes"),
-              () => done("manual"),
+              () => done("yes", gen),
+              () => done("manual", gen),
             );
           }}
         >

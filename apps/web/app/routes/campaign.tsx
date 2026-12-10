@@ -198,7 +198,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                 <h3 className="text-[15px] font-semibold text-ink">Share the link</h3>
                 <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
               </div>
-              <div id="embed" tabIndex={-1} aria-labelledby="embed-h" role="region" className="scroll-mt-6 border-t border-line pt-5 focus:outline-none">
+              <div id="embed" tabIndex={-1} aria-labelledby="embed-h" role="region" className="scroll-mt-6 border-t border-line pt-5 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink">
                 <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} headingLevel={3} rows={4} />
               </div>
             </section>
@@ -239,7 +239,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
             </section>
           )}
           {placement === "section" && (
-            <section id="embed" tabIndex={-1} aria-labelledby="embed-h" className="mt-2 scroll-mt-6 rounded-[14px] border border-line bg-sand p-6 focus:outline-none">
+            <section id="embed" tabIndex={-1} aria-labelledby="embed-h" className="mt-2 scroll-mt-6 rounded-[14px] border border-line bg-sand p-6 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink">
               <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} />
             </section>
           )}

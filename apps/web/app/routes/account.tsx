@@ -165,15 +165,15 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               {d.campaigns.map((c) => (
                 <li key={c.slug} className="flex flex-wrap items-center justify-between gap-2 p-4">
                   <Link to={`/c/${c.slug}`} className="font-semibold">{c.title}</Link>
-                  <span className="flex items-center gap-3 text-sm text-muted">
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
                     {c.status}
                     {c.moderation_status === "blocked" ? " · blocked" : ""}
                     {c.embeddable && (
-                      <Link to={`/c/${c.slug}#embed`} className="inline-flex min-h-[44px] items-center" aria-label={`Embed ${c.title} on your site`}>
+                      <Link to={`/c/${c.slug}#embed`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Embed on your site: ${c.title}`}>
                         Embed on your site
                       </Link>
                     )}
-                    <Link to={`/c/${c.slug}/edit`} className="inline-flex min-h-[44px] items-center" aria-label={`Edit ${c.title}`}>
+                    <Link to={`/c/${c.slug}/edit`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Edit: ${c.title}`}>
                       Edit
                     </Link>
                   </span>

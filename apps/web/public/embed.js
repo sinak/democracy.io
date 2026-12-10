@@ -12,7 +12,10 @@
 
   function originOf(src) {
     try {
-      return new URL(src, location.href).origin;
+      var u = new URL(src, location.href);
+      // http:// and www. forms are redirected to https://democracy.io, where the form really runs.
+      if (/^(www\.)?democracy\.io$/i.test(u.hostname)) return "https://democracy.io";
+      return u.origin;
     } catch (e) {
       return null;
     }

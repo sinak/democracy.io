@@ -119,8 +119,11 @@ export async function tightenSuggestions(
   return validEdits(input.draft, out.edits);
 }
 
-/** Under this many words, a message is thin enough that we also offer a fuller version. */
-export const THIN_WORDS = 90;
+/**
+ * Under this many words, Writing help writes a full message from the note rather than only tidying
+ * it (Sina, 2026-12-10: "just write a good message with whatever information we have").
+ */
+export const THIN_WORDS = 160;
 
 export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -204,7 +207,7 @@ export function validFuller(draft: string, fuller: unknown, maxLength: number, s
 
 /** Shortest limit (characters) worth writing a fuller version for. */
 const MIN_FULLER_LIMIT = 600;
-const fullerMaxWords = (limit: number) => Math.min(170, Math.floor(limit / 7));
+const fullerMaxWords = (limit: number) => Math.min(230, Math.floor(limit / 7));
 
 /** A fuller version is offered for a short note, when the office's limit leaves room for one. */
 export function canOfferFuller(draft: string, maxLength: number): boolean {
@@ -243,7 +246,7 @@ export async function fullerDraft(
     [
       "A constituent wrote a short note to their members of Congress and asked for help making it a complete message.",
       "Write that message in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
-      `Write 3 paragraphs of about ${Math.min(100, maxWords - 30)} to ${maxWords} words (a local subject that news doesn't describe can be shorter). Every sentence must add something new: never restate a point in other words.`,
+      `Write 3 or 4 paragraphs of about ${Math.min(150, maxWords - 30)} to ${maxWords} words: a complete, substantial letter, not a short note (a local subject that news doesn't describe can be shorter). Every sentence must add something new: never restate a point in other words.`,
       "Paragraph 1: they live in place (if given) and write as a constituent about the subject, in a sentence or two.",
       "Paragraph 2: their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar).",
       answers.length
@@ -260,7 +263,9 @@ export async function fullerDraft(
       "Never add opinions they didn't give, never make their position stronger or weaker, and never take a political side.",
       "The same text goes separately to each person in writingTo: address one reader as \"you\", never name a legislator, and don't assume whether the reader sits in the House or the Senate.",
       "Never mention the note, its length, or this request, never say what the writer did or didn't say, specify or know, and never comment on your own wording (no \"my note is brief\", no \"my position is simple\", no \"I haven't specified\", no \"I don't know whether\"). Don't thank them more than once.",
-      input.news ? "news is a sourced brief on what is happening in Congress now. You may use its facts, such as a bill's name, if the note is clearly about it." : "",
+      input.news
+        ? "news is a sourced brief on what is happening in Congress now. If the note is clearly about it, add a short paragraph on what is happening now, using only its facts (such as a bill's name or a vote), and tie the request to it."
+        : "",
       `Don't include a greeting ("Dear …"), a sign-off, a signature or placeholders; the site adds the greeting and their name. Stay under ${limit} characters.`,
       'Return JSON {"message":string}.',
     ].join(" "),
@@ -271,7 +276,7 @@ export async function fullerDraft(
       ...(input.place ? { place: input.place } : {}),
       ...(input.news ? { news: input.news.summary } : {}),
     },
-    { maxTokens: 900, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA },
+    { maxTokens: 1200, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA },
   );
   const sources = [...answers.map((a) => a.question), input.news?.summary ?? ""];
   const text = typeof out.message === "string" ? cleanFuller(out.message) : "";

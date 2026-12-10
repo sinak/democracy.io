@@ -7,7 +7,7 @@ export function CampaignCard({
   c: { slug: string; title: string; summary: string | null; topic: string | null; count: number; organizer: string | null };
 }) {
   return (
-    <article className="group grad-top-md flex flex-col justify-between border-t border-line py-6 first:border-t-0 first:pt-2 md:rounded-[6px] md:border md:bg-white md:p-6 md:pt-7 md:shadow-[0_1px_2px_rgba(43,43,46,0.04)] md:transition-shadow md:first:border-t md:first:pt-7 md:hover:shadow-[0_10px_24px_-14px_rgba(43,43,46,0.25)]">
+    <article className="group grad-top-md flex flex-col justify-between border-t border-line py-6 first:border-t-0 first:pt-2 md:rounded-[6px] md:border md:bg-paper md:p-6 md:pt-7 md:shadow-[0_1px_2px_rgba(43,43,46,0.04)] md:transition-shadow md:first:border-t md:first:pt-7 md:hover:shadow-[0_10px_24px_-14px_rgba(43,43,46,0.25)]">
       <div className="flex flex-col gap-2.5">
         {c.topic && (
           <span className="self-start text-[12px] font-semibold tracking-[0.08em] text-link uppercase">{c.topic}</span>

@@ -243,7 +243,7 @@ function TopicPicker({ office, value, suggested, onChange }: { office: Office; v
         name={`topic_${office.bioguideId}`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="min-h-[44px] max-w-full min-w-0 flex-1 rounded-[6px] border border-field bg-white px-3 py-2 text-base text-ink focus:border-ink"
+        className="min-h-[44px] max-w-full min-w-0 flex-1 rounded-[6px] border border-field bg-paper px-3 py-2 text-base text-ink focus:border-ink"
       >
         <option value="">Pick for me when I send</option>
         {office.topics.map((t) => (
@@ -406,7 +406,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
         <div className={embed ? "flex flex-wrap items-start gap-4" : "mx-auto flex max-w-[1140px] flex-wrap items-start gap-7 px-4 py-6 sm:px-6 md:py-10"}>
           <Form
             method="post"
-            className="flex min-w-0 flex-[999_1_600px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
+            className="flex min-w-0 flex-[999_1_600px] flex-col overflow-hidden rounded-[8px] border border-line bg-paper shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
             aria-labelledby="write-h"
           >
             <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
@@ -505,7 +505,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     o.supported ? (
                       <label
                         key={o.bioguideId}
-                        className="flex min-h-[46px] cursor-pointer items-center gap-3 bg-white px-3.5 py-2 text-[15.5px] font-medium text-ink transition-colors hover:bg-sand has-[:checked]:bg-tint/60"
+                        className="flex min-h-[46px] cursor-pointer items-center gap-3 bg-paper px-3.5 py-2 text-[15.5px] font-medium text-ink transition-colors hover:bg-sand has-[:checked]:bg-tint/60"
                       >
                         <input
                           type="checkbox"
@@ -513,7 +513,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                           value={o.bioguideId}
                           checked={checked[o.bioguideId]}
                           onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
-                          className="size-4 accent-[#D23C0E]"
+                          className="size-4 accent-link"
                         />
                         {o.label}
                       </label>
@@ -546,7 +546,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         aria-checked={mode === m}
                         onClick={() => setMode(m)}
                         className={`min-h-[44px] flex-1 cursor-pointer rounded-[4px] border-0 px-3 py-2 text-[15px] transition-colors ${
-                          mode === m ? "bg-white font-semibold text-ink shadow-xs" : "bg-transparent font-medium text-muted hover:text-ink"
+                          mode === m ? "bg-raised font-semibold text-ink shadow-xs ring-1 ring-inset ring-raised-line" : "bg-transparent font-medium text-muted hover:text-ink"
                         }`}
                       >
                         {m === "as-written" ? "Send as written" : "Make it my own"}
@@ -608,7 +608,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 {editable && (writing || typing !== null) && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-3 right-3 flex items-center gap-1.5 rounded-full bg-[#C8340F] px-2.5 py-1 text-[12.5px] font-semibold text-white shadow-sm"
+                    className="pointer-events-none absolute -top-3 right-3 flex items-center gap-1.5 rounded-full bg-[#C2340F] px-2.5 py-1 text-[12.5px] font-semibold text-white shadow-sm"
                   >
                     <span className="msg-dot inline-block h-1.5 w-1.5 rounded-full bg-white" />
                     {writing ? "Writing your message" : "Adding it here"}
@@ -619,7 +619,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {editable && writing && "Writing help is writing your message."}
                 </span>
                 {editable && !writing && typing === null && note && (
-                <span id="msg-note" className="text-[14px] font-medium text-[#186032]">
+                <span id="msg-note" className="text-[14px] font-medium text-success">
                   {note === "placed" && <>Writing help put this in your message. Read it through and change anything.</>}
                   {note === "written" && (
                     <>
@@ -635,7 +635,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   )}
                 </span>
                 )}
-                <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-[#A3201A]" : "text-muted"}`}>
+                <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
                   {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
                   {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
                   {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
@@ -643,14 +643,14 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </div>
 
               {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
-                <details className="capitol-faq group rounded-[6px] border border-line bg-[#F9F9FA] px-4 py-2.5">
+                <details className="capitol-faq group rounded-[6px] border border-line bg-paper-2 px-4 py-2.5">
                   <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 text-[15px] font-semibold text-ink">
                     <span>
                       Topic for each office <span className="font-normal text-muted">(filled in for you)</span>
                     </span>
                     <span
                       aria-hidden="true"
-                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-white text-ink transition-transform group-open:rotate-180"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-ink transition-transform group-open:rotate-180"
                     >
                       <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M2.5 4.5 6 8l3.5-3.5" />
@@ -685,7 +685,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   <h2 id="details-h" className="font-display text-[22px] font-semibold text-ink">
                     Your details
                   </h2>
-                  <span className="rounded-full border border-line bg-white px-2.5 py-1 text-[13px] font-medium text-body">
+                  <span className="rounded-full border border-line bg-paper px-2.5 py-1 text-[13px] font-medium text-body">
                     {d.signedIn ? "Signed in" : "Sending as a guest · no account needed"}
                   </span>
                 </div>
@@ -806,7 +806,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
   return (
     <label className="flex min-h-[36px] cursor-pointer items-start gap-2.5 py-1 text-[15px] leading-snug text-body">
-      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 shrink-0 accent-[#D23C0E]" />
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 shrink-0 accent-link" />
       <span>{children}</span>
     </label>
   );

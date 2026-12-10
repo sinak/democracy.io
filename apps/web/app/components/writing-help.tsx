@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { applyEdits, type Edit } from "~/lib/applied-edits";
 import { Link } from "react-router";
-import { appendPhrase } from "~/lib/voice";
+import { appendPhrase, mapCaret, replaceDraft } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
@@ -40,7 +40,7 @@ export function WritingHelp(props: {
     <aside
       id="writing-help"
       hidden={props.hidden}
-      className="flex min-w-0 scroll-mt-4 flex-[1_1_340px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_8px_24px_-16px_rgba(43,43,46,0.12)] lg:sticky lg:top-6"
+      className="flex min-w-0 scroll-mt-4 flex-[1_1_340px] flex-col overflow-hidden rounded-[8px] border border-line bg-paper shadow-[0_8px_24px_-16px_rgba(43,43,46,0.12)] lg:sticky lg:top-6"
       aria-labelledby="writing-help-h"
     >
       <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
@@ -63,7 +63,7 @@ export function WritingHelp(props: {
             onClick={() => setTab(id)}
             className={`min-h-[48px] flex-1 cursor-pointer border-0 border-b-2 px-3 py-3 text-[14.5px] transition-colors ${
               tab === id
-                ? "border-[#C8340F] bg-white font-semibold text-ink"
+                ? "border-link bg-paper font-semibold text-ink"
                 : "border-transparent bg-transparent font-medium text-muted hover:text-ink"
             }`}
           >
@@ -73,7 +73,7 @@ export function WritingHelp(props: {
       </div>
       {/* Both panels stay mounted, so switching tabs keeps the way back to their own words. */}
       <div role="tabpanel" id="panel-words" aria-labelledby="tab-words" hidden={tab !== "words"} className="p-5 sm:p-6">
-        <FindYourWords {...props} />
+        <FindYourWords {...props} voiceOff={props.hidden || tab !== "words"} />
       </div>
       <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"} className="p-5 sm:p-6">
         <OwnAi {...props} />
@@ -131,7 +131,19 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply, onWriting, hidden }: Parameters<typeof WritingHelp>[0]) {
+function FindYourWords({
+  recipients,
+  maxLength,
+  draft,
+  facts,
+  campaignLetter,
+  topicSlug,
+  addressToken,
+  onApply,
+  onWriting,
+  hidden,
+  voiceOff,
+}: Parameters<typeof WritingHelp>[0] & { voiceOff: boolean }) {
   const hasDraft = draft.trim().length >= 10 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "done">("vent");
   const [vent, setVent] = useState("");
@@ -162,8 +174,80 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const [error, setError] = useState<string | null>(null);
   const [news, setNews] = useState<NewsBrief | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
-  const [voiceBusy, setVoiceBusy] = useState(false);
+  /** Which box's voice note is recording or finishing ("vent", "q0", "q1"…), if any. Only one at a time. */
+  const [voiceOwner, setVoiceOwner] = useState<string | null>(null);
+  const voiceBusy = voiceOwner !== null;
+  const voiceProps = (key: string) => {
+    const other = voiceBusy && voiceOwner !== key;
+    return {
+      addressToken,
+      hidden: voiceOff,
+      disabled: busy || other,
+      blockedReason: other ? "Finish the other recording first" : "Wait for the writing help to finish",
+      onBusyChange: (b: boolean) => setVoiceOwner((o) => (b ? key : o === key ? null : o)),
+    };
+  };
+  /** The box being dictated into gets the recording colour. */
+  const voiceBorder = (key: string) => (voiceOwner === key ? "border-link" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
+  const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  // Each box's text as it is now ("vent", "q0"…), and as dictation last left it.
+  const textNow = useRef<Record<string, string>>({});
+  textNow.current = { vent, ...Object.fromEntries(answers.map((a, i) => [`q${i}`, a])) };
+  const voiceLeft = useRef<Record<string, string>>({});
+  // The unbroken run of dictated words at the end of each box: the tidy pass may only touch that.
+  const voiceSpan = useRef<Record<string, string>>({});
+  // Where the cursor was in the box dictation is changing, to put it back once the new text is in.
+  const caret = useRef<{ el: HTMLTextAreaElement; prev: string; from: number; to: number; dir: "forward" | "backward" | "none" } | null>(null);
+  const scrollDown = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const c = caret.current;
+    caret.current = null;
+    if (c && document.activeElement === c.el && c.el.value !== c.prev) {
+      c.el.setSelectionRange(mapCaret(c.prev, c.el.value, c.from), mapCaret(c.prev, c.el.value, c.to), c.dir);
+    }
+    const el = scrollDown.current;
+    scrollDown.current = null;
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+  /**
+   * Hooks one box up to its voice note. Dictation only builds on its own words: once the
+   * person has typed in the box, a new phrase can't touch their text before it, and the
+   * tidy pass is skipped. Their cursor stays where it was; otherwise the newest words
+   * are scrolled into view.
+   */
+  const dictation = (key: string, el: () => HTMLTextAreaElement | null | undefined, set: (text: string) => void) => {
+    const apply = (change: (text: string, ours: boolean) => string) => {
+      const prev = textNow.current[key] ?? "";
+      const next = change(prev, prev === voiceLeft.current[key]);
+      if (next === prev) return;
+      textNow.current[key] = voiceLeft.current[key] = next;
+      const box = el();
+      if (box && document.activeElement === box) {
+        // Two changes before the box updates: keep the first snapshot, which matches what's on screen.
+        if (caret.current?.el !== box) {
+          caret.current = { el: box, prev: box.value, from: box.selectionStart, to: box.selectionEnd, dir: box.selectionDirection ?? "none" };
+        }
+      } else scrollDown.current = box ?? null;
+      set(next);
+    };
+    return {
+      onText: (t: string, joined: boolean) =>
+        apply((x, ours) => {
+          const join = joined && ours;
+          voiceSpan.current[key] = join ? appendPhrase(voiceSpan.current[key] ?? "", t) : t;
+          return appendPhrase(x, t, join);
+        }),
+      onReplace: (draft: string, tidy: string) =>
+        apply((x, ours) => {
+          const span = voiceSpan.current[key] ?? "";
+          const fixed = replaceDraft(span, draft, tidy);
+          if (!ours || fixed === span) return x;
+          voiceSpan.current[key] = fixed;
+          return replaceDraft(x, span, fixed);
+        }),
+    };
+  };
   const resultsRef = useRef<HTMLHeadingElement>(null);
   const questionsRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
@@ -376,7 +460,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
             Review your message
           </a>
         </p>
-        {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        {error && <p id="words-error" role="alert" className="text-sm text-danger">{error}</p>}
         {news && <NewsBox news={news} />}
         <div className="flex flex-wrap gap-2 border-t border-line pt-3.5">
           {canSwitch && (
@@ -401,13 +485,38 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         <p className="text-sm text-muted">Answer what you can, in a sentence or two. Skip any.</p>
         {news && <NewsBox news={news} />}
         {questions.map((q, i) => (
-          <label key={i} className="flex flex-col gap-1.5 text-sm text-body">
-            {q}
-            <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]" />
-          </label>
+          <div key={i} className="flex flex-col gap-1.5">
+            <label htmlFor={`answer-${i}`} className="text-sm text-body">
+              {q}
+            </label>
+            <div className="flex flex-wrap items-start gap-2">
+              <textarea
+                id={`answer-${i}`}
+                ref={(el) => {
+                  answerRefs.current[i] = el;
+                }}
+                rows={2}
+                value={answers[i]}
+                onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))}
+                className={`min-w-0 flex-1 rounded-lg border bg-paper p-2.5 text-base sm:text-[15px] ${voiceBorder(`q${i}`)}`}
+              />
+              <VoiceNote
+                {...voiceProps(`q${i}`)}
+                compact
+                label={questions.length > 1 ? `voice answer to question ${i + 1}` : "voice answer"}
+                {...dictation(
+                  `q${i}`,
+                  () => answerRefs.current[i],
+                  (text) => setAnswers((a) => a.map((x, j) => (j === i ? text : x))),
+                )}
+              />
+            </div>
+          </div>
         ))}
-        {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
-        <button type="button" className={buttonDark} disabled={busy} onClick={() => write(false)}>{busy ? "Writing your message…" : "Write my message"}</button>
+        {error && <p id="words-error" role="alert" className="text-sm text-danger">{error}</p>}
+        <button type="button" className={buttonDark} disabled={busy || voiceBusy} onClick={() => write(false)}>
+          {busy ? "Writing your message…" : voiceBusy ? "Finish your voice answer first" : "Write my message"}
+        </button>
         <button type="button" className="-mt-1.5 min-h-[44px] cursor-pointer self-start border-0 bg-transparent px-0 text-sm font-medium text-link underline" onClick={startOver}>
           Back to my notes
         </button>
@@ -424,7 +533,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       {hasDraft && (
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
           <p className="text-sm font-medium text-ink">Already have a draft?</p>
-          <button type="button" className={buttonOutline} disabled={busy} onClick={() => write(true)}>{busy ? "Working on it…" : "Improve my message"}</button>
+          <button type="button" className={buttonOutline} disabled={busy || voiceBusy} onClick={() => write(true)}>
+            {busy ? "Working on it…" : voiceBusy ? "Finish your voice note first" : "Improve my message"}
+          </button>
           <p className="text-[13px] leading-normal text-muted">
             We tidy it in the Message box. If it's short, AI builds a fuller one, using your city and state and background on the issue. You can switch back to your own words.
           </p>
@@ -439,19 +550,11 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           value={vent}
           onChange={(e) => setVent(e.target.value)}
           placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything"
-          className="min-w-0 flex-1 rounded-[6px] border border-field bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder focus:border-ink"
+          className={`min-w-0 flex-1 rounded-[6px] border bg-paper p-3 text-base leading-normal text-ink placeholder:text-placeholder ${voiceOwner === "vent" ? "border-link" : "border-field focus:border-ink"}`}
         />
         <VoiceNote
-          addressToken={addressToken}
-          onBusyChange={setVoiceBusy}
-          onText={(t) => {
-            setVent((v) => appendPhrase(v, t));
-            // Keep the newest words in view, unless the person is editing in the box.
-            requestAnimationFrame(() => {
-              const el = ventRef.current;
-              if (el && document.activeElement !== el) el.scrollTop = el.scrollHeight;
-            });
-          }}
+          {...voiceProps("vent")}
+          {...dictation("vent", () => ventRef.current, setVent)}
         />
       </div>
       {facts.length > 0 && (
@@ -459,14 +562,14 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           <p className="text-[13px] text-muted">From your saved info (tap to add):</p>
           <div className="flex flex-wrap gap-2">
             {facts.map((f) => (
-              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="min-h-[38px] cursor-pointer rounded-[6px] border border-[#E5B8AC] bg-tint px-3 py-1.5 text-sm font-medium text-link">
+              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="min-h-[38px] cursor-pointer rounded-[6px] border border-tint-line bg-tint px-3 py-1.5 text-sm font-medium text-link">
                 + {f}
               </button>
             ))}
           </div>
         </div>
       )}
-      {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+      {error && <p id="words-error" role="alert" className="text-sm text-danger">{error}</p>}
       <button type="button" className={buttonDark + " w-full"} disabled={busy || voiceBusy || vent.trim().length < 10} onClick={askQuestions}>
         {busy ? "Thinking…" : voiceBusy ? "Finish your voice note first" : "Next: a few questions"}
       </button>
@@ -504,7 +607,7 @@ function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof Writ
       {showPrompt && <p className="text-sm text-body">Your browser didn't let us copy it. Select the prompt below and copy it yourself.</p>}
       <details className="text-sm" open={showPrompt || undefined}>
         <summary className="cursor-pointer text-muted">See the prompt</summary>
-        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-white p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-paper p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
       </details>
       <p className="text-[13px] leading-normal text-muted">
         It says who you're writing to, the topic and the length limit, and asks your AI to interview you rather than write for you. Paste the result back into Message.

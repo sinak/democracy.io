@@ -11,8 +11,9 @@ const headers = { "Cache-Control": "private, no-store" };
 
 /**
  * Seconds of audio per calendar month (UTC), site-wide, so a flood can't run up the bill.
- * Whisper costs about $0.0005 a minute, so 1,000 hours is about $31. Change it with
- * TRANSCRIBE_MONTHLY_SECONDS.
+ * Whisper costs about $0.0005 a minute, so 1,000 hours is about $31. Most speech is heard twice
+ * (phrase by phrase, then once more to fix punctuation), so that is ~500 hours of talking.
+ * Change it with TRANSCRIBE_MONTHLY_SECONDS.
  */
 export const DEFAULT_MONTHLY_SECONDS = 3_600_000;
 
@@ -28,10 +29,10 @@ export async function action({ request }: Route.ActionArgs) {
   if (!(await readAddress(request.headers.get("X-Address-Token")))) {
     return Response.json({ stop: true, error: "This page has expired. Reload it to use voice notes again; your notes stay in the box." }, { status: 401, headers });
   }
-  // Rate limit before reading any audio. About 20 phrases a minute is fast talking.
+  // Rate limit before reading any audio. About 20 phrases a minute is fast talking, and each stretch of phrases is sent once more to fix its punctuation.
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const id = ip || "no-ip";
-  const burst = await hit(env.DB, `voice-min:${id}`, { limit: 30, windowSeconds: 60 });
+  const burst = await hit(env.DB, `voice-min:${id}`, { limit: 60, windowSeconds: 60 });
   const hourly = burst.ok ? await hit(env.DB, `voice:${id}`, { limit: ip ? 300 : 100, windowSeconds: 3600 }) : burst;
   if (!hourly.ok) {
     return Response.json({ stop: true, error: "You've used voice notes a lot just now. Type for a bit, or try again later." }, { status: 429, headers });

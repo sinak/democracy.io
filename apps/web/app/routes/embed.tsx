@@ -128,7 +128,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
               </p>
             )}
             {d.kind === "campaign" && d.campaign.letter && (
-              <details className="capitol-faq group mt-3 rounded-[6px] border border-line bg-[#F9F9FA] px-3.5 py-1.5">
+              <details className="capitol-faq group mt-3 rounded-[6px] border border-line bg-paper-2 px-3.5 py-1.5">
                 <summary className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 text-[15px] font-semibold text-ink">
                   Read the letter
                   <span aria-hidden="true" className="text-muted transition-transform group-open:rotate-180">

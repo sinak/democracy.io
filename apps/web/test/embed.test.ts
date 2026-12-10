@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_EMBED,
   accentColors,
+  campaignEmbedTitle,
   contrast,
+  embedSnippet,
   embedQuery,
   embedStartHref,
   embedStyle,
@@ -81,6 +83,10 @@ describe("accentColors", () => {
     expect(contrast(c.linkHover, "ffffff")).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps links readable on the gray (sand) panels too", () => {
+    for (const accent of [...colors, "757575", "767676"]) expect(contrast(accentColors(accent).link, "f6f6f7")).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("leaves a dark enough color as it is", () => {
     expect(accentColors("1a5fb4")).toMatchObject({ fill: "1a5fb4", onFill: "ffffff", link: "1a5fb4" });
   });
@@ -117,5 +123,20 @@ describe("startFromLink", () => {
     expect(startFromLink("https://democracy.io/c/x/edit", host)).toBeNull();
     expect(startFromLink("https://democracy.io/account", host)).toBeNull();
     expect(startFromLink("not a link at all", host)).toBeNull();
+  });
+});
+
+describe("embedSnippet", () => {
+  it("builds the campaign iframe and script with escaped attributes", () => {
+    const code = embedSnippet("https://democracy.io", DEFAULT_EMBED, { c: "save-parks" }, campaignEmbedTitle('Save "our" parks & <trails>'));
+    expect(code).toContain('<iframe src="https://democracy.io/embed?c=save-parks&amp;embed=1"');
+    expect(code).toContain('title="Save &quot;our&quot; parks &amp; &lt;trails&gt;: write to Congress (Democracy.io)"');
+    expect(code).toContain("height:720px");
+    expect(code).toContain('allow="microphone; clipboard-write; web-share"');
+    expect(code).toContain('<script src="https://democracy.io/embed.js" async></script>');
+  });
+
+  it("uses the shorter height for compact forms", () => {
+    expect(embedSnippet("https://democracy.io", { ...DEFAULT_EMBED, compact: true }, {}, "t")).toContain("height:560px");
   });
 });

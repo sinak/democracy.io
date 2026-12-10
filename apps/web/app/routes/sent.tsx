@@ -104,10 +104,10 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
-  success: { text: "Delivered", tone: "text-[#1F6B3A]" },
+  success: { text: "Delivered", tone: "text-success" },
   queued: { text: "Sending: we'll keep trying for you", tone: "text-body" },
   captcha_needed: { text: "Needs one more step", tone: "text-link" },
-  error: { text: "Didn't go through", tone: "text-[#A3201A]" },
+  error: { text: "Didn't go through", tone: "text-danger" },
 };
 
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
@@ -176,7 +176,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                     loaderData.retry === o.id && <ErrorList errors={["That wasn't quite right. Here's a new image to try."]} />
                   )}
                   {o.captchaUrl && (
-                    <img key={o.captchaUrl} src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line" />
+                    <img key={o.captchaUrl} src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line bg-white p-1 text-[#2b2b2e]" />
                   )}
                   <div className="flex flex-wrap gap-2">
                     <label className="sr-only" htmlFor={`ans-${o.id}`}>Characters in the image</label>

@@ -44,7 +44,7 @@ describe("Find your words", () => {
 
   it("offers a fuller version only for short notes, when the office's limit leaves room", () => {
     expect(isThin("Protect Poker Flat. Don't let them build there.")).toBe(true);
-    expect(isThin("word ".repeat(120))).toBe(false);
+    expect(isThin("word ".repeat(200))).toBe(false);
     expect(canOfferFuller("Protect Poker Flat.", 4000)).toBe(true);
     expect(canOfferFuller("Protect Poker Flat.", 500)).toBe(false);
     expect(canOfferFuller("word ".repeat(85), 700)).toBe(false);

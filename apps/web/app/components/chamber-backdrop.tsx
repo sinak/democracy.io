@@ -13,12 +13,12 @@ export function ChamberBackdrop({ variant = "hero" }: { variant?: "hero" | "bann
       >
         <defs>
           <radialGradient id="banner-mist" cx="35%" cy="50%" r="65%">
-            <stop offset="0%" stopColor="#f6f6f7" stopOpacity="0.92" />
-            <stop offset="65%" stopColor="#f6f6f7" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="#f6f6f7" stopOpacity="0.2" />
+            <stop offset="0%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.92" />
+            <stop offset="65%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.55" />
+            <stop offset="100%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.2" />
           </radialGradient>
         </defs>
-        <g fill="none" stroke="#2b2b2e" strokeOpacity="0.085" strokeWidth="1">
+        <g fill="none" stroke="currentColor" className="text-ink" strokeOpacity="0.085" strokeWidth="1">
           {/* Classical gallery arches across right & upper horizon */}
           {Array.from({ length: 12 }).map((_, i) => {
             const x = i * 120;
@@ -49,21 +49,21 @@ export function ChamberBackdrop({ variant = "hero" }: { variant?: "hero" | "bann
     >
       <defs>
         <radialGradient id="chamber-mist" cx="50%" cy="46%" r="54%">
-          <stop offset="0%" stopColor="#f6f6f7" stopOpacity="0.94" />
-          <stop offset="58%" stopColor="#f6f6f7" stopOpacity="0.72" />
-          <stop offset="100%" stopColor="#f6f6f7" stopOpacity="0.18" />
+          <stop offset="0%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.94" />
+          <stop offset="58%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.72" />
+          <stop offset="100%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0.18" />
         </radialGradient>
         <linearGradient id="chamber-top-fade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ececef" stopOpacity="0.55" />
-          <stop offset="35%" stopColor="#f6f6f7" stopOpacity="0" />
-          <stop offset="85%" stopColor="#f6f6f7" stopOpacity="0" />
-          <stop offset="100%" stopColor="#ececef" stopOpacity="0.55" />
+          <stop offset="0%" style={{ stopColor: "var(--color-sand-2)" }} stopOpacity="0.55" />
+          <stop offset="35%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0" />
+          <stop offset="85%" style={{ stopColor: "var(--color-sand)" }} stopOpacity="0" />
+          <stop offset="100%" style={{ stopColor: "var(--color-sand-2)" }} stopOpacity="0.55" />
         </linearGradient>
       </defs>
 
       <rect width="1440" height="680" fill="url(#chamber-top-fade)" />
 
-      <g fill="none" stroke="#2b2b2e">
+      <g fill="none" stroke="currentColor" className="text-ink">
         {/* Upper chamber entablature & coffered ceiling lines */}
         <line x1="0" y1="34" x2="1440" y2="34" strokeOpacity="0.09" strokeWidth="1" />
         <line x1="0" y1="42" x2="1440" y2="42" strokeOpacity="0.06" strokeWidth="1" />

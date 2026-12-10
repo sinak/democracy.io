@@ -78,6 +78,23 @@ export function embedStartHref(o: EmbedOptions, start: EmbedStart = {}): string 
   return withEmbed(`/embed${s ? `?${s}` : ""}`, o);
 }
 
+const escapeAttr = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
+
+/** The iframe + embed.js code an embedder pastes into their page. `site` is this site's origin, without a trailing slash. */
+export function embedSnippet(site: string, o: EmbedOptions, start: EmbedStart, title: string): string {
+  return (
+    `<iframe src="${escapeAttr(site + embedStartHref(o, start))}" title="${escapeAttr(title)}" ` +
+    `style="width:100%;max-width:680px;height:${o.compact ? 560 : 720}px;border:0;color-scheme:light" allow="microphone; clipboard-write; web-share" loading="lazy"></iframe>\n` +
+    `<script src="${escapeAttr(site)}/embed.js" async></script>`
+  );
+}
+
+/** The iframe title for a campaign's form (screen readers announce it on the host page). */
+export function campaignEmbedTitle(title: string): string {
+  return `${title}: write to Congress (Democracy.io)`;
+}
+
 /** What a pasted Democracy.io link points at, as /embed parameters. `host` is this site's own host (staging, previews). */
 export function startFromLink(raw: string, host: string): EmbedStart | null {
   let url: URL;
@@ -134,6 +151,8 @@ export function frameHeaders(url: URL): Record<string, string> {
 // ---- Colors -------------------------------------------------------------
 
 const INK = "2b2b2e";
+/** The darkest light surface an embed puts text on (--color-sand). */
+const SAND = "f6f6f7";
 
 function rgb(hex: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
@@ -157,10 +176,10 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** The color, darkened in small steps until it reaches `ratio` against white. */
-export function darkenFor(h: string, ratio = 4.5): string {
+/** The color, darkened in small steps until it reaches `ratio` against `bg` (white by default). */
+export function darkenFor(h: string, ratio = 4.5, bg = "ffffff"): string {
   let c = rgb(h);
-  for (let i = 0; i < 40 && contrast(hex(c), "ffffff") < ratio; i++) c = c.map((v) => v * 0.93) as [number, number, number];
+  for (let i = 0; i < 40 && contrast(hex(c), bg) < ratio; i++) c = c.map((v) => v * 0.93) as [number, number, number];
   return hex(c);
 }
 
@@ -191,7 +210,8 @@ export function accentColors(accent: string): AccentColors {
     else fill = darkenFor(accent);
   }
   const fillHover = onFill === INK ? mix(fill, "ffffff", 0.3) : mix(fill, "000000", 0.15);
-  const link = darkenFor(accent);
+  // Links also sit on the light gray (sand) panels, so check them against that, not just white.
+  const link = darkenFor(accent, 4.5, SAND);
   return { fill, fillHover, onFill, link, linkHover: mix(link, "000000", 0.2) };
 }
 

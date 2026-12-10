@@ -8,18 +8,94 @@
   --color-muted: #5f5f66;
   --color-line: #e3e3e6;
   --color-field: #c4c4ca;
-  --color-placeholder: #7a7a82;
+  --color-placeholder: #707078;
   --color-sand: #f6f6f7;
   --color-sand-2: #ececef;
   --color-link: #c2340f;
   --color-link-hover: #96270a;
   --color-tint: #fdeee8;
+  /* Surfaces: the page and cards (white), and the faint panel under a card. */
+  --color-paper: #ffffff;
+  --color-paper-2: #f9f9fa;
+  /* Floating panels (menus, suggestions, the Feedback panel) and the selected
+     option of a segmented control: white in light, a step lighter than the page in dark. */
+  --color-overlay: #ffffff;
+  --color-raised: #ffffff;
+  /* Edge of a raised option: none in light (the shadow does it), visible in dark. */
+  --color-raised-line: transparent;
+  /* Borders of tinted (tint) boxes, and of alert boxes. */
+  --color-tint-line: #e5b8ac;
+  --color-alert-line: #dc9786;
+  --color-alert-ink: #7a1e10;
+  /* Alert boxes' fill. Not --color-tint: embeds recolor that from the embedder's accent. */
+  --color-alert-tint: #fdeee8;
+  /* Status text. */
+  --color-danger: #a3201a;
+  --color-success: #1f6b3a;
+  --color-success-tint: #e8f4ec;
+  --color-warn: #8a4b00;
+  /* Dimmed backdrop behind dialogs. */
+  --color-scrim: #2b2b2e;
+}
+
+/*
+ * Dark mode follows the device setting. Every color above is a variable, so
+ * this one block re-colors the site. Embedded forms (html[data-embed]) stay
+ * light: they sit on other people's sites, styled by the embedder.
+ * Every text pair here passes WCAG AA (4.5:1) on paper, paper-2 and sand,
+ * and field borders reach 3:1 on all three.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) {
+    --color-ink: #ececef;
+    --color-body: #cdcdd3;
+    --color-muted: #a6a6ae;
+    --color-line: #34343a;
+    --color-field: #73737c;
+    --color-placeholder: #8e8e96;
+    --color-sand: #222226;
+    --color-sand-2: #2c2c31;
+    --color-link: #ff8257;
+    --color-link-hover: #ffa785;
+    --color-tint: #3a211a;
+    --color-paper: #17171a;
+    --color-paper-2: #1c1c20;
+    --color-overlay: #1c1c20;
+    --color-raised: #3a3a41;
+    --color-raised-line: #6a6a73;
+    --color-tint-line: #6e3a2b;
+    --color-alert-line: #8a4433;
+    --color-alert-ink: #ffb9a6;
+    --color-alert-tint: #3a211a;
+    --color-danger: #ff8f85;
+    --color-success: #7fd49b;
+    --color-success-tint: #17301f;
+    --color-warn: #f2b866;
+    --color-scrim: #000000;
+    /* The halo around the current step. */
+    --dio-ring: rgba(255, 95, 152, 0.3);
+  }
+}
+
+/* Native controls, scrollbars and form fields follow the theme. Embeds are always light. */
+:root:not([data-embed]) {
+  color-scheme: light dark;
+}
+:root[data-embed] {
+  color-scheme: light;
+}
+
+/* In dark, a translucent scrim barely dims an already dark page: dim dialogs' backdrops harder. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
 }
 
 @layer base {
   html,
   body {
-    @apply bg-white text-ink antialiased;
+    @apply bg-paper text-ink antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
@@ -43,12 +119,20 @@
   }
 }
 
-/* Signature Democracy.io vermilion-to-rose wordmark gradient (WCAG AA on white) */
+/* Signature Democracy.io vermilion-to-rose wordmark gradient. Its orange end is 4.2:1 on white:
+   fine for the logo and large text, not for small body text. */
 .text-grad {
   background: linear-gradient(90deg, #e2421a 0%, #d8215f 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* The wordmark gradient, lightened in dark mode so it stays readable on the dark page. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) .text-grad {
+    background-image: linear-gradient(90deg, #ff6f45 0%, #ff5f98 100%);
+  }
 }
 
 /* Iconic 4px top ribbon on form cards and composer sheets */
@@ -59,7 +143,7 @@
 /* The same rule as a card's own background, so it follows the card's rounded
    corners without overflow: hidden (which would clip popups like address suggestions). */
 .capitol-top {
-  background: var(--dio-bar, linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%)) top / 100% 4px no-repeat, #fff;
+  background: var(--dio-bar, linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%)) top / 100% 4px no-repeat, var(--color-paper);
   padding-top: 4px;
 }
 
@@ -91,7 +175,8 @@
   }
 }
 
-/* Accessible vermilion-to-rose gradient fill for primary CTAs & quote band (>= 5.5:1 with white) */
+/* Vermilion-to-rose gradient fill for primary CTAs and the quote band. White text on it is
+   4.8:1 at the orange end and more elsewhere: AA in both themes. */
 .capitol-fill {
   background: var(--dio-fill, linear-gradient(96deg, #d23c0e 0%, #d4175a 100%));
 }
@@ -155,7 +240,7 @@ details.capitol-faq > summary::-webkit-details-marker {
 @keyframes msg-done {
   from {
     box-shadow: 0 0 0 5px rgba(31, 107, 58, 0.3);
-    background-color: #f1f8f3;
+    background-color: var(--color-success-tint);
   }
 }
 .msg-done {

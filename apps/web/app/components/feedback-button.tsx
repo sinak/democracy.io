@@ -276,7 +276,7 @@ export function FeedbackButton() {
     : null;
 
   const field =
-    "w-full rounded-[8px] border bg-white px-3 text-base text-ink placeholder:text-placeholder read-only:bg-sand focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/15";
+    "w-full rounded-[8px] border bg-paper px-3 text-base text-ink placeholder:text-placeholder read-only:bg-sand focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/15";
 
   return (
     <div data-feedback-ui className="print:hidden">
@@ -291,8 +291,8 @@ export function FeedbackButton() {
           e.preventDefault();
           show();
         }}
-        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border pr-4 pl-3.5 text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(43,43,46,0.06),0_10px_24px_-12px_rgba(43,43,46,0.55)] transition-[color,background-color,border-color,opacity,translate] sm:right-4 sm:bottom-4 ${
-          problem ? "border-link bg-link !text-white hover:border-link-hover hover:bg-link-hover" : "border-link/45 bg-white !text-link hover:border-link hover:bg-tint"
+        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border pr-4 pl-3.5 text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(0,0,0,0.06),0_10px_24px_-12px_rgba(0,0,0,0.55)] transition-[color,background-color,border-color,opacity,translate] sm:right-4 sm:bottom-4 ${
+          problem ? "border-link bg-link !text-paper hover:border-link-hover hover:bg-link-hover" : "border-link/45 bg-paper !text-link hover:border-link hover:bg-tint"
         } ${typingElsewhere ? "pointer-events-none translate-y-2 opacity-0" : ""}`}
       >
         <BubbleIcon className="h-4 w-4 flex-none" />
@@ -320,7 +320,7 @@ export function FeedbackButton() {
           if (e.target === dialog.current && pressedOutside.current) dialog.current.close();
           pressedOutside.current = false;
         }}
-        className="fixed inset-x-0 top-auto bottom-0 z-[61] m-0 hidden max-h-[92dvh] open:flex w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-line p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(43,43,46,0.35)] backdrop:bg-ink/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(43,43,46,0.05),0_22px_48px_-20px_rgba(43,43,46,0.45)] sm:backdrop:bg-ink/10 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
+        className="fixed inset-x-0 top-auto bottom-0 z-[61] m-0 hidden max-h-[92dvh] open:flex w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-line bg-overlay p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(0,0,0,0.4)] backdrop:bg-scrim/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(0,0,0,0.05),0_22px_48px_-20px_rgba(0,0,0,0.5)] sm:backdrop:bg-scrim/15 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
       >
         <div aria-hidden="true" className="capitol-bar h-1 flex-none" />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(20px,env(safe-area-inset-bottom))]">
@@ -356,7 +356,7 @@ export function FeedbackButton() {
                   <label
                     key={k.value}
                     className={`flex min-h-11 flex-[1_1_auto] cursor-pointer items-center justify-center rounded-[7px] px-2.5 text-center text-[14px] leading-tight font-semibold has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
-                      kind === k.value ? "bg-tint text-link-hover forced-colors:outline-2 forced-colors:outline-[Highlight]" : "text-body hover:bg-sand"
+                      kind === k.value ? "bg-tint text-link-hover ring-1 ring-inset ring-tint-line forced-colors:outline-2 forced-colors:outline-[Highlight]" : "text-body hover:bg-sand"
                     }`}
                   >
                     <input type="radio" name="kind" value={k.value} checked={kind === k.value} onChange={() => setKind(k.value)} className="sr-only" />
@@ -433,7 +433,7 @@ export function FeedbackButton() {
                   disabled={sending}
                   onChange={(e) => setInclude(e.target.checked)}
                   aria-describedby={`${id}-include-note`}
-                  className="mt-px h-5 w-5 flex-none accent-[#C2340F]"
+                  className="mt-px h-5 w-5 flex-none accent-link"
                 />
                 Include technical details
               </label>

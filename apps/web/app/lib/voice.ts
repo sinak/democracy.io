@@ -122,7 +122,7 @@ export class Segmenter {
   constructor(opts: SegmenterOptions = {}) {
     const ms = (n: number) => Math.round((n / 1000) * TARGET_RATE);
     this.pause = ms(opts.pauseMs ?? 700);
-    this.softMax = ms(opts.softMaxMs ?? 12_000);
+    this.softMax = ms(opts.softMaxMs ?? 10_000);
     this.max = ms(opts.maxSegmentMs ?? 20_000);
     this.minSpeech = ms(opts.minSpeechMs ?? 250);
     this.preRoll = ms(opts.preRollMs ?? 300);
@@ -223,11 +223,155 @@ export function cleanTranscript(text: string): string {
   return t;
 }
 
-/** Joins a new phrase onto the notes, with a space or a new sentence as needed. */
-export function appendPhrase(notes: string, phrase: string): string {
+/**
+ * Joins a new phrase onto the notes, with a space. When the speech model starts the
+ * phrase in lower case, it heard the sentence carry on, so a period it put at the end
+ * of the last phrase (it ends every phrase with one) is dropped. Only `joined` phrases
+ * (the next phrase of the same recording) may touch the text before them: a period the
+ * person typed themselves is never removed.
+ */
+export function appendPhrase(notes: string, phrase: string, joined = true): string {
   if (!phrase) return notes;
-  if (!notes.trim()) return phrase;
+  if (!notes) return phrase;
+  // Typed blank lines or indentation stay.
+  if (!notes.trim()) return notes + phrase;
+  if (joined && /^[a-z]/.test(phrase)) notes = notes.replace(/(\w\w)\.([ \t]*)$/, "$1$2");
   return /\s$/.test(notes) ? notes + phrase : `${notes} ${phrase}`;
+}
+
+/** The text a run of phrases from one recording put in the box (see appendPhrase). */
+export function draftOf(phrases: string[]): string {
+  return phrases.reduce((acc, p) => appendPhrase(acc, p), "");
+}
+
+/** A word reduced to its letters and digits, for lining two transcripts up. */
+const bare = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Words with their punctuation. A lone dash or "..." stays a token, so no match can reach across it. */
+const tokens = (t: string) => t.split(/\s+/).filter(Boolean);
+
+/** Where `needle` occurs in `hay` at or after `from`, if exactly once there. */
+function findOnce(hay: string[], needle: string[], from = 0): number {
+  let found = -1;
+  for (let i = from; i + needle.length <= hay.length; i++) {
+    if (needle.every((w, j) => hay[i + j] === w)) {
+      if (found >= 0) return -1;
+      found = i;
+    }
+  }
+  return found;
+}
+
+/** The speech model's closing period or "..." on a phrase (not "?", "!" or the dot of "U.S."). */
+const CLOSING_STOP = /(\w\w)(?:\.\.\.|\u2026|\.)[ \t]*$/;
+
+/**
+ * Fixes the seams between phrases. Each phrase is transcribed on its own (so words
+ * appear quickly), which makes the speech model end each one with a period, even
+ * mid-sentence. `whole` is the same stretch of audio transcribed in one go, which
+ * often punctuates the seams properly. The person's words are never changed: only the
+ * punctuation and capital letter at each seam are taken from `whole`, and only where
+ * the words on both sides of the seam match it exactly, once. Anything unclear keeps
+ * the seam as appendPhrase joined it, which is the text already in the box.
+ */
+export function fixSeams(phrases: string[], whole: string): string {
+  const parts = phrases.filter((p) => p.trim());
+  const draft = draftOf(parts);
+  // Sometimes the whole recording comes back unpunctuated ("i pay 400 a month"): no use.
+  const w = whole.trim();
+  if (!/^["'(]?[A-Z0-9]/.test(w) || !/[.?!]/.test(w) || /(^|\s)i(\s|'|$)/.test(w)) return draft;
+  const hay = tokens(w);
+  const bareHay = hay.map(bare);
+  const bareDraft = tokens(draft).map(bare);
+  let out = parts[0] ?? "";
+  let after = 0;
+  for (let k = 1; k < parts.length; k++) {
+    const next = parts[k];
+    // Two words either side of the seam, or fewer if the whole version heard a word differently.
+    // The words must occur once in each version, in order, so two seams can't share a match.
+    let left: string[] = [];
+    let at = -1;
+    for (const [l, r] of [[2, 2], [1, 2], [2, 1], [1, 1]]) {
+      left = tokens(out).slice(-l);
+      const right = tokens(next).slice(0, r);
+      if (left.length < l || right.length < r) continue;
+      const needle = [...left, ...right].map(bare);
+      if (needle.some((x) => !x) || findOnce(bareDraft, needle) < 0) continue;
+      at = findOnce(bareHay, needle, after);
+      if (at >= 0) break;
+    }
+    if (at < 0) {
+      out = appendPhrase(out, next);
+      continue;
+    }
+    after = at + left.length;
+    const end = hay[at + left.length - 1];
+    const first = hay[at + left.length];
+    const body = out.replace(/[ \t]+$/, "");
+    if (/[.?!]["')\]]*$/.test(end) && !/\.\.\.$|\u2026$/.test(end)) {
+      // A sentence ends here in the whole version too: keep the stop, with a capital after it
+      // if the whole version has one ("iPhones" keeps its small i).
+      if (/[.?!]["')\]]*$/.test(body)) {
+        const cap = /^[A-Z]/.test(first) && /^[a-z]/.test(next);
+        out = `${body} ${cap ? next[0].toUpperCase() + next.slice(1) : next}`;
+      } else out = appendPhrase(out, next);
+      continue;
+    }
+    // Only a plain word or a comma in the whole version means "carry on". A colon, dash or
+    // "..." there is left as it was.
+    const comma = /,$/.test(end);
+    if (!comma && !/[a-z0-9']$/i.test(end)) {
+      out = appendPhrase(out, next);
+      continue;
+    }
+    const joined = body.replace(CLOSING_STOP, "$1");
+    if (joined === body) {
+      out = appendPhrase(out, next);
+      continue;
+    }
+    // "For" -> "for" when the whole version has it lower case. "I" and names keep their capital there.
+    const lower = /^[a-z]/.test(first) && /^(?:A(?=[\s,]|$)|[A-Z][a-z])/.test(next);
+    out = `${joined}${comma ? "," : ""} ${lower ? next[0].toLowerCase() + next.slice(1) : next}`;
+  }
+  return out;
+}
+
+/**
+ * Where a cursor at `offset` in `prev` belongs in `next`, when dictation changed only
+ * punctuation, capitals and spaces in `prev` (and maybe added words at the end).
+ * Letters and digits survive one for one and in order, so the cursor is placed after
+ * the same number of them, then as far into the following gap as it was.
+ */
+export function mapCaret(prev: string, next: string, offset: number): number {
+  const word = /[\p{L}\p{N}]/u;
+  let count = 0;
+  let lastWord = -1;
+  for (let i = 0; i < offset && i < prev.length; i++) {
+    if (word.test(prev[i])) {
+      count++;
+      lastWord = i;
+    }
+  }
+  const extra = Math.min(offset, prev.length) - (lastWord + 1);
+  let at = 0;
+  for (let seen = 0; at < next.length && seen < count; at++) if (word.test(next[at])) seen++;
+  let gap = 0;
+  while (at + gap < next.length && !word.test(next[at + gap])) gap++;
+  return at + Math.min(extra, gap);
+}
+
+/**
+ * Swaps the draft a recording just put at the end of the notes for its tidied version.
+ * Only when the notes still end with exactly that draft (at a word boundary): if the
+ * person has typed or edited meanwhile, their text is kept as it is.
+ */
+export function replaceDraft(notes: string, draft: string, tidy: string): string {
+  if (!draft || draft === tidy) return notes;
+  const body = notes.replace(/\s+$/, "");
+  const tail = notes.slice(body.length);
+  if (!body.endsWith(draft)) return notes;
+  const at = body.length - draft.length;
+  if (at > 0 && !/\s/.test(body[at - 1])) return notes;
+  return body.slice(0, at) + tidy + tail;
 }
 
 /** What to tell the person when the browser won't give us the microphone. */

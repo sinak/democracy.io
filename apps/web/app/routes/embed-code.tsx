@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Form, Link } from "react-router";
 import { legislatorPath } from "@dio/core";
 import type { Route } from "./+types/embed-code";
 import { Breadcrumbs, Page, SITE_URL, SiteHeader, buttonOutline, inputClass, labelClass } from "~/components/site";
+import { CopyCode } from "~/components/copy-code";
 import { env, siteUrl } from "~/lib/config.server";
 import { getCampaignBySlug, isJoinable } from "~/lib/campaigns.server";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -11,6 +12,8 @@ import { recipientName } from "~/lib/flow.server";
 import {
   DEFAULT_EMBED,
   accentColors,
+  campaignEmbedTitle,
+  embedSnippet,
   embedStartHref,
   startFromLink,
   type EmbedBackground,
@@ -84,7 +87,7 @@ function startOf(t: Target): EmbedStart {
 
 function titleFor(t: Target): string {
   return t.kind === "campaign"
-    ? `${t.title}: write to Congress (Democracy.io)`
+    ? campaignEmbedTitle(t.title)
     : t.kind === "legislator"
       ? `Write to ${t.name} (Democracy.io)`
       : t.kind === "topic"
@@ -92,8 +95,6 @@ function titleFor(t: Target): string {
         : "Write to Congress (Democracy.io)";
 }
 
-const escapeAttr = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
 
 export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [accentOn, setAccentOn] = useState(false);
@@ -102,16 +103,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [bg, setBg] = useState<EmbedBackground>("white");
   const [compact, setCompact] = useState(false);
   const [phone, setPhone] = useState(false);
-  const [copied, setCopied] = useState<"" | "yes" | "manual">("");
   const [darkHost, setDarkHost] = useState(false);
-  const codeRef = useRef<HTMLTextAreaElement>(null);
 
   const options: EmbedOptions = { ...DEFAULT_EMBED, accent: accentOn && /^[0-9a-f]{6}$/i.test(accent) ? accent.toLowerCase() : null, font, bg, compact };
   const path = embedStartHref(options, startOf(d.target));
-  const snippet =
-    `<iframe src="${escapeAttr(d.site + path)}" title="${escapeAttr(titleFor(d.target))}" ` +
-    `style="width:100%;max-width:680px;height:${compact ? 560 : 720}px;border:0;color-scheme:light" allow="microphone; clipboard-write; web-share" loading="lazy"></iframe>\n` +
-    `<script src="${escapeAttr(d.site)}/embed.js" async></script>`;
+  const snippet = embedSnippet(d.site, options, startOf(d.target), titleFor(d.target));
   const colors = options.accent ? accentColors(options.accent) : null;
 
   // Typing a color reloads the preview only once you pause.
@@ -141,8 +137,16 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <h2 id="what-h" className="font-display text-[22px] font-semibold">1. What the form is for</h2>
               {targetLabel ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px]">
-                  <span className="min-w-0 font-medium text-ink">{targetLabel}</span>
-                  <Link to="/embed-code" className="inline-flex min-h-[44px] items-center text-[15px]" preventScrollReset>
+                  <span className="min-w-0 font-medium text-ink">
+                    {d.target.kind === "campaign" ? (
+                      <>
+                        Campaign: <Link to={`/c/${d.target.slug}`}>{d.target.title}</Link>
+                      </>
+                    ) : (
+                      targetLabel
+                    )}
+                  </span>
+                  <Link to="/embed-code" className="inline-flex min-h-[44px] items-center text-[15px] underline" preventScrollReset>
                     Use a general form instead
                   </Link>
                 </div>
@@ -150,7 +154,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 <p className="text-[15px] text-body">A general form: people write their own message about anything.</p>
               )}
               {d.target.kind === "campaign" && !d.target.joinable && (
-                <p role="status" className="rounded-[6px] border border-[#DC9786] bg-tint px-3.5 py-2.5 text-[15px] text-[#7A1E10]">
+                <p role="status" className="rounded-[6px] border border-alert-line bg-alert-tint px-3.5 py-2.5 text-[15px] text-alert-ink">
                   This campaign isn't taking letters right now, so the form will say so.
                 </p>
               )}
@@ -181,7 +185,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   </button>
                 </div>
                 {d.linkError && (
-                  <p id="link-error" role="alert" className="text-[14.5px] text-[#A3201A]">
+                  <p id="link-error" role="alert" className="text-[14.5px] text-danger">
                     {d.linkError}
                   </p>
                 )}
@@ -193,11 +197,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-1 text-[15px] font-semibold text-ink">Button and link color</legend>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                  <input type="radio" name="accentOn" checked={!accentOn} onChange={() => setAccentOn(false)} className="size-4 accent-[#D23C0E]" />
+                  <input type="radio" name="accentOn" checked={!accentOn} onChange={() => setAccentOn(false)} className="size-4 accent-link" />
                   Democracy.io's red gradient
                 </label>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                  <input type="radio" name="accentOn" checked={accentOn} onChange={() => setAccentOn(true)} className="size-4 accent-[#D23C0E]" />
+                  <input type="radio" name="accentOn" checked={accentOn} onChange={() => setAccentOn(true)} className="size-4 accent-link" />
                   Your color
                 </label>
                 {accentOn && (
@@ -207,7 +211,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                       aria-label="Pick a color"
                       value={`#${/^[0-9a-f]{6}$/i.test(accent) ? accent : "1a5fb4"}`}
                       onChange={(e) => setAccent(e.target.value.slice(1))}
-                      className="h-11 w-14 cursor-pointer rounded-[6px] border border-field bg-white p-1"
+                      className="h-11 w-14 cursor-pointer rounded-[6px] border border-field bg-paper p-1"
                     />
                     <label className="flex items-center gap-1.5 text-[15px] text-muted">
                       <span aria-hidden="true">#</span>
@@ -253,7 +257,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 </select>
               </label>
               <label className="flex min-h-[40px] cursor-pointer items-start gap-2.5 text-[15px] leading-snug">
-                <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[#D23C0E]" />
+                <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-link" />
                 <span>
                   <span className="font-semibold text-ink">Compact</span>
                   <span className="block text-muted">Smaller heading, no intro text or progress steps. Good for sidebars.</span>
@@ -264,40 +268,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
             <section aria-labelledby="code-h" className="flex flex-col gap-3">
               <h2 id="code-h" className="font-display text-[22px] font-semibold">3. Copy the code</h2>
               <p className="text-[15px] text-body">Paste it into your page's HTML where the form should go. The script sizes the form to fit as people write.</p>
-              <textarea
-                ref={codeRef}
-                readOnly
-                value={snippet}
-                rows={9}
-                aria-label="Embed code"
-                onFocus={(e) => e.currentTarget.select()}
-                className={`${inputClass} font-mono text-[13px] leading-relaxed break-all`}
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  className={buttonOutline}
-                  onClick={() => {
-                    const done = (how: "yes" | "manual") => {
-                      setCopied(how);
-                      if (how === "manual") {
-                        codeRef.current?.focus();
-                        codeRef.current?.select();
-                      } else setTimeout(() => setCopied(""), 2000);
-                    };
-                    if (!navigator.clipboard) return done("manual");
-                    navigator.clipboard.writeText(snippet).then(
-                      () => done("yes"),
-                      () => done("manual"),
-                    );
-                  }}
-                >
-                  {copied === "yes" ? "Copied" : "Copy code"}
-                </button>
-                <span className="text-[14px] text-muted" aria-live="polite">
-                  {copied === "yes" ? <span className="sr-only">Embed code copied to clipboard</span> : copied === "manual" ? "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac)." : ""}
-                </span>
-              </div>
+              <CopyCode code={snippet} label="Embed code" rows={9} />
               <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-4 text-[14.5px] leading-relaxed text-body">
                 <p>
                   <strong className="font-semibold text-ink">Please keep the "Powered by Democracy.io" line</strong> visible under the form. It tells your
@@ -324,7 +295,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   <label
                     key={o.label}
                     className={`flex min-h-[40px] cursor-pointer items-center rounded-[4px] px-3.5 text-[14.5px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
-                      phone === o.v ? "bg-white font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
+                      phone === o.v ? "bg-raised font-semibold text-ink shadow-xs ring-1 ring-inset ring-raised-line" : "font-medium text-muted hover:text-ink"
                     }`}
                   >
                     <input type="radio" name="previewWidth" className="sr-only" checked={phone === o.v} onChange={() => setPhone(o.v)} />
@@ -338,7 +309,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
             </p>
             {bg === "transparent" && (
               <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                <input type="checkbox" checked={darkHost} onChange={(e) => setDarkHost(e.target.checked)} className="size-4 accent-[#D23C0E]" />
+                <input type="checkbox" checked={darkHost} onChange={(e) => setDarkHost(e.target.checked)} className="size-4 accent-link" />
                 Show it on a dark page
               </label>
             )}

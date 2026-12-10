@@ -4,6 +4,13 @@ Other sites can put the write-to-Congress flow on their own pages. Embedders get
 their code from `/embed-code`; the terms (`/terms#embedding`) ask them to keep the
 "Powered by Democracy.io" line visible.
 
+Campaign organizers get the code on their own campaign page: right after
+publishing (the "Your campaign is live" box) and in a "Put this campaign on your
+website" section at the bottom of the page (`#embed`, organizer only, linked from
+the organizer bar, the edit page and the account's campaign list). It shows the
+default snippet (`embedSnippet` in `app/lib/embed.ts`, shared with `/embed-code`)
+and links to the builder for colors and fonts.
+
 ## How it works
 
 - `/embed` is the first step: an address form, about anything, one campaign

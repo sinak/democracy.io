@@ -10,6 +10,7 @@ import {
   formValuesFrom,
   getCampaignBySlug,
   inputToFormValues,
+  isJoinable,
   issueOptions,
   parseCampaignForm,
   setStatus,
@@ -37,6 +38,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return {
     slug: c.slug,
     status: c.status,
+    embeddable: isJoinable(c),
     values: formValuesFrom(c, v),
     original: v ? { subject: v.subject, letter: v.letter_text } : null,
     version: v ? { number: v.version_number } : null,
@@ -82,8 +84,14 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
             <h1 className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">Edit campaign</h1>
             <p className="mt-2 text-[15px] text-muted">
               Status: {d.status} · <Link to={`/c/${d.slug}`}>View page</Link>
+              {d.embeddable && (
+                <>
+                  {" · "}
+                  <Link to={`/c/${d.slug}#embed`}>Embed on your site</Link>
+                </>
+              )}
             </p>
-            {d.saved && <p role="status" className="mt-2 text-sm font-medium text-[#1F6B3A]">Draft saved.</p>}
+            {d.saved && <p role="status" className="mt-2 text-sm font-medium text-success">Draft saved.</p>}
           </div>
           {d.status === "published" && (
             <Form method="post">

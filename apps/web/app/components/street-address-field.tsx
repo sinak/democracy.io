@@ -4,7 +4,7 @@
 // doesn't have to guess between towns that share a ZIP. Without JavaScript, or if
 // suggestions are off or fail, it is a plain text field, and the browser's own
 // address autofill keeps working.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ZIP_PATTERN, type AddressSuggestion } from "~/lib/constants";
 
 // Long enough to skip lookups between keystrokes of a typist, short enough to feel live.
@@ -421,9 +421,6 @@ export function StreetAddressField({
             </li>
           ))}
         </ul>
-        <p className="border-t border-line bg-paper-2 px-3.5 py-1.5 text-right text-[12px] text-muted" aria-hidden="true">
-          Suggestions by HERE
-        </p>
       </div>
       <p className="sr-only" role="status" aria-live="polite">
         {status}
@@ -432,7 +429,18 @@ export function StreetAddressField({
   );
 }
 
-/** The ZIP field that goes under StreetAddressField. No unit field: every unit at
+/** Street and ZIP on one row when the form has room (street wide, ZIP narrow), and
+ * stacked when it doesn't, as on phones. It wraps on the space the form actually has,
+ * so a narrow sidebar or embed stacks too, without a viewport breakpoint. */
+export function AddressRow({ children, gapY = "gap-y-3.5" }: { children: ReactNode; gapY?: string }) {
+  return (
+    <div className={`flex flex-wrap items-start gap-x-3 ${gapY} [&>*:first-child]:min-w-[min(100%,16rem)] [&>*:first-child]:flex-[1_1_16rem]`}>
+      {children}
+    </div>
+  );
+}
+
+/** The ZIP field that goes beside (or under) StreetAddressField. No unit field: every unit at
  * an address is in the same district, and Smarty finds the rest from street + ZIP. */
 export function ZipField({
   labelClassName,
@@ -446,7 +454,7 @@ export function ZipField({
   placeholder?: string;
 }) {
   return (
-    <label className={`${labelClassName} max-w-[11rem]`}>
+    <label className={`${labelClassName} w-[8rem] flex-none`}>
       ZIP
       <input
         name="zip"

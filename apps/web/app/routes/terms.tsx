@@ -6,7 +6,7 @@ export function meta() {
 
 export default function Terms() {
   return (
-    <ProsePage title="Terms of use" updated="December 9, 2026">
+    <ProsePage title="Terms of use" updated="December 10, 2026">
       <p>Democracy.io is a free, nonpartisan tool for writing to the U.S. Congress. By using it you agree to these terms.</p>
       <h2>Use it honestly</h2>
       <ul>
@@ -30,6 +30,11 @@ export default function Terms() {
         <li>Don't suggest that a message comes from your organization or that we endorse you. Messages go out in each sender's own name.</li>
       </ul>
       <p>We may stop serving embeds on sites that don't follow these terms.</p>
+      <h2>Address suggestions</h2>
+      <p>
+        Street address suggestions are provided by HERE Technologies, whose data comes with{" "}
+        <a href="https://legal.here.com/terms/general-content-supplier-terms-and-notices">its own supplier terms and notices</a>.
+      </p>
       <h2>No guarantees</h2>
       <p>We deliver messages to each office's contact form, but offices sometimes change or break their forms, and we can't guarantee a response. The service is provided as is.</p>
       <h2>Changes</h2>

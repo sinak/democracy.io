@@ -3,7 +3,7 @@ import { Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/embed";
 import { ErrorList, Steps, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
-import { StreetAddressField, ZipField } from "~/components/street-address-field";
+import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env } from "~/lib/config.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
@@ -174,10 +174,10 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                   </div>
                 )}
                 </div>
-                <div className={compact ? "flex flex-wrap items-start gap-3 [&>*:first-child]:min-w-[min(100%,15rem)] [&>*:first-child]:flex-[1_1_15rem]" : "flex flex-col gap-3.5"}>
+                <AddressRow gapY={compact ? "gap-y-3" : "gap-y-3.5"}>
                   <StreetAddressField id="street" className={labelClass} inputClassName={inputClass} placeholder="1600 Pennsylvania Ave" defaultValue={values?.street} />
                   <ZipField labelClassName={labelClass} inputClassName={inputClass} defaultZip={values?.zip} placeholder="20500" />
-                </div>
+                </AddressRow>
                 <button type="submit" className={buttonPrimary + " w-full"} disabled={busy}>
                   {busy ? "Finding your legislators…" : d.kind === "campaign" ? "Continue" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
                 </button>

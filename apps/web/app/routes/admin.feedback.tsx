@@ -114,7 +114,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
             </p>
           )}
           {actionData && "ok" in actionData && <p role="status" className="mt-4 rounded-lg bg-tint px-4 py-3 text-ink">{actionData.ok}</p>}
-          {actionData && "error" in actionData && <p role="alert" className="mt-4 rounded-lg bg-tint px-4 py-3 text-alert-ink">{actionData.error}</p>}
+          {actionData && "error" in actionData && <p role="alert" className="mt-4 rounded-lg bg-alert-tint px-4 py-3 text-alert-ink">{actionData.error}</p>}
         </div>
 
         <section aria-labelledby="forms-h">

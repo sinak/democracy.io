@@ -473,7 +473,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         aria-checked={mode === m}
                         onClick={() => setMode(m)}
                         className={`min-h-[44px] flex-1 cursor-pointer rounded-[4px] border-0 px-3 py-2 text-[15px] transition-colors ${
-                          mode === m ? "bg-paper font-semibold text-ink shadow-xs" : "bg-transparent font-medium text-muted hover:text-ink"
+                          mode === m ? "bg-raised font-semibold text-ink shadow-xs" : "bg-transparent font-medium text-muted hover:text-ink"
                         }`}
                       >
                         {m === "as-written" ? "Send as written" : "Make it my own"}
@@ -527,7 +527,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   aria-invalid={over || undefined}
                   className={`${inputClass} mt-1 leading-relaxed ${editable ? "" : "bg-sand"}`}
                 />
-                <span role="status" className={`text-[14px] font-medium text-[#186032] ${note && editable ? "" : "sr-only"}`}>
+                <span role="status" className={`text-[14px] font-medium text-success ${note && editable ? "" : "sr-only"}`}>
                   {editable && note === "added" && <>Writing help added this to your message. Read it through and edit anything.</>}
                   {editable && note === "edits" && (
                     <>

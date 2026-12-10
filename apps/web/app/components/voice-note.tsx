@@ -527,7 +527,7 @@ export function VoiceNote({
       const el = meter.current;
       if (el) {
         el.style.transform = `scaleX(${meterFill(s.level)})`;
-        el.style.backgroundColor = s.speaking ? "var(--color-success)" : "#9A9AA2";
+        el.style.backgroundColor = s.speaking ? "var(--color-success)" : "var(--color-placeholder)";
       }
       s.raf = requestAnimationFrame(draw);
     };
@@ -720,11 +720,11 @@ export function VoiceNote({
         {phase === "recording" && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px] border border-line bg-sand px-3 py-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-danger">
-              <span className="size-2 animate-pulse rounded-full bg-[#C8340F]" aria-hidden="true" />
+              <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden="true" />
               Recording <span className="tabular-nums">{clock(elapsed)}</span>
             </span>
             <span className="h-2 w-24 overflow-hidden rounded-full bg-sand-2" aria-hidden="true" title="Turns green when we hear your voice">
-              <span ref={meter} className="block h-full w-full origin-left rounded-full transition-transform duration-75" style={{ transform: "scaleX(0)", backgroundColor: "#9A9AA2" }} />
+              <span ref={meter} className="block h-full w-full origin-left rounded-full transition-transform duration-75" style={{ transform: "scaleX(0)", backgroundColor: "var(--color-placeholder)" }} />
             </span>
             <span className="text-muted" role="status">
               {switching

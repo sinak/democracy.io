@@ -137,7 +137,7 @@ export function CampaignForm({
           <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>
           <label className="flex flex-wrap items-center gap-2.5 text-[15px]">
             Goal (people who write)
-            <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field px-2.5 py-2" />
+            <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field bg-paper px-2.5 py-2 text-ink placeholder:text-placeholder focus:border-ink" />
           </label>
           <label className="flex items-center gap-2.5 text-[15px]">
             <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-link" />
@@ -175,7 +175,7 @@ export function CampaignForm({
           <div className="flex h-40 items-end bg-[#2b2b2e] p-[18px]">
             <span className="font-display text-2xl leading-tight font-bold text-white">{title || "Your campaign title"}</span>
           </div>
-          <div className="flex flex-col gap-1.5 p-4">
+          <div className="flex flex-col gap-1.5 bg-paper-2 p-4">
             <span className="text-[13px] text-muted">democracy.io/c/…</span>
             <span className="text-[15px] font-semibold">Write to your legislators: {title || "your campaign"}</span>
           </div>

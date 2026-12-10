@@ -150,7 +150,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 <p className="text-[15px] text-body">A general form: people write their own message about anything.</p>
               )}
               {d.target.kind === "campaign" && !d.target.joinable && (
-                <p role="status" className="rounded-[6px] border border-alert-line bg-tint px-3.5 py-2.5 text-[15px] text-alert-ink">
+                <p role="status" className="rounded-[6px] border border-alert-line bg-alert-tint px-3.5 py-2.5 text-[15px] text-alert-ink">
                   This campaign isn't taking letters right now, so the form will say so.
                 </p>
               )}
@@ -324,7 +324,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   <label
                     key={o.label}
                     className={`flex min-h-[40px] cursor-pointer items-center rounded-[4px] px-3.5 text-[14.5px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
-                      phone === o.v ? "bg-paper font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
+                      phone === o.v ? "bg-raised font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
                     }`}
                   >
                     <input type="radio" name="previewWidth" className="sr-only" checked={phone === o.v} onChange={() => setPhone(o.v)} />

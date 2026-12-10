@@ -134,6 +134,8 @@ export function frameHeaders(url: URL): Record<string, string> {
 // ---- Colors -------------------------------------------------------------
 
 const INK = "2b2b2e";
+/** The darkest light surface an embed puts text on (--color-sand). */
+const SAND = "f6f6f7";
 
 function rgb(hex: string): [number, number, number] {
   return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
@@ -157,10 +159,10 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** The color, darkened in small steps until it reaches `ratio` against white. */
-export function darkenFor(h: string, ratio = 4.5): string {
+/** The color, darkened in small steps until it reaches `ratio` against `bg` (white by default). */
+export function darkenFor(h: string, ratio = 4.5, bg = "ffffff"): string {
   let c = rgb(h);
-  for (let i = 0; i < 40 && contrast(hex(c), "ffffff") < ratio; i++) c = c.map((v) => v * 0.93) as [number, number, number];
+  for (let i = 0; i < 40 && contrast(hex(c), bg) < ratio; i++) c = c.map((v) => v * 0.93) as [number, number, number];
   return hex(c);
 }
 
@@ -191,7 +193,8 @@ export function accentColors(accent: string): AccentColors {
     else fill = darkenFor(accent);
   }
   const fillHover = onFill === INK ? mix(fill, "ffffff", 0.3) : mix(fill, "000000", 0.15);
-  const link = darkenFor(accent);
+  // Links also sit on the light gray (sand) panels, so check them against that, not just white.
+  const link = darkenFor(accent, 4.5, SAND);
   return { fill, fillHover, onFill, link, linkHover: mix(link, "000000", 0.2) };
 }
 

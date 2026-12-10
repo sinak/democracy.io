@@ -86,7 +86,7 @@ export function TrendChart({
                 onClick={() => pick(r)}
                 className={
                   "min-h-[36px] rounded-full px-3.5 font-medium transition-colors " +
-                  (range === r ? "bg-paper text-ink shadow-[0_1px_3px_rgba(43,43,46,0.14)]" : "text-muted hover:text-ink")
+                  (range === r ? "bg-raised text-ink shadow-[0_1px_3px_rgba(0,0,0,0.14)]" : "text-muted hover:text-ink")
                 }
               >
                 {r === "year" ? "Past year" : "All time"}
@@ -228,7 +228,7 @@ export function Sparkline({ values }: { values: Array<number | null> }) {
         if (v === null) return null;
         const bh = Math.max(2, (v / max) * h);
         return (
-          <rect key={i} x={i * (w + gap)} y={h - bh} width={w} height={bh} rx={1.5} className={i >= values.length - 4 ? "fill-link" : "fill-[#8e8e96]"} />
+          <rect key={i} x={i * (w + gap)} y={h - bh} width={w} height={bh} rx={1.5} className={i >= values.length - 4 ? "fill-link" : "fill-placeholder"} />
         );
       })}
     </svg>

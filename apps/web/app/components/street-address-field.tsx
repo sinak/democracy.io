@@ -396,7 +396,7 @@ export function StreetAddressField({
         hidden={!expanded}
         // Keep focus in the field while using the list (or its scrollbar).
         onMouseDown={(e) => e.preventDefault()}
-        className="absolute top-full right-0 left-0 z-30 mt-1 overflow-hidden rounded-[6px] border border-field bg-paper font-normal shadow-[0_14px_34px_-12px_rgba(43,43,46,0.28)]"
+        className="absolute top-full right-0 left-0 z-30 mt-1 overflow-hidden rounded-[6px] border border-field bg-overlay font-normal shadow-[0_14px_34px_-12px_rgba(0,0,0,0.3)]"
       >
         <ul ref={listRef} id={listId} role="listbox" aria-label="Address suggestions" className="max-h-[330px] overflow-y-auto overscroll-contain py-1">
           {items.map((s, i) => (

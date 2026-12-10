@@ -74,7 +74,7 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
               </svg>
               <span className="sr-only">Menu</span>
             </summary>
-            <nav aria-label="Main" className="absolute top-full left-0 z-20 mt-1 flex w-[240px] flex-col rounded-[8px] border border-line bg-paper p-2 text-[16px] font-medium shadow-[0_14px_34px_-16px_rgba(43,43,46,0.3)]">
+            <nav aria-label="Main" className="absolute top-full left-0 z-20 mt-1 flex w-[240px] flex-col rounded-[8px] border border-line bg-overlay p-2 text-[16px] font-medium shadow-[0_14px_34px_-16px_rgba(0,0,0,0.35)]">
               <Link to="/campaigns" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Campaigns</Link>
               <Link to="/topics" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Topics</Link>
               <Link to="/legislators" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Find your legislators</Link>
@@ -250,7 +250,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
 export function ErrorList({ errors }: { errors?: string[] | null }) {
   if (!errors?.length) return null;
   return (
-    <div role="alert" className="rounded-[6px] border border-alert-line bg-tint p-4 text-[15px] text-alert-ink">
+    <div role="alert" className="rounded-[6px] border border-alert-line bg-alert-tint p-4 text-[15px] text-alert-ink">
       {errors.length === 1 ? (
         <p>{errors[0]}</p>
       ) : (

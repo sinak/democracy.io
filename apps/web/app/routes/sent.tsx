@@ -176,7 +176,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                     loaderData.retry === o.id && <ErrorList errors={["That wasn't quite right. Here's a new image to try."]} />
                   )}
                   {o.captchaUrl && (
-                    <img key={o.captchaUrl} src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line" />
+                    <img key={o.captchaUrl} src={o.captchaUrl} alt="CAPTCHA image from the office's website. Type the characters it shows." className="max-w-[300px] rounded border border-line bg-white p-1 text-[#2b2b2e]" />
                   )}
                   <div className="flex flex-wrap gap-2">
                     <label className="sr-only" htmlFor={`ans-${o.id}`}>Characters in the image</label>

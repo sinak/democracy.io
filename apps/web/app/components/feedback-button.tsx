@@ -291,7 +291,7 @@ export function FeedbackButton() {
           e.preventDefault();
           show();
         }}
-        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border pr-4 pl-3.5 text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(43,43,46,0.06),0_10px_24px_-12px_rgba(43,43,46,0.55)] transition-[color,background-color,border-color,opacity,translate] sm:right-4 sm:bottom-4 ${
+        className={`fixed right-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[60] inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border pr-4 pl-3.5 text-[14px] font-semibold no-underline shadow-[0_1px_0_rgba(0,0,0,0.06),0_10px_24px_-12px_rgba(0,0,0,0.55)] transition-[color,background-color,border-color,opacity,translate] sm:right-4 sm:bottom-4 ${
           problem ? "border-link bg-link !text-paper hover:border-link-hover hover:bg-link-hover" : "border-link/45 bg-paper !text-link hover:border-link hover:bg-tint"
         } ${typingElsewhere ? "pointer-events-none translate-y-2 opacity-0" : ""}`}
       >
@@ -320,7 +320,7 @@ export function FeedbackButton() {
           if (e.target === dialog.current && pressedOutside.current) dialog.current.close();
           pressedOutside.current = false;
         }}
-        className="fixed inset-x-0 top-auto bottom-0 z-[61] m-0 hidden max-h-[92dvh] open:flex w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-line p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(43,43,46,0.35)] backdrop:bg-scrim/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(43,43,46,0.05),0_22px_48px_-20px_rgba(43,43,46,0.45)] sm:backdrop:bg-scrim/10 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
+        className="fixed inset-x-0 top-auto bottom-0 z-[61] m-0 hidden max-h-[92dvh] open:flex w-full max-w-none flex-col overflow-hidden rounded-t-2xl border-0 border-t border-line bg-overlay p-0 text-[15px] leading-normal text-ink shadow-[0_-12px_40px_-12px_rgba(0,0,0,0.4)] backdrop:bg-scrim/35 sm:right-4 sm:bottom-[68px] sm:left-auto sm:max-h-[calc(100dvh-96px)] sm:w-[400px] sm:max-w-[calc(100vw-32px)] sm:rounded-2xl sm:border sm:shadow-[0_1px_0_rgba(0,0,0,0.05),0_22px_48px_-20px_rgba(0,0,0,0.5)] sm:backdrop:bg-scrim/15 motion-safe:open:animate-[feedback-in_.16s_ease-out]"
       >
         <div aria-hidden="true" className="capitol-bar h-1 flex-none" />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(20px,env(safe-area-inset-bottom))]">

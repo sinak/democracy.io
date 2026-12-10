@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEAD_MIC_LEVEL,
+  TARGET_RATE,
+  draftOf,
+  fixSeams,
   MAX_RECORDING_MS,
   Segmenter,
   clock,
@@ -15,6 +18,13 @@ import {
 const MIC_KEY = "dio.mic";
 /** A phrase that takes longer than this to come back is given up on. */
 const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * Once its phrases are all in the box, the tidy pass for a stretch gets this long to come
+ * back. It holds up the next words, so a slow one is dropped and the quick draft stays.
+ */
+const TIDY_WAIT_MS = 4_000;
+/** What a short answer box tells screen readers when its words are in (others see them land). */
+const ANSWER_ADDED = "Answer added.";
 
 interface Mic {
   id: string;
@@ -34,15 +44,35 @@ interface Audio {
   onFlushed: (() => void) | null;
 }
 
+/**
+ * Consecutive phrases, kept so they can be heard again together. Each phrase is
+ * transcribed on its own for speed, which makes Whisper end every phrase with a
+ * period, even mid-sentence. Hearing the stretch as one recording fixes most of that,
+ * so once a stretch is complete its quick draft in the box is swapped for the tidy version.
+ */
+interface Stretch {
+  samples: Float32Array[];
+  length: number;
+  /** The quick text of each phrase, in order ("" when a phrase had no words). */
+  drafts: string[];
+}
+
+const newStretch = (): Stretch => ({ samples: [], length: 0, drafts: [] });
+/** Stays under the server's 30-second limit. */
+const STRETCH_MAX = 29 * TARGET_RATE;
+
 /** Everything that lives for one recording. Kept in a ref: audio callbacks run outside React. */
 interface Session {
   audio: Audio | null;
+  stretch: Stretch;
   segmenter: Segmenter;
   /** Results are handed to the notes box in the order the phrases were spoken. */
   delivered: Promise<void>;
   requests: Set<AbortController>;
   inFlight: number;
   phrases: number;
+  /** Phrases put in the box so far: only later ones may join onto the text before them. */
+  added: number;
   words: number;
   failed: string | null;
   /** The server said stop (expired page, rate limit, voice notes off): send nothing more. */
@@ -93,6 +123,8 @@ function meterFill(level: number): number {
 
 class Cancelled extends Error {}
 
+const countWords = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
 function closeAudio(a: Audio | null) {
   if (!a) return;
   if (a.node) a.node.port.onmessage = null;
@@ -115,14 +147,33 @@ function closeAudio(a: Audio | null) {
  */
 export function VoiceNote({
   onText,
+  onReplace,
   addressToken,
   onBusyChange,
+  compact = false,
+  disabled = false,
+  blockedReason,
+  hidden = false,
+  label = "voice note",
 }: {
-  onText: (t: string) => void;
+  /** joined: this phrase follows one of the same recording, so it may carry its sentence on. */
+  onText: (t: string, joined: boolean) => void;
+  /** Swap the quick draft of a stretch (as it was added to the box) for the tidied text. */
+  onReplace?: (draft: string, tidy: string) => void;
   /** The write page's signed address token: /api/transcribe only serves the write page. */
   addressToken: string;
   /** True from the tap until the last words are in the box. */
   onBusyChange?: (busy: boolean) => void;
+  /** For short answer boxes: the microphone menu shows only while this one is in use or has a problem. */
+  compact?: boolean;
+  /** Another voice note on the page is recording, or the page is busy. */
+  disabled?: boolean;
+  /** Why it's disabled, shown on hover. */
+  blockedReason?: string;
+  /** The box went out of sight (another tab, or the campaign letter as written): recording stops. */
+  hidden?: boolean;
+  /** What a recording is called in the button's spoken label: "voice note", "voice answer". */
+  label?: string;
 }) {
   const [canRecord, setCanRecord] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -141,6 +192,8 @@ export function VoiceNote({
   const micCount = useRef(0);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
+  const onReplaceRef = useRef(onReplace);
+  onReplaceRef.current = onReplace;
   const onBusyRef = useRef(onBusyChange);
   onBusyRef.current = onBusyChange;
   const tokenRef = useRef(addressToken);
@@ -149,6 +202,8 @@ export function VoiceNote({
   useEffect(() => {
     onBusyRef.current?.(phase !== "idle");
   }, [phase]);
+  // Leaving mid-recording must not leave the page thinking a voice note is still going.
+  useEffect(() => () => onBusyRef.current?.(false), []);
 
   const listMics = useCallback(async () => {
     const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
@@ -213,19 +268,15 @@ export function VoiceNote({
     });
   }
 
-  function send(s: Session, samples: Float32Array) {
-    if (s.terminal || s.abandoned) return;
-    s.phrases++;
-    s.inFlight++;
-    setPending(s.inFlight);
+  /** Starts uploading audio; the reply is null on a network failure, timeout or abort. */
+  function upload(s: Session, samples: Float32Array) {
     const controller = new AbortController();
     s.requests.add(controller);
-    let timedOut = false;
+    const state = { timedOut: false };
     const timeout = setTimeout(() => {
-      timedOut = true;
+      state.timedOut = true;
       controller.abort();
     }, REQUEST_TIMEOUT_MS);
-    // Upload now (phrases overlap), but hand words over in the order they were spoken.
     const reply = fetch("/api/transcribe", {
       method: "POST",
       headers: { "content-type": "audio/wav", "X-Address-Token": tokenRef.current },
@@ -238,13 +289,72 @@ export function VoiceNote({
         clearTimeout(timeout);
         s.requests.delete(controller);
       });
+    return { reply, state, controller };
+  }
+
+  /**
+   * Ends the current stretch. If it held more than one phrase, the whole of it is heard
+   * again in one go, and the punctuation where the phrases meet is fixed from that.
+   */
+  function closeStretch(s: Session) {
+    const st = s.stretch;
+    s.stretch = newStretch();
+    if (st.samples.length < 2 || s.terminal || s.abandoned) return;
+    const all = new Float32Array(st.length);
+    let at = 0;
+    for (const b of st.samples) {
+      all.set(b, at);
+      at += b.length;
+    }
+    s.inFlight++;
+    setPending(s.inFlight);
+    const { reply, controller } = upload(s, all);
+    // Runs after every phrase of the stretch has been put in the box.
+    s.delivered = s.delivered.then(async () => {
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => {
+        wait = setTimeout(() => resolve(null), TIDY_WAIT_MS);
+      });
+      const r = await Promise.race([reply, late]);
+      clearTimeout(wait);
+      if (!r) controller.abort();
+      s.inFlight--;
+      if (session.current === s) setPending(s.inFlight);
+      if (!r || s.abandoned || s.terminal) return;
+      if (r.out.enabled === false || r.out.stop) {
+        // Refused (rate limit, voice off): recording stops. Phrases already on their way still land.
+        s.serverOff = r.out.enabled === false;
+        s.failed = r.out.error ?? "Voice notes aren't available right now. You can type instead.";
+        if (session.current === s && !s.ended) void stop();
+        return;
+      }
+      if (!r.res.ok || typeof r.out.text !== "string") return;
+      const draft = draftOf(st.drafts);
+      const tidy = fixSeams(st.drafts, cleanTranscript(r.out.text));
+      if (draft && tidy !== draft) onReplaceRef.current?.(draft, tidy);
+    });
+  }
+
+  function send(s: Session, samples: Float32Array) {
+    if (s.terminal || s.abandoned) return;
+    if (s.stretch.length + samples.length > STRETCH_MAX) closeStretch(s);
+    const st = s.stretch;
+    st.samples.push(samples);
+    st.length += samples.length;
+    const slot = st.drafts.push("") - 1;
+    s.phrases++;
+    s.inFlight++;
+    setPending(s.inFlight);
+    // Upload now (phrases overlap), but hand words over in the order they were spoken.
+    const { reply, state } = upload(s, samples);
+    const timedOut = () => state.timedOut;
     s.delivered = s.delivered.then(async () => {
       const r = await reply;
       s.inFlight--;
       if (session.current === s) setPending(s.inFlight);
       if (s.abandoned || s.terminal) return;
       if (!r) {
-        s.failed = timedOut
+        s.failed = timedOut()
           ? "Turning your voice into text took too long, so part of it is missing. Try again, or type instead."
           : "We couldn't reach our server to turn that into text. Check your connection and try again.";
         if (session.current === s && !s.ended) setWarning(s.failed);
@@ -253,6 +363,8 @@ export function VoiceNote({
       const { res, out } = r;
       if (out.enabled === false || out.stop) {
         s.terminal = true;
+        // Later phrases would only be refused too.
+        s.requests.forEach((c) => c.abort());
         s.serverOff = out.enabled === false;
         s.failed = out.error ?? "Voice notes aren't available right now. You can type instead.";
         // Not awaited: stop() waits for this very chain to finish.
@@ -266,8 +378,9 @@ export function VoiceNote({
       }
       const text = cleanTranscript(out.text);
       if (text) {
-        s.words += text.split(/\s+/).length;
-        onTextRef.current(text);
+        st.drafts[slot] = text;
+        s.words += countWords(text);
+        onTextRef.current(text, s.added++ > 0);
       }
     });
   }
@@ -344,7 +457,7 @@ export function VoiceNote({
   }
 
   async function start() {
-    if (session.current) return;
+    if (session.current || hidden) return;
     setProblem(null);
     setWarning(null);
     setDone(null);
@@ -355,11 +468,13 @@ export function VoiceNote({
     const now = Date.now();
     const s: Session = {
       audio: null,
+      stretch: newStretch(),
       segmenter: new Segmenter(),
       delivered: Promise.resolve(),
       requests: new Set(),
       inFlight: 0,
       phrases: 0,
+      added: 0,
       words: 0,
       failed: null,
       terminal: false,
@@ -382,7 +497,13 @@ export function VoiceNote({
     session.current = s;
     setPhase("starting");
     try {
-      await openAudio(s, micId, ctx);
+      // Read the saved choice afresh: another voice box on the page may have changed it.
+      let wanted = micId;
+      try {
+        wanted = localStorage.getItem(MIC_KEY) ?? micId;
+      } catch {}
+      setMicId(wanted);
+      await openAudio(s, wanted, ctx);
     } catch (e) {
       if (e instanceof Cancelled || session.current !== s) return;
       closeAudio(s.audio);
@@ -436,7 +557,8 @@ export function VoiceNote({
     }, 250);
   }
 
-  async function stop(note?: string) {
+  /** quiet: stopped because the box went out of sight, so silence so far isn't a problem worth an alert. */
+  async function stop(note?: string, quiet = false) {
     const s = session.current;
     if (!s || s.ended) return;
     s.ended = true;
@@ -457,6 +579,7 @@ export function VoiceNote({
     await flushAudio(a);
     const phrase = s.segmenter.flush();
     if (phrase) send(s, phrase);
+    closeStretch(s);
     closeAudio(a);
     s.audio = null;
     await s.delivered;
@@ -468,6 +591,7 @@ export function VoiceNote({
     const name = s.micName;
     const more = micCount.current > 1;
     if (s.failed) setProblem(s.words ? `${s.failed} The words before that are in the box.` : s.failed);
+    else if (quiet && s.words === 0) return;
     else if (s.peak < DEAD_MIC_LEVEL)
       setProblem(`No sound came from ${name}. It may be muted or the wrong microphone. ${more ? "Pick another one below, or check" : "Check"} your device's sound settings.`);
     else if (s.phrases === 0)
@@ -477,7 +601,8 @@ export function VoiceNote({
           : `We didn't hear any speech from ${name}. Try again a little closer${more ? ", or pick another microphone" : ""}.`,
       );
     else if (s.words === 0) setProblem("We heard you, but couldn't make out the words. Try again a little closer to the microphone.");
-    else setDone(note ?? `Added ${s.words} ${s.words === 1 ? "word" : "words"} to your notes. Edit them as you like.`);
+    // A short answer box shows its words right there: only screen readers get told.
+    else setDone(note ?? (compact ? ANSWER_ADDED : `Added ${s.words} ${s.words === 1 ? "word" : "words"}. Edit them as you like.`));
   }
 
   async function chooseMic(id: string) {
@@ -497,8 +622,14 @@ export function VoiceNote({
     void ctx.resume().catch(() => {});
     const old = s.audio;
     await flushAudio(old);
+    // Stopped meanwhile (the tab was hidden, or Stop pressed): stop() takes it from here.
+    if (session.current !== s || s.ended) {
+      void ctx.close().catch(() => {});
+      return;
+    }
     const phrase = s.segmenter.flush();
     if (phrase) send(s, phrase);
+    closeStretch(s);
     closeAudio(old);
     s.segmenter = new Segmenter();
     s.level = 0;
@@ -519,6 +650,21 @@ export function VoiceNote({
     setSwitching(false);
   }
 
+  // Nobody should be recorded by a box they can't see.
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => {
+    if (hidden) void stopRef.current(undefined, true);
+  }, [hidden]);
+  // Nor by a browser tab they've left.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) void stopRef.current(undefined, true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
   if (!canRecord) return null;
   if (serverOff) {
     return problem ? (
@@ -528,18 +674,21 @@ export function VoiceNote({
     ) : null;
   }
   const live = phase === "recording" || phase === "starting";
-  const showPicker = mics.length > 1;
+  const showPicker = mics.length > 1 && (!compact || phase !== "idle" || !!problem);
   const chosen = mics.some((m) => m.id === micId) ? micId : "";
+  const blocked = disabled && phase === "idle";
 
   return (
     <>
       <button
         type="button"
-        aria-label={live ? "Stop voice note" : "Record a voice note"}
+        // Starts with the word on the button, so "click Talk" works for voice control.
+        aria-label={live ? `Stop recording the ${label}` : `Talk: record a ${label}`}
         aria-pressed={live}
-        disabled={phase === "finishing"}
+        disabled={phase === "finishing" || blocked}
+        title={blocked ? blockedReason : undefined}
         onClick={() => (live ? void stop() : void start())}
-        className={`inline-flex h-14 w-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[6px] border text-[11px] font-semibold disabled:cursor-wait disabled:opacity-60 ${
+        className={`inline-flex h-14 w-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[6px] border text-[11px] font-semibold disabled:opacity-60 ${phase === "finishing" ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"} ${
           live ? "border-[#C8340F] bg-[#C8340F] text-white" : "border-field bg-white text-ink hover:border-ink"
         }`}
       >
@@ -555,8 +704,14 @@ export function VoiceNote({
         )}
         <span aria-hidden="true">{live ? "Stop" : "Talk"}</span>
       </button>
+      {/* Absolutely placed (sr-only), so it takes no room in the row. */}
+      {done === ANSWER_ADDED && !problem && phase === "idle" && (
+        <p role="status" className="sr-only">
+          {done}
+        </p>
+      )}
       {/* basis-full puts the status on its own line under the notes box (the parent row wraps). */}
-      <div className="flex basis-full flex-col gap-2 text-[13px] leading-snug">
+      <div className="flex basis-full flex-col gap-2 text-[13px] leading-snug empty:hidden">
         {phase === "starting" && (
           <p role="status" className="rounded-[6px] border border-line bg-sand px-3 py-2 text-muted">
             Waiting for the microphone… If your browser asks, choose Allow. Start talking when the timer appears.
@@ -595,7 +750,7 @@ export function VoiceNote({
             {problem}
           </p>
         )}
-        {done && !problem && phase === "idle" && (
+        {done && done !== ANSWER_ADDED && !problem && phase === "idle" && (
           <p role="status" className="text-muted">
             {done}
           </p>

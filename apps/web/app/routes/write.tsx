@@ -304,6 +304,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     setWriting(on);
     if (on) showOff(messageRef.current);
   }
+  /** In an embed, a link to Writing help has to ask the host page to scroll. */
+  function toHelp(ev: React.MouseEvent) {
+    if (window.parent === window) return;
+    ev.preventDefault();
+    reveal(document.getElementById("writing-help"));
+  }
   /** Stops typing the text in and shows all of it. */
   function finishTyping() {
     clearInterval(typingTimer.current);
@@ -320,7 +326,8 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
       // Back to the top, where the new words start.
       requestAnimationFrame(() => messageRef.current && (messageRef.current.scrollTop = 0));
     };
-    if (reducedMotion()) return done();
+    // Already in the box (they clicked in while we wrote): don't type over their cursor.
+    if (reducedMotion() || document.activeElement === messageRef.current) return done();
     const parts = text.split(/(\s+)/);
     // By the clock, not by ticks: a background tab slows timers right down.
     const start = performance.now();
@@ -571,7 +578,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {editable && (
                     <>
                       {" "}
-                      <a href="#writing-help" className="font-medium underline lg:hidden">
+                      <a href="#writing-help" onClick={toHelp} className="font-medium underline lg:hidden">
                         Need help finding your words?
                       </a>
                     </>
@@ -617,13 +624,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {note === "written" && (
                     <>
                       Writing help put this in your message. Read it through and change anything.{" "}
-                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your own words.
+                      <a href="#writing-help" onClick={toHelp} className="underline">Writing help</a> can switch back to your own words.
                     </>
                   )}
                   {note === "fuller" && (
                     <>
                       AI wrote this from your words. Check every fact, and that it says what you mean.{" "}
-                      <a href="#writing-help" className="underline">Writing help</a> can switch back to your own words.
+                      <a href="#writing-help" onClick={toHelp} className="underline">Writing help</a> can switch back to your own words.
                     </>
                   )}
                 </span>

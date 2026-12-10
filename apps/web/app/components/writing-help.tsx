@@ -175,14 +175,27 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       firstRender.current = false;
       return;
     }
-    // Without scrolling: the eye should stay on the Message box, which is typing the result in.
     // Only when focus was in Writing help (on the button that's gone): never pull it from another field.
-    const here = document.activeElement;
-    if (here && here !== document.body && !here.closest("#writing-help")) return;
-    if (stage === "done") resultsRef.current?.focus({ preventScroll: true });
-    else if (stage === "questions") questionsRef.current?.focus();
+    if (!focusIsOurs()) return;
+    if (stage === "done") {
+      // Without scrolling: the eye should stay on the Message box, which is typing the result in.
+      // On a phone that's screens above us, so leave focus be rather than move it out of sight.
+      const h = resultsRef.current;
+      const r = h?.getBoundingClientRect();
+      if (h && r && r.top >= 0 && r.bottom <= window.innerHeight) h.focus({ preventScroll: true });
+    } else if (stage === "questions") questionsRef.current?.focus();
     else ventRef.current?.focus();
   }, [stage]);
+
+  // What the Message box held when we started writing. If they edit it meanwhile, stop at once:
+  // their words win, and Send shouldn't wait on us.
+  const writingFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (writingFrom.current === null || draft === writingFrom.current) return;
+    generation.current++;
+    working(false);
+    setError("You changed your message, so we stopped and left it as you wrote it. Try again when you're ready.");
+  }, [draft]);
 
   // Never leave the Message box looking busy after we've gone.
   useEffect(() => () => onWriting?.(false), []);
@@ -190,19 +203,30 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   function working(on: boolean) {
     setBusy(on);
     onWriting?.(on);
+    if (!on) writingFrom.current = null;
+  }
+
+  /** Focus is in Writing help (or on nothing, after its button went away), not in a field they moved to. */
+  function focusIsOurs() {
+    const here = document.activeElement;
+    return !here || here === document.body || Boolean(here.closest("#writing-help"));
   }
 
   /** Shows an error after writing stopped, and brings it into view: on a phone we scrolled up to the Message box. */
   function fail(message: string) {
+    const ours = focusIsOurs();
     working(false);
     setError(message);
-    requestAnimationFrame(() => reveal(document.getElementById("words-error")));
+    // Only when they're still with us: never pull them out of a field they moved to.
+    if (ours) requestAnimationFrame(() => reveal(document.getElementById("words-error")));
   }
 
   async function askQuestions() {
     setBusy(true);
     setError(null);
+    const gen = generation.current;
     const r = await post<{ questions: string[]; news?: NewsBrief | null; topicId?: string | null }>({ step: "questions", vent, recipients, topicSlug }).catch(() => null);
+    if (gen !== generation.current) return; // Started over, or switched to the campaign letter, meanwhile.
     setBusy(false);
     if (!r || r.error) return setError(r?.error ?? "Something went wrong. Try again.");
     setNews(r.news ?? null);
@@ -226,6 +250,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     if (room < 150) return setError("Your message is close to the length limit, so there's no room to add more. Shorten it first, or clear it to start fresh.");
     const combine = (story: string) => (!keep ? story : campaignLetter ? `${story.trim()}\n\n${keep}` : `${keep}\n\n${story.trim()}`);
     working(true);
+    writingFrom.current = started;
     const gen = generation.current;
     const stale = () => gen !== generation.current;
     const body = {
@@ -266,7 +291,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     // They typed in the Message box while we worked: don't overwrite it.
     if (draftRef.current !== started) return fail("You changed your message while we were working, so we left it as you wrote it. Try again when you're ready.");
     const result = fuller ?? next;
-    if (result.length > maxRef.current && result.length > started.length) {
+    // Don't push a message that fit over the limit (an office with a shorter one may have been picked
+    // meanwhile). A new story that's too long still goes in: the character count shows what to trim.
+    if (fromDraft && result.length > maxRef.current && started.length <= maxRef.current) {
       return fail("One of your offices takes shorter messages, so this no longer fits. Try again.");
     }
     working(false);
@@ -330,7 +357,8 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     if (!box) return;
     ev.preventDefault();
     box.scrollIntoView({ block: "center" });
-    box.focus({ preventScroll: true });
+    // Also scrolls the host page of an embed, and moves focus.
+    reveal(box);
   }
 
   if (stage === "done") {
@@ -380,6 +408,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         ))}
         {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         <button type="button" className={buttonDark} disabled={busy} onClick={() => write(false)}>{busy ? "Writing your message…" : "Write my message"}</button>
+        <button type="button" className="-mt-1.5 min-h-[44px] cursor-pointer self-start border-0 bg-transparent px-0 text-sm font-medium text-link underline" onClick={startOver}>
+          Back to my notes
+        </button>
         <p className="text-[13px] leading-normal text-muted">We'll write your message into the Message box from your words. If it's short, AI builds a fuller one, using your city and state and background on the issue. You can switch back to your own words. Your notes aren't stored.</p>
       </div>
     );

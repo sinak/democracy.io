@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_HASH_SCRIPT, isLegacyHash, legacyRedirect } from "../app/lib/legacy-urls";
+import { LEGACY_HASH_SCRIPT, isLegacyHash, legacyRedirect, legacyRedirectHeaders } from "../app/lib/legacy-urls";
 
 /** Runs the exact inline <head> script against a pretend browser and returns the address bar after it. */
 function runHashScript(href: string): string {
   const url = new URL(href);
   let current = url.toString();
   const window = {
-    location: { pathname: url.pathname, search: url.search, hash: url.hash },
+    location: {
+      pathname: url.pathname,
+      search: url.search,
+      hash: url.hash,
+      replace(to: string) {
+        current = new URL(to, url).toString();
+      },
+    },
     addEventListener() {},
     history: {
       state: null,
@@ -55,6 +62,13 @@ describe("legacy hash links (inline script)", () => {
     expect(runHashScript(from)).toBe(to);
   });
 
+  it("sends the old Angular about page to /about", () => {
+    expect(runHashScript("https://democracy.io/#/about")).toBe("https://democracy.io/about");
+    expect(runHashScript("https://democracy.io/#!/about")).toBe("https://democracy.io/about");
+    expect(runHashScript("https://democracy.io/about#!/about")).toBe("https://democracy.io/about");
+    expect(runHashScript("https://democracy.io/#!/aboutus")).toBe("https://democracy.io/");
+  });
+
   it("keeps the path a legacy hash was added to", () => {
     expect(runHashScript("https://democracy.io/privacy#!/")).toBe("https://democracy.io/privacy");
   });
@@ -79,16 +93,15 @@ describe("legacy hash links (inline script)", () => {
   it("also fixes an old link pasted into an open tab (hashchange)", () => {
     const listeners: Record<string, () => void> = {};
     let current = "/";
-    const state = { usr: null, key: "abc", idx: 0 };
     const window = {
       location: { pathname: "/", search: "", hash: "" },
       addEventListener(type: string, fn: () => void) {
         listeners[type] = fn;
       },
+      // A hash navigation makes a new history entry whose state is null.
       history: {
-        state,
-        replaceState(s: unknown, _t: string, to: string) {
-          expect(s).toBe(state); // keeps React Router's history entry
+        state: null,
+        replaceState(_s: unknown, _t: string, to: string) {
           current = to;
         },
       },
@@ -172,6 +185,20 @@ describe("legacyRedirect (Worker)", () => {
     ]) {
       expect(redirect(`https://democracy.io${p}`), p).toBeNull();
     }
+  });
+
+  it("rewrites no /api/ or /assets/ path, and leaves /.well-known/ alone entirely", () => {
+    expect(redirect("https://democracy.io/api/legacy.php")).toBeNull();
+    expect(redirect("https://democracy.io/assets/-x.js")).toBeNull();
+    expect(redirect("http://www.democracy.io/api/legacy.php")).toBe("https://democracy.io/api/legacy.php");
+    expect(redirect("http://democracy.io/.well-known/-test")).toBeNull();
+    expect(redirect("https://www.democracy.io/.well-known/security.txt")).toBeNull();
+  });
+
+  it("never lets a shared cache keep a redirect that carries a query (tokens)", () => {
+    expect(legacyRedirectHeaders("https://democracy.io/confirm?t=secret")["Cache-Control"]).toBe("private, no-store");
+    expect(legacyRedirectHeaders("https://democracy.io/privacy")["Cache-Control"]).toBe("public, max-age=86400");
+    expect(legacyRedirectHeaders("https://democracy.io/")).toMatchObject({ Location: "https://democracy.io/" });
   });
 
   it("only redirects GET and HEAD", () => {

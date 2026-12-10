@@ -28,14 +28,19 @@ export function isLegacyHash(hash: string): boolean {
   return LEGACY_HASH.test(hash);
 }
 
+/** The one old hash route with its own page today (the 2015 Angular app had /about). */
+export const LEGACY_ABOUT_HASH = /^#!?\/about(?:[/?#]|$)/i;
+
 /**
  * Runs in <head>, before React hydrates: it only rewrites the address bar
- * (no reload), so the server-rendered page for the same path stays valid. It
- * also runs on hashchange, for an old link pasted into a democracy.io tab.
+ * (no reload), so the server-rendered page for the same path stays valid. The
+ * old /#/about link loads /about instead. It also runs on hashchange, for an
+ * old link pasted into a democracy.io tab; there the router's own idea of the
+ * hash goes stale, which nothing reads.
  * Kept as plain ES5 in a string so no bundler step can change it; the tests
  * run this exact string.
  */
-export const LEGACY_HASH_SCRIPT = `(function(){function f(){try{var l=window.location;if(${LEGACY_HASH.toString()}.test(l.hash))window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}})();`;
+export const LEGACY_HASH_SCRIPT = `(function(){function f(){try{var l=window.location;if(!${LEGACY_HASH.toString()}.test(l.hash))return;if(${LEGACY_ABOUT_HASH.toString()}.test(l.hash)&&l.pathname!=="/about"){l.replace("/about");return}window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}})();`;
 
 /** Exact old paths (lowercased, without a trailing slash) and where they live now. */
 const LEGACY_PATHS: Record<string, string> = {
@@ -58,8 +63,8 @@ const LEGACY_PATHS: Record<string, string> = {
   "/img/favicon.ico": "/favicon.ico",
 };
 
-/** Paths the Worker must never redirect, whatever they look like. */
-const NEVER = /^\/(?:assets|api|\.well-known)\//;
+/** Paths whose names are never rewritten (http and www still move to https://democracy.io). */
+const NEVER = /^\/(?:assets|api)\//;
 
 function decodePath(pathname: string): string {
   try {
@@ -73,8 +78,17 @@ function decodePath(pathname: string): string {
  * Where an old URL now lives, as an absolute URL for a 301, or null when the
  * request should go on to the app. Only GET and HEAD are redirected.
  */
+export function legacyRedirectHeaders(location: string): Record<string, string> {
+  // A query can carry a sign-in or receipt token: such redirects are never cached.
+  const cache = new URL(location).search ? "private, no-store" : "public, max-age=86400";
+  return { Location: location, "Cache-Control": cache };
+}
+
+/** See legacyRedirectHeaders for the response. */
 export function legacyRedirect(url: URL, method = "GET"): string | null {
   if (method !== "GET" && method !== "HEAD") return null;
+  // Domain checks and the like: answered on whatever host and scheme they were asked on.
+  if (url.pathname.startsWith("/.well-known/")) return null;
 
   const host = url.hostname.toLowerCase();
   const ours = host === CANONICAL_HOST || host === `www.${CANONICAL_HOST}`;

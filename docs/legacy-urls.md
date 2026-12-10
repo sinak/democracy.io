@@ -29,12 +29,17 @@ address form is now the home page, so they all land on `/`.
 - **Hashes** never reach the server. An inline script at the top of `<head>` (`LEGACY_HASH_SCRIPT`)
   drops any hash starting `#!`, `#/`, `#%21`, `#%2F` or `#%23` with `history.replaceState`, before
   React hydrates, and again on `hashchange`. The path and query stay, so the server-rendered page is
-  still the right one. Ordinary anchors (`#join`, `#faq`) are untouched.
+  still the right one. Ordinary anchors (`#join`, `#faq`) are untouched. The 2015 app's `#/about`
+  is the one hash that loads another page (`/about`).
 - **Paths** are 301-redirected by the Worker (`legacyRedirect` in `workers/app.ts`) before React
   Router runs: http and www go to `https://democracy.io`, old page names go to their new pages, a hash
   that got percent-encoded into the path (`/%23!/`) or a path starting with a stray character goes
   home. Browsers carry the `#fragment` across a redirect, so `http://www.democracy.io/#!/compose`
-  ends on `https://democracy.io/` after both steps. Only GET and HEAD are redirected.
+  ends on `https://democracy.io/` after both steps. Only GET and HEAD are redirected, and
+  `/.well-known/` never is. Redirects carry the usual security headers; one whose URL has a query
+  (which can hold a sign-in or receipt token) is `no-store`, plain ones are cached for a day.
+- `embed.js` treats `www.democracy.io` and `http://democracy.io` iframes as `https://democracy.io`,
+  where they end up after the redirect, so resizing keeps working.
 - The www redirect needs `www.democracy.io` attached to the Worker as a custom domain at cutover
   (docs/production.md step 2).
 

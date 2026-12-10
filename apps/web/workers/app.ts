@@ -5,6 +5,7 @@ import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
 import { frameHeaders } from "../app/lib/embed";
+import { legacyRedirect } from "../app/lib/legacy-urls";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -22,6 +23,9 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 export default {
   async fetch(request) {
+    // Old democracy.io URLs (http, www, /privacy-policy, /%23!/…) move to where they live now.
+    const moved = legacyRedirect(new URL(request.url), request.method);
+    if (moved) return new Response(null, { status: 301, headers: { Location: moved, "Cache-Control": "public, max-age=86400" } });
     if (crossSiteBlocked(request)) {
       return new Response("Cross-site form submissions aren't accepted.", { status: 403, headers: { "Content-Type": "text/plain" } });
     }

@@ -1,0 +1,109 @@
+/**
+ * Old democracy.io links keep working (docs/legacy-urls.md).
+ *
+ * The site was an AngularJS app (2015-2025) and then a React app with a hash
+ * router (2026), so most links people shared look like
+ * https://democracy.io/#!/ or /#!/compose or /#/location. Every one of those
+ * old steps starts the send flow from the address form, which is now the home
+ * page, so a legacy link lands on the page it names (usually /) with the hash
+ * dropped.
+ *
+ * Two halves, because a #fragment never reaches the server:
+ *   - legacyRedirect(): old path shapes the Worker sees (/privacy-policy,
+ *     /%23!/, http and www) get a 301 before React Router runs.
+ *   - LEGACY_HASH_SCRIPT: an inline script in <head> drops a legacy hash before
+ *     the page hydrates.
+ */
+
+export const CANONICAL_HOST = "democracy.io";
+
+/**
+ * Hashes the old apps used: #!/…, #/…, and the same with the first characters
+ * percent-encoded (#%21%2F…, #%2F…, #%23…), which some sites and mail clients
+ * produce. Plain in-page anchors (#join, #faq) never start with these.
+ */
+export const LEGACY_HASH = /^#(?:!|\/|%21|%2f|%23)/i;
+
+export function isLegacyHash(hash: string): boolean {
+  return LEGACY_HASH.test(hash);
+}
+
+/**
+ * Runs in <head>, before React hydrates: it only rewrites the address bar
+ * (no reload), so the server-rendered page for the same path stays valid. It
+ * also runs on hashchange, for an old link pasted into a democracy.io tab.
+ * Kept as plain ES5 in a string so no bundler step can change it; the tests
+ * run this exact string.
+ */
+export const LEGACY_HASH_SCRIPT = `(function(){function f(){try{var l=window.location;if(${LEGACY_HASH.toString()}.test(l.hash))window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}})();`;
+
+/** Exact old paths (lowercased, without a trailing slash) and where they live now. */
+const LEGACY_PATHS: Record<string, string> = {
+  // Old app steps, if anyone typed them without the hash.
+  "/location": "/",
+  "/compose": "/",
+  "/captcha": "/",
+  "/thanks": "/",
+  "/index.html": "/",
+  "/index.htm": "/",
+  "/index.php": "/",
+  "/home": "/",
+  // Privacy policy (served at /privacy-policy/ since 2015).
+  "/privacy-policy": "/privacy",
+  "/privacy-policy/index.html": "/privacy",
+  "/privacy.php": "/privacy",
+  "/privacy.html": "/privacy",
+  "/about.php": "/about",
+  "/about.html": "/about",
+  "/img/favicon.ico": "/favicon.ico",
+};
+
+/** Paths the Worker must never redirect, whatever they look like. */
+const NEVER = /^\/(?:assets|api|\.well-known)\//;
+
+function decodePath(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname;
+  }
+}
+
+/**
+ * Where an old URL now lives, as an absolute URL for a 301, or null when the
+ * request should go on to the app. Only GET and HEAD are redirected.
+ */
+export function legacyRedirect(url: URL, method = "GET"): string | null {
+  if (method !== "GET" && method !== "HEAD") return null;
+
+  const host = url.hostname.toLowerCase();
+  const ours = host === CANONICAL_HOST || host === `www.${CANONICAL_HOST}`;
+  let path = url.pathname;
+
+  if (!NEVER.test(path)) {
+    const decoded = decodePath(path);
+    const key = decoded.toLowerCase().replace(/\/+$/, "") || "/";
+    if (LEGACY_PATHS[key]) path = LEGACY_PATHS[key];
+    // A hash that was percent-encoded into the path (/%23!/, /%23/compose), or a
+    // pasted link with stray characters in front (/%20Find, /-, /"): the home page.
+    else if (/^\/[^A-Za-z0-9._~]/.test(decoded) && decoded !== "/") path = "/";
+    // Old-style page names (self-defense.php and the like) never existed here.
+    else if (/\.(?:php|aspx?|cgi)$/i.test(key)) path = "/";
+    // Legislator profile URLs from other civic sites.
+    else if (/^\/represent(?:\/|$)/.test(key)) path = "/legislators";
+  }
+
+  const moved = path !== url.pathname;
+  const wrongHost = ours && (host !== CANONICAL_HOST || url.protocol !== "https:");
+  if (!moved && !wrongHost) return null;
+
+  const to = new URL(url.toString());
+  if (ours) {
+    to.protocol = "https:";
+    to.hostname = CANONICAL_HOST;
+    to.port = "";
+  }
+  to.pathname = path;
+  to.hash = "";
+  return to.toString();
+}

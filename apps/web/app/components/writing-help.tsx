@@ -5,11 +5,14 @@ import { appendPhrase } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
-import { NewTab, useOutside } from "./embed";
+import { NewTab, reveal, useOutside } from "./embed";
 
 type Tab = "words" | "ai";
-/** The note under the Message box: "written" (their words, tidied) or "fuller" (an AI draft built on them). */
-export type MessageNote = "written" | "fuller";
+/**
+ * The note under the Message box: "written" (their words, tidied, with a way back), "fuller" (an AI
+ * draft built on them, with a way back), or "placed" (their words went in as they were).
+ */
+export type MessageNote = "written" | "fuller" | "placed";
 
 export function WritingHelp(props: {
   recipients: string[];
@@ -151,7 +154,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   // letter shown as written (which hides this helper).
   const generation = useRef(0);
   useEffect(() => {
-    if (hidden) generation.current++;
+    if (!hidden) return;
+    generation.current++;
+    working(false);
   }, [hidden]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +176,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       return;
     }
     // Without scrolling: the eye should stay on the Message box, which is typing the result in.
+    // Only when focus was in Writing help (on the button that's gone): never pull it from another field.
+    const here = document.activeElement;
+    if (here && here !== document.body && !here.closest("#writing-help")) return;
     if (stage === "done") resultsRef.current?.focus({ preventScroll: true });
     else if (stage === "questions") questionsRef.current?.focus();
     else ventRef.current?.focus();
@@ -182,6 +190,13 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   function working(on: boolean) {
     setBusy(on);
     onWriting?.(on);
+  }
+
+  /** Shows an error after writing stopped, and brings it into view: on a phone we scrolled up to the Message box. */
+  function fail(message: string) {
+    working(false);
+    setError(message);
+    requestAnimationFrame(() => reveal(document.getElementById("words-error")));
   }
 
   async function askQuestions() {
@@ -224,20 +239,17 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
     };
     const r = await post<{ draft: string; edits: Edit[]; thin?: boolean; aiOff?: boolean; news?: NewsBrief | null }>({ step: "tighten", ...body }).catch(() => null);
     if (stale()) return; // Started over, or switched to the campaign letter.
-    if (!r || !r.draft) {
-      working(false);
-      return setError(r?.error ?? "Something went wrong. Try again.");
-    }
+    if (!r || !r.draft) return fail(r?.error ?? "Something went wrong. Try again.");
     // Working on their own draft without the AI would change nothing: say so and stay here.
     if (fromDraft && (r.error || r.aiOff)) {
-      working(false);
-      return setError(r.aiOff ? "Writing help is off on this server. Your message is unchanged." : "Writing help isn't available right now. Your message is unchanged. Try again in a minute.");
+      return fail(r.aiOff ? "Writing help is off on this server. Your message is unchanged." : "Writing help isn't available right now. Your message is unchanged. Try again in a minute.");
     }
     const theirs = fromDraft ? started : combine(r.draft);
     const next = fromDraft ? applyEdits(r.draft, r.edits).text : combine(applyEdits(r.draft.trim(), r.edits).text);
     // A short note gets a fuller version too (not on a campaign: there the story sits above a full letter).
     let fuller: string | null = null;
-    if (r.thin && !r.aiOff && !r.error && !campaignLetter) {
+    const wantFuller = Boolean(r.thin && !r.aiOff && !r.error && !campaignLetter);
+    if (wantFuller) {
       const f = await post<{ fuller: string | null }>({
         step: "fuller",
         ...body,
@@ -250,22 +262,27 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       if (stale()) return;
       fuller = f?.fuller ?? null;
     }
-    working(false);
     if (r.news) setNews(r.news);
     // They typed in the Message box while we worked: don't overwrite it.
-    if (draftRef.current !== started) return setError("Your message changed while we were working. Try again when you're ready.");
+    if (draftRef.current !== started) return fail("You changed your message while we were working, so we left it as you wrote it. Try again when you're ready.");
     const result = fuller ?? next;
     if (result.length > maxRef.current && result.length > started.length) {
-      return setError("One of your offices takes shorter messages, so this no longer fits. Try again.");
+      return fail("One of your offices takes shorter messages, so this no longer fits. Try again.");
     }
+    working(false);
     setOwn(theirs);
     setWritten(result);
     setFullerUsed(Boolean(fuller));
     setView("written");
     const changed = result !== started;
-    if (changed) onApply(result, fuller ? "fuller" : "written", { animate: true });
+    if (changed) onApply(result, result === theirs ? "placed" : fuller ? "fuller" : "written", { animate: true });
+    const fullerFailed = wantFuller && !fuller;
     setStatus(
-      !changed
+      fullerFailed && result === theirs
+        ? "We couldn't write a fuller version right now, so your words are in the Message box as you wrote them. A sentence or two on why this matters to you will help."
+        : fullerFailed
+          ? "We tidied your message, but couldn't write a fuller version right now. A sentence or two on why this matters to you will help."
+          : !changed
         ? "No changes needed. It reads well as it is."
         : fuller
           ? "We wrote a fuller message from your words and put it in the Message box. Check every fact, and that it says what you mean."
@@ -281,12 +298,14 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   /** Swaps the Message box between their own words and the written version, keeping edits made to either. */
   function switchTo(next: "written" | "own") {
     if (next === view) return;
+    // An emptied box isn't a version worth keeping.
+    const current = draftRef.current.trim() ? draftRef.current : null;
     if (next === "own") {
-      setWritten(draftRef.current);
+      if (current !== null) setWritten(current);
       onApply(own, null);
       setStatus("Your own words are back in the Message box.");
     } else {
-      setOwn(draftRef.current);
+      if (current !== null) setOwn(current);
       onApply(written, fullerUsed ? "fuller" : "written");
       setStatus(fullerUsed ? "The fuller message is back in the Message box." : "The tidied message is back in the Message box.");
     }
@@ -329,7 +348,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
             Review your message
           </a>
         </p>
-        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         {news && <NewsBox news={news} />}
         <div className="flex flex-wrap gap-2 border-t border-line pt-3.5">
           {canSwitch && (
@@ -359,7 +378,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
             <textarea rows={2} value={answers[i]} onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))} className="rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]" />
           </label>
         ))}
-        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
         <button type="button" className={buttonDark} disabled={busy} onClick={() => write(false)}>{busy ? "Writing your message…" : "Write my message"}</button>
         <p className="text-[13px] leading-normal text-muted">We'll write your message into the Message box from your words. If it's short, AI builds a fuller one, using your city and state and background on the issue. You can switch back to your own words. Your notes aren't stored.</p>
       </div>
@@ -375,6 +394,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
           <p className="text-sm font-medium text-ink">Already have a draft?</p>
           <button type="button" className={buttonOutline} disabled={busy} onClick={() => write(true)}>{busy ? "Working on it…" : "Improve my message"}</button>
+          <p className="text-[13px] leading-normal text-muted">
+            We tidy it in the Message box. If it's short, AI builds a fuller one, using your city and state and background on the issue. You can switch back to your own words.
+          </p>
         </div>
       )}
       <label htmlFor="vent" className="text-[15px] font-semibold text-ink">What's on your mind?</label>
@@ -413,7 +435,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           </div>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+      {error && <p id="words-error" role="alert" className="text-sm text-[#A3201A]">{error}</p>}
       <button type="button" className={buttonDark + " w-full"} disabled={busy || voiceBusy || vent.trim().length < 10} onClick={askQuestions}>
         {busy ? "Thinking…" : voiceBusy ? "Finish your voice note first" : "Next: a few questions"}
       </button>

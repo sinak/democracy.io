@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Form, Link } from "react-router";
 import { legislatorPath } from "@dio/core";
 import type { Route } from "./+types/embed-code";
 import { Breadcrumbs, Page, SITE_URL, SiteHeader, buttonOutline, inputClass, labelClass } from "~/components/site";
+import { CopyCode } from "~/components/copy-code";
 import { env, siteUrl } from "~/lib/config.server";
 import { getCampaignBySlug, isJoinable } from "~/lib/campaigns.server";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -11,6 +12,8 @@ import { recipientName } from "~/lib/flow.server";
 import {
   DEFAULT_EMBED,
   accentColors,
+  campaignEmbedTitle,
+  embedSnippet,
   embedStartHref,
   startFromLink,
   type EmbedBackground,
@@ -84,7 +87,7 @@ function startOf(t: Target): EmbedStart {
 
 function titleFor(t: Target): string {
   return t.kind === "campaign"
-    ? `${t.title}: write to Congress (Democracy.io)`
+    ? campaignEmbedTitle(t.title)
     : t.kind === "legislator"
       ? `Write to ${t.name} (Democracy.io)`
       : t.kind === "topic"
@@ -92,8 +95,6 @@ function titleFor(t: Target): string {
         : "Write to Congress (Democracy.io)";
 }
 
-const escapeAttr = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
 
 export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [accentOn, setAccentOn] = useState(false);
@@ -102,16 +103,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
   const [bg, setBg] = useState<EmbedBackground>("white");
   const [compact, setCompact] = useState(false);
   const [phone, setPhone] = useState(false);
-  const [copied, setCopied] = useState<"" | "yes" | "manual">("");
   const [darkHost, setDarkHost] = useState(false);
-  const codeRef = useRef<HTMLTextAreaElement>(null);
 
   const options: EmbedOptions = { ...DEFAULT_EMBED, accent: accentOn && /^[0-9a-f]{6}$/i.test(accent) ? accent.toLowerCase() : null, font, bg, compact };
   const path = embedStartHref(options, startOf(d.target));
-  const snippet =
-    `<iframe src="${escapeAttr(d.site + path)}" title="${escapeAttr(titleFor(d.target))}" ` +
-    `style="width:100%;max-width:680px;height:${compact ? 560 : 720}px;border:0;color-scheme:light" allow="microphone; clipboard-write; web-share" loading="lazy"></iframe>\n` +
-    `<script src="${escapeAttr(d.site)}/embed.js" async></script>`;
+  const snippet = embedSnippet(d.site, options, startOf(d.target), titleFor(d.target));
   const colors = options.accent ? accentColors(options.accent) : null;
 
   // Typing a color reloads the preview only once you pause.
@@ -264,40 +260,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
             <section aria-labelledby="code-h" className="flex flex-col gap-3">
               <h2 id="code-h" className="font-display text-[22px] font-semibold">3. Copy the code</h2>
               <p className="text-[15px] text-body">Paste it into your page's HTML where the form should go. The script sizes the form to fit as people write.</p>
-              <textarea
-                ref={codeRef}
-                readOnly
-                value={snippet}
-                rows={9}
-                aria-label="Embed code"
-                onFocus={(e) => e.currentTarget.select()}
-                className={`${inputClass} font-mono text-[13px] leading-relaxed break-all`}
-              />
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  className={buttonOutline}
-                  onClick={() => {
-                    const done = (how: "yes" | "manual") => {
-                      setCopied(how);
-                      if (how === "manual") {
-                        codeRef.current?.focus();
-                        codeRef.current?.select();
-                      } else setTimeout(() => setCopied(""), 2000);
-                    };
-                    if (!navigator.clipboard) return done("manual");
-                    navigator.clipboard.writeText(snippet).then(
-                      () => done("yes"),
-                      () => done("manual"),
-                    );
-                  }}
-                >
-                  {copied === "yes" ? "Copied" : "Copy code"}
-                </button>
-                <span className="text-[14px] text-muted" aria-live="polite">
-                  {copied === "yes" ? <span className="sr-only">Embed code copied to clipboard</span> : copied === "manual" ? "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac)." : ""}
-                </span>
-              </div>
+              <CopyCode code={snippet} label="Embed code" rows={9} />
               <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-4 text-[14.5px] leading-relaxed text-body">
                 <p>
                   <strong className="font-semibold text-ink">Please keep the "Powered by Democracy.io" line</strong> visible under the form. It tells your

@@ -1,0 +1,55 @@
+import { useRef, useState } from "react";
+import { buttonOutline, inputClass } from "./site";
+
+/**
+ * A read-only code box with a Copy button. When the browser blocks the
+ * clipboard, the code is selected and the visitor is told to copy it by hand.
+ */
+export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutline }: { code: string; label: string; rows?: number; buttonClassName?: string }) {
+  const [copied, setCopied] = useState<"" | "yes" | "manual">("");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const done = (how: "yes" | "manual") => {
+    setCopied(how);
+    if (how === "manual") {
+      ref.current?.focus();
+      ref.current?.select();
+    } else setTimeout(() => setCopied(""), 2000);
+  };
+  return (
+    <>
+      <textarea
+        ref={ref}
+        readOnly
+        value={code}
+        rows={rows}
+        aria-label={label}
+        onFocus={(e) => e.currentTarget.select()}
+        className={`${inputClass} font-mono text-[13px] leading-relaxed break-all`}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className={buttonClassName}
+          onClick={() => {
+            if (!navigator.clipboard) return done("manual");
+            navigator.clipboard.writeText(code).then(
+              () => done("yes"),
+              () => done("manual"),
+            );
+          }}
+        >
+          {copied === "yes" ? "Copied" : "Copy code"}
+        </button>
+        <span className="text-[14px] text-muted" aria-live="polite">
+          {copied === "yes" ? (
+            <span className="sr-only">{label} copied to clipboard</span>
+          ) : copied === "manual" ? (
+            "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac)."
+          ) : (
+            ""
+          )}
+        </span>
+      </div>
+    </>
+  );
+}

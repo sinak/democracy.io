@@ -2,6 +2,7 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
+import { CampaignEmbed } from "~/components/campaign-embed";
 import { StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
@@ -136,12 +137,32 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
   const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
   const to = d.c.recipients === "senate" ? "Goes to your two senators" : d.c.recipients === "house" ? "Goes to your House representative" : "Goes to your House rep and both senators";
   const shareUrl = `${d.site}/c/${d.c.slug}`;
+  // Right after publishing, the organizer gets the share links and embed code at the top of the page.
+  const showLaunch = d.isOrganizer && d.justPublished && d.joinable;
   return (
     <Page>
       <JsonLd data={{ "@context": "https://schema.org", "@type": "WebPage", name: d.c.title, description: d.c.summary ?? undefined, url: `${SITE_URL}/c/${d.c.slug}` }} />
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-10 px-6 pt-10 pb-18">
         <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
           {d.isOrganizer && <OrganizerBar d={d} actionData={actionData} busy={nav.state === "submitting"} />}
+          {showLaunch && (
+            <section aria-labelledby="live-h" className="flex flex-col gap-5 rounded-xl border border-line bg-success-tint p-5 sm:p-6">
+              <div className="flex flex-col gap-2">
+                <h2 id="live-h" className="font-display text-[26px] leading-tight font-semibold text-success">Your campaign is live</h2>
+                <p className="text-[15px] leading-relaxed text-body">
+                  Get your first supporters: share the link, or put the form on your own website.
+                  {d.c.moderation === "approved" ? "" : " It will appear in Trending once our automatic review finishes."}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <h3 className="text-[15px] font-semibold text-ink">Share the link</h3>
+                <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
+              </div>
+              <div id="embed" className="scroll-mt-6 border-t border-line pt-5">
+                <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} headingLevel={3} />
+              </div>
+            </section>
+          )}
           {d.issue && (
             <Link to={`/topics/${d.issue.slug}`} className="self-start rounded-md bg-tint px-2 py-1 text-[13px] font-semibold text-link no-underline">
               {d.issue.name} · Campaign
@@ -204,6 +225,11 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               ))}
             </section>
           )}
+          {d.isOrganizer && d.joinable && !showLaunch && (
+            <section id="embed" aria-labelledby="embed-h" className="mt-2 scroll-mt-6 rounded-[14px] border border-line bg-sand p-6">
+              <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} />
+            </section>
+          )}
           <details className="mt-4 text-sm">
             <summary className="cursor-pointer text-muted">Report this campaign</summary>
             {actionData?.intent === "report" && "done" in actionData ? (
@@ -220,13 +246,6 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
         </main>
 
         <aside id="join" className="flex min-w-0 flex-[1_1_380px] scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-paper p-[26px] shadow-[0_2px_12px_rgba(21,23,28,0.06)] lg:sticky lg:top-6">
-          {d.justPublished && d.isOrganizer && d.c.moderation !== "blocked" && (
-            <div role="status" className="rounded-lg bg-success-tint p-3 text-[15px] text-success">
-              {d.c.moderation === "approved"
-                ? "Published. Share the link below to get your first supporters."
-                : "Published. Share the link below to get your first supporters. It will appear in Trending once our automatic review finishes."}
-            </div>
-          )}
           {d.joinable ? (
             <>
               <h2 className="font-display text-2xl font-semibold">Add your voice</h2>
@@ -252,7 +271,10 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
             <p className="text-sm font-semibold">Share this campaign</p>
             <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
             {d.joinable && (
-              <Link to={`/embed-code?c=${encodeURIComponent(d.c.slug)}`} className="inline-flex min-h-[44px] items-center self-start text-[15px]">
+              <Link
+                to={d.isOrganizer ? "#embed" : `/embed-code?c=${encodeURIComponent(d.c.slug)}`}
+                className="inline-flex min-h-[44px] items-center self-start text-[15px]"
+              >
                 Embed this campaign on your site
               </Link>
             )}
@@ -272,7 +294,10 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
           {d.c.status === "published" && d.c.moderation === "pending" && " · content review pending"}
           {d.c.moderation === "limited" && " · live, but kept out of Trending"}
         </span>
-        <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
+        <span className="flex flex-wrap gap-2">
+          {d.joinable && !(d.justPublished) && <a href="#embed" className={buttonOutline}>Embed on your site</a>}
+          <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
+        </span>
       </div>
       {d.c.moderation === "blocked" && (
         <div className="flex flex-col gap-2 rounded-lg border border-alert-line bg-paper p-3">

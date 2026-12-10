@@ -160,6 +160,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                   <span className="flex items-center gap-3 text-sm text-muted">
                     {c.status}
                     {c.moderation_status === "blocked" ? " · blocked" : ""}
+                    {c.status === "published" && c.moderation_status !== "blocked" && <Link to={`/c/${c.slug}#embed`}>Embed</Link>}
                     <Link to={`/c/${c.slug}/edit`}>Edit</Link>
                   </span>
                 </li>

@@ -454,7 +454,7 @@ export function ZipField({
   placeholder?: string;
 }) {
   return (
-    <label className={`${labelClassName} w-[8rem] flex-none`}>
+    <label className={`${labelClassName} w-[8rem] max-w-full flex-none`}>
       ZIP
       <input
         name="zip"

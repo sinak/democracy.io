@@ -19,6 +19,7 @@ import { installErrorReporter, reportError } from "~/lib/report-error";
 import { FeedbackButton } from "~/components/feedback-button";
 import { EmbedFrame, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed } from "~/lib/embed";
+import { LEGACY_HASH_SCRIPT } from "~/lib/legacy-urls";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -51,6 +52,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* Old links like /#!/compose: drop the hash before the page hydrates (lib/legacy-urls.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
         {embed ? (
           <meta name="theme-color" content="#ffffff" />
         ) : (

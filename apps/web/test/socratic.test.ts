@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleOwnWords, canOfferFuller, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
+import { assembleOwnWords, canOfferFuller, fullerProblem, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
 import { promptForOwnAi } from "../app/lib/own-ai-prompt";
 
 const reply = (content: unknown) =>
@@ -91,6 +91,20 @@ describe("Find your words", () => {
     sent = null;
     expect(await fullerDraft({ apiKey: "k" }, { draft: "Insulin.", recipients: [], maxLength: 500 }, capture)).toBeNull();
     expect(sent).toBeNull();
+  });
+
+  it("only vouches for personal details the writer gave about themselves", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    expect(fullerProblem("I support nurses.", "As a nurse, I support nurses and safe staffing in every hospital." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("I'm a nurse and I support safe staffing.", "As a nurse, I support safe staffing in every hospital across the country." + pad, 2000)).toBeNull();
+    expect(fullerProblem("I worry about homeless shelters.", "My home is near a shelter, and I worry about homeless shelters." + pad, 2000)).toMatch(/personal detail/);
+  });
+
+  it("keeps numbers from the news brief in their context", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors here." + pad, 2000, news)).toBeNull();
+    expect(fullerProblem("Fund school counselors.", "Counselors serve 4821 residents, so please fund school counselors." + pad, 2000, news)).toMatch(/out of context/);
   });
 
   it("allows numbers from the news brief", async () => {

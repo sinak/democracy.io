@@ -133,6 +133,9 @@ export function isThin(draft: string): boolean {
   return wordCount(draft) < THIN_WORDS;
 }
 
+/** A draft they wrote themselves in the Message box is only rewritten in full when it's this short; longer ones are tidied. */
+export const OWN_DRAFT_THIN_WORDS = 90;
+
 const NUMBER_WORDS: Record<string, string> = {
   two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12",
   thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20",
@@ -157,11 +160,28 @@ const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|
 const IDENTITY =
   "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|driver|taxpayer|voter|union member|member";
 const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[a-z-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
-const FAMILY = /\bmy\s+(son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage|town|neighborhood)\b/gi;
+const FAMILY = /\bmy\s+(son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage)\b/gi;
 const matchWords = (re: RegExp, text: string) => [...text.matchAll(re)].flatMap((m) => m.slice(1).filter(Boolean)).map((w) => w.toLowerCase());
-const hasWord = (w: string, text: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
-// A note that says nothing in the first person ("Pay teachers more") vouches for no "As a teacher".
-const FIRST_PERSON = /\b(i|i'm|i’m|i've|i’ve|my|me|we|our|us)\b/i;
+// The whole word, or its plural: "nurses" doesn't vouch for "nursery", nor "home" for "homeless".
+const hasWord = (w: string, text: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?\\b`, "i").test(text);
+const singular = (w: string) => w.replace(/(?:e?s)$/, "");
+
+/**
+ * Digits from the sources may only come back as the sources used them: "H.R. 4821" in a news
+ * brief vouches for "H.R. 4821", not for "4821 residents". Returns the first number used out of context.
+ */
+function numberOutOfContext(text: string, draft: string, sources: string): string | null {
+  const draftNumbers = new Set(numbersIn(draft));
+  const around = (t: string) =>
+    [...t.matchAll(/(\S+)?\s?(\$?\d+(?:,\d{3})*(?:\.\d+)?%?)\s?([A-Za-z]+)?/g)].map((m) => ({ n: m[2].replace(/,/g, ""), before: (m[1] ?? "").toLowerCase(), after: (m[3] ?? "").toLowerCase() }));
+  const known = around(sources);
+  for (const x of around(text)) {
+    if (draftNumbers.has(x.n.replace(/%$/, "")) || draftNumbers.has(x.n)) continue;
+    const ok = known.some((k) => k.n === x.n && ((k.before && k.before === x.before) || (k.after && k.after === x.after)));
+    if (!ok) return x.n;
+  }
+  return null;
+}
 
 /**
  * Checks a fuller version before we offer it. Returns why it was rejected, or null if it's
@@ -182,10 +202,14 @@ export function fullerProblem(draft: string, text: string, maxLength: number, so
   const knownNumbers = new Set(numbersIn(known));
   const newNumber = numbersIn(text).find((n) => !knownNumbers.has(n));
   if (newNumber) return `number ${newNumber}`;
+  const misused = numberOutOfContext(text, draft, sources.join("\n"));
+  if (misused) return `number ${misused} out of context`;
   const newQuantity = matchWords(QUANTITY_WORDS, text).find((w) => !hasWord(w, known));
   if (newQuantity) return `quantity "${newQuantity}"`;
-  const firstPerson = FIRST_PERSON.test(draft);
-  const claim = [...matchWords(SELF_CLAIM, text), ...matchWords(FAMILY, text)].find((w) => !firstPerson || !hasWord(w, draft));
+  // "As a nurse" or "my kids" only when the writer said so about themselves ("I'm a nurse", "my kid"):
+  // "I support nurses" vouches for nothing.
+  const claimed = new Set([...matchWords(SELF_CLAIM, draft), ...matchWords(FAMILY, draft)].map(singular));
+  const claim = [...matchWords(SELF_CLAIM, text), ...matchWords(FAMILY, text)].find((w) => !claimed.has(singular(w)));
   if (claim) return `personal detail "${claim}"`;
   return null;
 }
@@ -241,24 +265,31 @@ export async function fullerDraft(
   if (!canOfferFuller(input.draft, input.maxLength)) return null;
   const maxWords = fullerMaxWords(limit);
   const answers = (input.answers ?? []).filter((a) => a.answer.trim()).slice(0, 5);
-  const minWords = Math.min(150, maxWords - 30);
+  // Always comfortably longer than the note (fullerProblem wants 15 more words), within the office's room.
+  const minWords = Math.min(maxWords - 10, Math.max(wordCount(input.draft) + 25, Math.min(150, maxWords - 30)));
+  // A tight office limit gets a compact letter.
+  const compact = maxWords < 165;
   const system = [
     "A constituent wrote a short note to their members of Congress and asked for help turning it into a complete, substantial letter.",
     "Write that letter in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
-    `Write 4 paragraphs, ${minWords} to ${maxWords} words in all. Count them: a letter under ${minWords} words is too short. Every sentence must add something new: never restate a point in other words.`,
-    "Paragraph 1 (2 sentences): they live in place (if given) and write as a constituent about the subject.",
-    "Paragraph 2 (3 or 4 sentences): their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar), then why an issue like this matters to people and communities in general terms anyone would accept, without new claims about the writer.",
+    `Write ${compact ? "3" : "4"} paragraphs, ${minWords} to ${maxWords} words in all. Count them: a letter under ${minWords} words is too short, and over ${maxWords} too long. Every sentence must add something new: never restate a point in other words.`,
+    compact
+      ? "Paragraph 1 (2 or 3 sentences): they live in place (if given) and write as a constituent about the subject, then their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar)."
+      : "Paragraph 1 (2 sentences): they live in place (if given) and write as a constituent about the subject.",
+    compact
+      ? ""
+      : "Paragraph 2 (3 or 4 sentences): their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar), then why an issue like this matters to people and communities in general terms anyone would accept, without new claims about the writer.",
     answers.length
       ? "answers holds the questions they were asked and what they answered: read each answer with its question. An answer to a compromise question is a fallback they could accept, not their main request."
       : "",
-    "Paragraph 3 (3 or 4 sentences): background. For a known federal program, law or national issue: what it is or does, who it affects, and how Congress is involved (laws, funding, oversight, war powers and so on).",
+    `Paragraph ${compact ? 2 : 3} (${compact ? "2" : "3 or 4"} sentences): background. For a known federal program, law or national issue: what it is or does, who it affects, and how Congress is involved (laws, funding, oversight, war powers and so on).`,
     input.news
-      ? "news is a sourced brief on what is happening in Congress now: if the note is about it, say what is happening now using only its facts (such as a bill's name or a vote), and tie the request to it."
+      ? "news is a sourced brief on what is happening in Congress now: if the note is about it, include in the background what is happening now, stated neutrally and using only its facts (such as a bill's name or a vote). Ask the legislator to support or oppose a specific bill only if the note or answers take that position on it; otherwise ask about their stated goal or question, and what the legislator plans to do."
       : "",
     "For a local place, facility or project that news doesn't describe, never describe or speculate about it: instead explain in general terms how federal decisions (permits, funding, environmental review, land management, grants) can affect local places, and why the people who live nearby should be heard.",
     "Keep background factual and uncontroversial, the kind any encyclopedia would state. Never argue for a side, and never say who wins or loses in a contested debate.",
     "Make no claims about any specific local place, facility, project or street unless the note or news describes it: name it, say it matters to them and the people who live near it.",
-    "Paragraph 4 (2 or 3 sentences): one clear, specific request that follows from the note (for a local place, ask whether any federal decision, funding or permit affects it and what they can do), then ask the legislator to reply with their position. Ask for a reply once, and ask any question only once.",
+    `Paragraph ${compact ? 3 : 4} (2 or 3 sentences): one clear, specific request that follows from the note (for a local place, ask whether any federal decision, funding or permit affects it and what they can do), then ask the legislator to reply with their position. Ask for a reply once, and ask any question only once.`,
     "If they asked a question or their position isn't clear, keep it a question: don't pick a side or turn it into a demand; ask the legislator what they plan to do and why.",
     "Never invent anything about the writer: no job, identity, family, age, health, history, experiences or feelings they didn't express.",
     "No statistics, numbers, amounts, dates, quotes, bill names, or claims about the place or the legislator unless they appear in the note, answers or news.",
@@ -277,7 +308,7 @@ export async function fullerDraft(
     ...(input.place ? { place: input.place } : {}),
     ...(input.news ? { news: input.news.summary } : {}),
   };
-  const sources = [...answers.map((a) => a.question), input.news?.summary ?? ""];
+  const sources = [...answers.flatMap((a) => [a.question, a.answer]), input.news?.summary ?? ""];
   const attempt = async (extra: string, more: Record<string, unknown>): Promise<string | null> => {
     const out = await chatJson<{ message?: unknown }>(llm, system + extra, { ...user, ...more }, { maxTokens: 1400, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA });
     const text = typeof out.message === "string" ? cleanFuller(out.message) : "";

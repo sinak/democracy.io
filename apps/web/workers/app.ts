@@ -4,6 +4,7 @@ import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
+import { frameHeaders } from "../app/lib/embed";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
@@ -16,7 +17,6 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   // Only the origin, even to ourselves: paths like /sent?r=… carry signed receipts that mustn't reach request logs.
   "Referrer-Policy": "strict-origin",
-  "X-Frame-Options": "DENY",
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
 };
 
@@ -28,6 +28,7 @@ export default {
     const res = await requestHandler(request);
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
+    for (const [k, v] of Object.entries(frameHeaders(new URL(request.url)))) out.headers.set(k, v);
     // The header shows whether you're signed in, so pages rendered for a
     // signed-in visitor must never be stored by a shared cache.
     if (/(?:^|;\s*)dio_session=/.test(request.headers.get("Cookie") ?? "")) {

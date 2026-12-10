@@ -5,7 +5,7 @@
 // the browser (feedback-context.ts) and again on the server (feedback.server.ts).
 
 // Pages whose path holds nothing private: kept as they are.
-const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|confirm|topics|legislators|legislators\/[a-z]{2}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors|feedback)|mcp)$/;
+const PUBLIC = /^\/(?:|write|sent|campaigns|campaigns\/new|assistants|embed|embed-code|confirm|topics|legislators|legislators\/[a-z]{2}|l\/[A-Z]\d{6}|sign-in|welcome|account|account\/export|privacy|about|terms|feedback|health|sitemap\.xml|robots\.txt|admin\/issues|admin\/feedback|api\/(?:topics|words|address-suggest|errors|feedback)|mcp)$/;
 
 // Pages whose path names a person, a campaign (maybe a private draft) or a token.
 const DYNAMIC: Array<[RegExp, string]> = [

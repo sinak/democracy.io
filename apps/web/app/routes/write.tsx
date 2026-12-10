@@ -26,6 +26,8 @@ import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { honorific } from "~/lib/legislator-page";
+import { embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
+import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 
 export function meta() {
   return [{ title: "Write your message · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -36,8 +38,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   let token = url.searchParams.get("a");
 
+  const embed = readEmbed(url.searchParams);
+  const start = { c: url.searchParams.get("c"), to: url.searchParams.get("to"), topic: url.searchParams.get("topic") };
+
   const address = await readAddress(token);
   if (!address) {
+    if (embed) throw redirect(embedStartHref(embed, start));
     const c = url.searchParams.get("c");
     throw redirect(c ? `/c/${encodeURIComponent(c)}#join` : "/");
   }
@@ -56,7 +62,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
   const topicSlug = url.searchParams.get("topic");
   const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug) : null;
-  const user = await getUser(env.DB, request);
+  // An embedded form never acts as a signed-in visitor: another site's frame
+  // mustn't be able to show (or send with) someone's saved details.
+  const user = embed ? null : await getUser(env.DB, request);
   const saved = user
     ? await env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{
         name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null;
@@ -108,12 +116,15 @@ export async function loader({ request }: Route.LoaderArgs) {
         }
       : null,
     mode: url.searchParams.get("mode") === "own" ? "own" : "as-written",
+    start,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const s = (k: string) => String(form.get(k) ?? "");
+  const url = new URL(request.url);
+  const embed = readEmbed(url.searchParams);
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
   const unit = s("unit").trim();
@@ -162,7 +173,7 @@ export async function action({ request }: Route.ActionArgs) {
   ]);
   if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."], unit: unit.slice(0, 40) }, { status: 429 });
 
-  const user = await getUser(env.DB, request);
+  const user = embed ? null : await getUser(env.DB, request);
   const chosenTopics = Object.fromEntries(picked.map((l) => [l.bioguideId, s(`topic_${l.bioguideId}`)]));
   const outcomes = await deliver({
     address,
@@ -175,7 +186,7 @@ export async function action({ request }: Route.ActionArgs) {
     userId: user?.id ?? null,
     wantsPublic: form.get("public") === "on",
     followUpdates: form.get("followUpdates") === "on",
-    endpoint: joined ? "/write?c" : "/write",
+    endpoint: embed ? (joined ? "/embed?c" : "/embed") : joined ? "/write?c" : "/write",
     ipHash: ip,
   });
 
@@ -210,7 +221,14 @@ export async function action({ request }: Route.ActionArgs) {
     },
     6 * 3600,
   );
-  throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+  if (!embed) throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+  // Embedded: keep the options, and what the form was about for "Write another message".
+  const start = new URLSearchParams({ r: result });
+  for (const k of ["c", "to", "topic"]) {
+    const v = url.searchParams.get(k);
+    if (v && /^[\w-]{1,80}$/.test(v)) start.set(k, v);
+  }
+  throw redirect(withEmbed(`/sent?${start}`, embed));
 }
 
 type Office = Route.ComponentProps["loaderData"]["offices"][number];
@@ -241,6 +259,14 @@ function TopicPicker({ office, value, suggested, onChange }: { office: Office; v
 
 export default function Write({ loaderData, actionData }: Route.ComponentProps) {
   const d = loaderData;
+  const embed = useEmbed();
+  const startHref = embed ? embedStartHref(embed, d.start) : "/";
+  // In an embed the error box can be screens above the Send button, and only the host page can scroll.
+  const errorsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (embed && actionData?.errors?.length) reveal(errorsRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionData]);
   const nav = useNavigation();
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
@@ -302,20 +328,25 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 
   const recipientsForHelp = useMemo(() => d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.honorific), [d.offices, checked]);
 
-  return (
-    <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>
-      <div className="min-h-full bg-sand">
-        <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-7 px-4 py-6 sm:px-6 md:py-10">
+  const content = (
+      <div className={embed ? "" : "min-h-full bg-sand"}>
+        <div className={embed ? "flex flex-wrap items-start gap-4" : "mx-auto flex max-w-[1140px] flex-wrap items-start gap-7 px-4 py-6 sm:px-6 md:py-10"}>
           <Form
             method="post"
             className="flex min-w-0 flex-[999_1_600px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
             aria-labelledby="write-h"
           >
             <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
-            <div className="flex flex-col gap-6 p-5 sm:p-8">
+            <div className={`flex flex-col ${embed?.compact ? "gap-5 p-4" : "gap-6 p-5 sm:p-8"}`}>
               {/* The form's default button, disabled: Enter in a field (the unit, the subject)
                   never sends the letter, with or without JavaScript. Only the Send button does. */}
               <button type="submit" disabled hidden aria-hidden="true" tabIndex={-1} />
+              {/* Inside the card, so it stays readable on any host page. */}
+              {embed && !embed.compact && (
+                <div className="-mt-2 -mb-3 flex justify-center">
+                  <Steps current={2} />
+                </div>
+              )}
               <input type="hidden" name="a" value={d.token} />
               {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
               {d.campaign && <input type="hidden" name="mode" value={mode} />}
@@ -324,10 +355,17 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               <div className="border-b border-line pb-5">
                 {d.campaign && (
                   <p className="mb-2 text-[12.5px] font-semibold tracking-[0.07em] text-link uppercase">
-                    Campaign: <Link to={`/c/${d.campaign.slug}`} className="normal-case tracking-normal underline">{d.campaign.title}</Link>
+                    Campaign:{" "}
+                    <Link to={`/c/${d.campaign.slug}`} {...(embed ? outside : {})} className="normal-case tracking-normal underline">
+                      {d.campaign.title}
+                      {embed && <NewTab />}
+                    </Link>
                   </p>
                 )}
-                <h1 id="write-h" className="font-display text-[clamp(1.85rem,4.5vw,2.45rem)] leading-[1.12] font-semibold tracking-[-0.015em] text-ink">
+                <h1
+                  id="write-h"
+                  className={`font-display leading-[1.12] font-semibold tracking-[-0.015em] text-ink ${embed?.compact ? "text-[22px]" : "text-[clamp(1.85rem,4.5vw,2.45rem)]"}`}
+                >
                   {d.campaign ? "Review and send" : "Write your message"}
                 </h1>
                 <div className="mt-3 flex items-start justify-between gap-4 text-[15px] leading-snug">
@@ -335,7 +373,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     <span className="mb-0.5 block text-[12px] font-semibold tracking-[0.1em] text-muted uppercase">From</span>
                     {d.address.label}
                   </p>
-                  <Link to="/" className="shrink-0 font-medium underline">
+                  <Link to={startHref} className="shrink-0 font-medium underline">
                     Change address
                   </Link>
                 </div>
@@ -365,7 +403,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 )}
               </div>
 
-              <ErrorList errors={actionData?.errors} />
+              <div ref={errorsRef} className="empty:hidden focus:outline-none">
+                <ErrorList errors={actionData?.errors} />
+              </div>
               {d.toMissing && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   {d.toMissing} doesn't represent this address. Offices answer mail from their own constituents, so we've picked the legislators who do.
@@ -376,7 +416,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {d.restrictedTo === "senate"
                     ? "This campaign only goes to senators, and this address has no senators in Congress."
                     : "We couldn't find anyone in Congress for this address."}{" "}
-                  <Link to="/">Try another address</Link>.
+                  <Link to={startHref}>Try another address</Link>.
                 </p>
               )}
               {d.relayDown && (
@@ -409,7 +449,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         key={o.bioguideId}
                         className="flex min-h-[46px] items-center gap-2 bg-sand/60 px-3.5 py-2 text-[15px] text-muted"
                       >
-                        {o.label}: {o.contactUrl ? <a href={o.contactUrl} rel="noopener">use their own form</a> : "not available yet"}
+                        {o.label}: {o.contactUrl ? (
+                          <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })}>
+                            use their own form{embed && <NewTab />}
+                          </a>
+                        ) : (
+                          "not available yet"
+                        )}
                       </span>
                     ),
                   )}
@@ -470,7 +516,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   id="message"
                   name="message"
                   required
-                  rows={11}
+                  rows={embed?.compact ? 7 : 11}
                   value={message}
                   readOnly={!editable}
                   onChange={(e) => {
@@ -591,7 +637,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 <div className="flex flex-col gap-2.5 pt-1">
                   {d.signedIn ? (
                     <Check name="saveDetails" defaultChecked>Save these details to my account for next time</Check>
-                  ) : (
+                  ) : embed ? null : (
                     <p className="text-[14px] text-muted">
                       Want us to remember these next time? You can create a free account after sending.
                     </p>
@@ -607,15 +653,24 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {sending ? "Sending…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
                 </button>
                 <Link
-                  to={d.campaign ? `/c/${d.campaign.slug}` : "/"}
+                  to={embed ? startHref : d.campaign ? `/c/${d.campaign.slug}` : "/"}
                   className="inline-flex min-h-[44px] items-center justify-center px-2 text-[15px] font-medium underline"
                 >
                   Back
                 </Link>
               </div>
               <p className="text-[13.5px] leading-relaxed text-muted">
-                By sending you agree to our <Link to="/terms">terms</Link>. Your message goes to each office's official contact form. See our{" "}
-                <Link to="/privacy">privacy policy</Link>.
+                By sending you agree to our{" "}
+                <Link to="/terms" {...(embed ? outside : {})}>
+                  terms
+                  {embed && <NewTab />}
+                </Link>
+                . Your message goes to each office's official contact form. See our{" "}
+                <Link to="/privacy" {...(embed ? outside : {})}>
+                  privacy policy
+                  {embed && <NewTab />}
+                </Link>
+                .
               </p>
             </div>
           </Form>
@@ -641,7 +696,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
           )}
         </div>
       </div>
-    </Page>
+  );
+  return embed ? (
+    <EmbedFrame options={embed}>{content}</EmbedFrame>
+  ) : (
+    <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>{content}</Page>
   );
 }
 

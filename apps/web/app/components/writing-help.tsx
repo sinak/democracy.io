@@ -5,6 +5,7 @@ import { appendPhrase } from "~/lib/voice";
 import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
+import { NewTab, useOutside } from "./embed";
 
 type Tab = "words" | "ai";
 /** The note under the Message box: "added" (new words, no edits), "edits" (with an undo list), "fuller" (an AI draft). */
@@ -94,13 +95,25 @@ export interface NewsBrief {
   generatedAt: string;
 }
 
+/** A link to another page of the site: in an embed it opens in a new tab. */
+function AwayLink({ to, className, children }: { to: string; className?: string; children: React.ReactNode }) {
+  const away = useOutside();
+  return (
+    <Link to={to} className={className} {...away}>
+      {children}
+      {away.target && <NewTab />}
+    </Link>
+  );
+}
+
 export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopicPage?: boolean }) {
+  const away = useOutside();
   const day = new Date(news.generatedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
   const Heading = onTopicPage ? "h2" : "h4";
   return (
     <section aria-labelledby="news-h" className={`rounded-lg border border-line bg-sand p-3.5 ${onTopicPage ? "text-[15px]" : "text-sm"}`}>
       <Heading id="news-h" className="font-semibold text-ink">
-        {onTopicPage ? "What's happening now" : <>What's happening now: <Link to={`/topics/${news.slug}`}>{news.name}</Link></>}
+        {onTopicPage ? "What's happening now" : <>What's happening now: <Link to={`/topics/${news.slug}`} {...away}>{news.name}{away.target && <NewTab />}</Link></>}
       </Heading>
       <p className="mt-1.5 leading-relaxed text-body">{news.summary}</p>
       <ul className="mt-2 flex flex-col gap-1">
@@ -539,7 +552,7 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       </button>
       <p className="text-[13.5px] leading-normal text-muted">
         Your notes aren't stored. Voice notes are sent a phrase at a time to be turned into text (Whisper, on Cloudflare); the audio isn't kept.{" "}
-        <Link to="/privacy">Privacy</Link>
+        <AwayLink to="/privacy">Privacy</AwayLink>
       </p>
     </div>
   );
@@ -580,7 +593,7 @@ function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof Writ
       <p className="text-sm leading-normal text-body">
         Add Democracy.io to Claude or another MCP client to find legislators and prepare messages. You confirm every send with one click from an email we send you.
       </p>
-      <Link to="/assistants" className="text-sm">Setup instructions</Link>
+      <AwayLink to="/assistants" className="text-sm">Setup instructions</AwayLink>
     </div>
   );
 }

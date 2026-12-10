@@ -1,12 +1,8 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { Form, Link, useNavigation } from "react-router";
 import type { Route } from "./+types/home";
 import { ErrorList, Hemicycle, Page, Steps, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
-import { AddressError } from "~/lib/address.server";
-import { lookupAddress, signAddress, clientIp } from "~/lib/flow.server";
-import { readAddressForm } from "~/lib/address-form.server";
-import { hit } from "~/lib/rate-limit.server";
-import { hashIp } from "~/lib/crypto.server";
+import { addressStep } from "~/lib/address-step.server";
 import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
@@ -40,35 +36,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const form = await request.formData();
-  const { values, lookup } = readAddressForm(form);
-  // Only pass through the parameters /write understands.
-  const passed = new URLSearchParams(String(form.get("next") ?? ""));
-  const next = new URLSearchParams([...passed].filter(([k, v]) => ["c", "to", "mode", "topic"].includes(k) && /^[\w-]{1,80}$/.test(v))).toString();
-  if (!lookup) {
-    return data({ errors: ["Enter your street address and a 5-digit ZIP code."], values, choices: null, next }, { status: 400 });
-  }
-  const ipKey = await hashIp(env.IP_SALT ?? "", clientIp(request));
-  if (ipKey && !(await hit(env.DB, `addr:${ipKey}`, { limit: 30, windowSeconds: 3600 })).ok) {
-    return data({ errors: ["Too many lookups from your connection. Please try again in an hour."], values, choices: null, next }, { status: 429 });
-  }
-  let found;
-  try {
-    found = await lookupAddress(lookup);
-  } catch (err) {
-    const msg = err instanceof AddressError ? "We couldn't check that address right now. Please try again in a minute." : "Something went wrong.";
-    return data({ errors: [msg], values, choices: null, next }, { status: 502 });
-  }
-  if (found.length === 0) {
-    return data(
-      { errors: ["We couldn't find that address. Check the street number and ZIP, and include an apartment number if you have one."], values, choices: null, next },
-      { status: 400 },
-    );
-  }
-  const tokens = await Promise.all(found.map((a) => signAddress(a)));
-  const target = (t: string) => `/write?a=${encodeURIComponent(t)}${next ? `&${next}` : ""}`;
-  if (found.length === 1) throw redirect(target(tokens[0]));
-  return { errors: null, values, next, choices: found.map((a, i) => ({ label: a.address, href: target(tokens[i]) })) };
+  return addressStep(request, await request.formData());
 }
 
 export default function Home({ loaderData, actionData }: Route.ComponentProps) {

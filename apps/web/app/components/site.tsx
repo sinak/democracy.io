@@ -143,6 +143,7 @@ export function SiteFooter() {
           <Link to="/about" className="inline-flex min-h-[44px] items-center underline">About</Link>
           <Link to="/legislators" className="inline-flex min-h-[44px] items-center underline">Find your legislators</Link>
           <Link to="/assistants" className="inline-flex min-h-[44px] items-center underline">Use with your AI assistant</Link>
+          <Link to="/embed-code" className="inline-flex min-h-[44px] items-center underline">Embed on your site</Link>
           <Link
             to="/feedback"
             className="inline-flex min-h-[44px] items-center underline"
@@ -221,9 +222,9 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
               aria-hidden="true"
               className={`flex size-[28px] items-center justify-center rounded-full text-[12px] font-semibold ${
                 done
-                  ? "capitol-fill text-white"
+                  ? "capitol-fill text-[color:var(--dio-on-fill,#fff)]"
                   : here
-                    ? "capitol-fill text-white shadow-[0_0_0_4px_rgba(224,30,90,0.14)]"
+                    ? "capitol-fill text-[color:var(--dio-on-fill,#fff)] shadow-[0_0_0_4px_var(--dio-ring,rgba(224,30,90,0.14))]"
                     : "border border-field bg-white text-muted"
               }`}
             >
@@ -249,7 +250,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
 export function ErrorList({ errors }: { errors?: string[] | null }) {
   if (!errors?.length) return null;
   return (
-    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-tint p-4 text-[15px] text-[#7A1E10]">
+    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-[#FDEEE8] p-4 text-[15px] text-[#7A1E10]">
       {errors.length === 1 ? (
         <p>{errors[0]}</p>
       ) : (
@@ -270,7 +271,7 @@ export function JsonLd({ data }: { data: unknown }) {
 }
 
 export const buttonPrimary =
-  "capitol-fill inline-flex min-h-[48px] cursor-pointer items-center justify-center rounded-[6px] border-0 px-5 py-3 text-center text-base font-semibold !text-white no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-55";
+  "capitol-fill inline-flex min-h-[48px] cursor-pointer items-center justify-center rounded-[6px] border-0 px-5 py-3 text-center text-base font-semibold !text-[color:var(--dio-on-fill,#fff)] no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-55";
 
 export const buttonDark =
   "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border-0 bg-ink px-[18px] py-2.5 text-center text-[15px] font-semibold !text-white no-underline transition-colors hover:bg-[#2c3039] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";

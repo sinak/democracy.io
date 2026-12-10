@@ -73,7 +73,7 @@ export function WritingHelp(props: {
       </div>
       {/* Both panels stay mounted, so switching tabs keeps the undo list and "Back to my version". */}
       <div role="tabpanel" id="panel-words" aria-labelledby="tab-words" hidden={tab !== "words"} className="p-5 sm:p-6">
-        <FindYourWords {...props} />
+        <FindYourWords {...props} voiceOff={props.hidden || tab !== "words"} />
       </div>
       <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"} className="p-5 sm:p-6">
         <OwnAi {...props} />
@@ -131,7 +131,18 @@ export function NewsBox({ news, onTopicPage = false }: { news: NewsBrief; onTopi
   );
 }
 
-function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, topicSlug, addressToken, onApply, hidden }: Parameters<typeof WritingHelp>[0]) {
+function FindYourWords({
+  recipients,
+  maxLength,
+  draft,
+  facts,
+  campaignLetter,
+  topicSlug,
+  addressToken,
+  onApply,
+  hidden,
+  voiceOff,
+}: Parameters<typeof WritingHelp>[0] & { voiceOff: boolean }) {
   const hasDraft = draft.trim().length >= 10 && draft !== campaignLetter;
   const [stage, setStage] = useState<"vent" | "questions" | "edits">("vent");
   const [vent, setVent] = useState("");
@@ -177,16 +188,28 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
   const voiceBusy = voiceOwner !== null;
   const voiceProps = (key: string) => ({
     addressToken,
-    disabled: voiceBusy && voiceOwner !== key,
+    hidden: voiceOff,
+    disabled: busy || (voiceBusy && voiceOwner !== key),
     onBusyChange: (b: boolean) => setVoiceOwner((o) => (b ? key : o === key ? null : o)),
   });
+  /** The box being dictated into gets the recording colour. */
+  const voiceBorder = (key: string) => (voiceOwner === key ? "border-[#C8340F]" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
   const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
-  /** Keep the newest dictated words in view, unless the person is editing in that box. */
-  const showEnd = (el: HTMLTextAreaElement | null | undefined) =>
+  /**
+   * Call just before dictated words change a box. If the person is typing in it, their
+   * cursor stays where it was (setting the text would throw it to the end); otherwise
+   * the newest words are scrolled into view.
+   */
+  const afterVoice = (el: HTMLTextAreaElement | null | undefined) => {
+    if (!el) return;
+    const typing = document.activeElement === el;
+    const { selectionStart: from, selectionEnd: to } = el;
     requestAnimationFrame(() => {
-      if (el && document.activeElement !== el) el.scrollTop = el.scrollHeight;
+      if (!typing) el.scrollTop = el.scrollHeight;
+      else if (document.activeElement === el) el.setSelectionRange(Math.min(from, el.value.length), Math.min(to, el.value.length));
     });
+  };
   const resultsRef = useRef<HTMLHeadingElement>(null);
   const questionsRef = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
@@ -513,17 +536,20 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
                 rows={2}
                 value={answers[i]}
                 onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))}
-                className="min-w-0 flex-1 rounded-lg border border-field bg-white p-2.5 text-base sm:text-[15px]"
+                className={`min-w-0 flex-1 rounded-lg border bg-white p-2.5 text-base sm:text-[15px] ${voiceBorder(`q${i}`)}`}
               />
               <VoiceNote
                 {...voiceProps(`q${i}`)}
                 compact
-                label="voice answer"
-                onText={(t) => {
-                  setAnswers((a) => a.map((x, j) => (j === i ? appendPhrase(x, t) : x)));
-                  showEnd(answerRefs.current[i]);
+                label={questions.length > 1 ? `voice answer to question ${i + 1}` : "voice answer"}
+                onText={(t, joined) => {
+                  afterVoice(answerRefs.current[i]);
+                  setAnswers((a) => a.map((x, j) => (j === i ? appendPhrase(x, t, joined) : x)));
                 }}
-                onReplace={(draft, tidy) => setAnswers((a) => a.map((x, j) => (j === i ? replaceDraft(x, draft, tidy) : x)))}
+                onReplace={(draft, tidy) => {
+                  afterVoice(answerRefs.current[i]);
+                  setAnswers((a) => a.map((x, j) => (j === i ? replaceDraft(x, draft, tidy) : x)));
+                }}
               />
             </div>
           </div>
@@ -545,7 +571,9 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
       {hasDraft && (
         <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-3.5">
           <p className="text-sm font-medium text-ink">Already have a draft?</p>
-          <button type="button" className={buttonOutline} disabled={busy || voiceBusy} onClick={() => tighten(true)}>{busy ? "Thinking…" : "Tighten my message"}</button>
+          <button type="button" className={buttonOutline} disabled={busy || voiceBusy} onClick={() => tighten(true)}>
+            {busy ? "Thinking…" : voiceBusy ? "Finish your voice note first" : "Tighten my message"}
+          </button>
         </div>
       )}
       <label htmlFor="vent" className="text-[15px] font-semibold text-ink">What's on your mind?</label>
@@ -557,15 +585,18 @@ function FindYourWords({ recipients, maxLength, draft, facts, campaignLetter, to
           value={vent}
           onChange={(e) => setVent(e.target.value)}
           placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything"
-          className="min-w-0 flex-1 rounded-[6px] border border-field bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder focus:border-ink"
+          className={`min-w-0 flex-1 rounded-[6px] border bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder ${voiceOwner === "vent" ? "border-[#C8340F]" : "border-field focus:border-ink"}`}
         />
         <VoiceNote
           {...voiceProps("vent")}
-          onText={(t) => {
-            setVent((v) => appendPhrase(v, t));
-            showEnd(ventRef.current);
+          onText={(t, joined) => {
+            afterVoice(ventRef.current);
+            setVent((v) => appendPhrase(v, t, joined));
           }}
-          onReplace={(draft, tidy) => setVent((v) => replaceDraft(v, draft, tidy))}
+          onReplace={(draft, tidy) => {
+            afterVoice(ventRef.current);
+            setVent((v) => replaceDraft(v, draft, tidy));
+          }}
         />
       </div>
       {facts.length > 0 && (

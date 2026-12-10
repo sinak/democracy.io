@@ -4,6 +4,7 @@ import {
   TARGET_RATE,
   appendPhrase,
   draftOf,
+  fixSeams,
   replaceDraft,
   cleanTranscript,
   clock,
@@ -191,6 +192,46 @@ describe("small helpers", () => {
     expect(replaceDraft("I'm a parent. My son's school has two counselors.", draft, "x")).toBe("I'm a parent. My son's school has two counselors.");
     expect(draftOf(["We need you to vote against.", "the cuts."])).toBe("We need you to vote against the cuts.");
   });
+  it("only touches the text before a phrase from the same recording, and only on its own line", () => {
+    expect(appendPhrase("I typed this myself.", "and then spoke.", false)).toBe("I typed this myself. and then spoke.");
+    expect(appendPhrase("First line.\n", "and more.")).toBe("First line.\nand more.");
+    expect(appendPhrase("Hello. \t", "and more.")).toBe("Hello \tand more.");
+  });
+  it("replaces a draft only at the very end of the box, at a word boundary", () => {
+    expect(replaceDraft("Hi. Ends here.", "Ends here.", "Ends here!")).toBe("Hi. Ends here!");
+    expect(replaceDraft("Hi. Ends here.  \n", "Ends here.", "Ends here!")).toBe("Hi. Ends here!  \n");
+    // Typed after the draft: left alone.
+    expect(replaceDraft("Ends here. More typing", "Ends here.", "x")).toBe("Ends here. More typing");
+    // An earlier copy of the same words is never the one replaced.
+    expect(replaceDraft("Yes. No. Yes.", "Yes.", "Yes!")).toBe("Yes. No. Yes!");
+    // Mid-word: "dogs." doesn't end with the draft "gs." at a boundary.
+    expect(replaceDraft("I like dogs.", "gs.", "x")).toBe("I like dogs.");
+  });
+  it("fixes the seams between phrases from the whole recording, without changing words", () => {
+    const phrases = ["My son's school has one counselor.", "For 600 students.", "We need more help."];
+    const whole = "My son's school has one counselor for 600 students. We need more help.";
+    expect(fixSeams(phrases, whole)).toBe("My son's school has one counselor for 600 students. We need more help.");
+    // A comma at the seam comes across too.
+    expect(fixSeams(["When I got home.", "The water was brown."], "When I got home, the water was brown.")).toBe("When I got home, the water was brown.");
+    // "I" keeps its capital.
+    expect(fixSeams(["Every morning.", "I check the news."], "Every morning I check the news.")).toBe("Every morning I check the news.");
+    // A proper name keeps its capital when the whole version has it.
+    expect(fixSeams(["We wrote to.", "Senator Padilla."], "We wrote to Senator Padilla.")).toBe("We wrote to Senator Padilla.");
+    // The person's words win: a different word in the whole version doesn't come across.
+    expect(fixSeams(["It costs 20 dollars.", "Every month."], "It costs twenty dollars every month.")).toBe("It costs 20 dollars every month.");
+    // Seams the whole version can't be lined up with stay as they were.
+    expect(fixSeams(["Hello there.", "General store."], "Something else entirely.")).toBe("Hello there. General store.");
+    // The whole version ends a sentence there too: unchanged.
+    expect(fixSeams(["Fund schools.", "Thank you."], "Fund schools. Thank you.")).toBe("Fund schools. Thank you.");
+    // Questions and abbreviations stay.
+    expect(fixSeams(["Why?", "Because."], "Why because.")).toBe("Why? Because.");
+    expect(fixSeams(["I live in the U.S.", "And work."], "I live in the U.S. and work.")).toBe("I live in the U.S. And work.");
+    // Empty phrases are skipped; one phrase is returned as it is.
+    expect(fixSeams(["One.", "", "two."], "One two.")).toBe("One two.");
+    expect(fixSeams(["Only one."], "Only one")).toBe("Only one.");
+    // Matches the draft when nothing needs fixing.
+    expect(fixSeams(["A b.", "C d."], "")).toBe(draftOf(["A b.", "C d."]));
+  });
   it("names microphones readably", () => {
     expect(micLabel("MacBook Pro Microphone (Built-in)", 0)).toBe("MacBook Pro Microphone");
     expect(micLabel("Yeti Stereo Microphone (046d:0aba)", 1)).toBe("Yeti Stereo Microphone");
@@ -222,7 +263,7 @@ describe("wavSeconds", () => {
     at(compressed).setUint16(20, 85, true); // MP3 in a WAV wrapper
     const lying = wav();
     at(lying).setUint32(40, 10_000_000, true);
-    for (const b of [rate, stereo, compressed, lying, new Uint8Array(encodeWav(new Float32Array(0))), new Uint8Array(encodeWav(new Float32Array(16_000 * 26)))]) {
+    for (const b of [rate, stereo, compressed, lying, new Uint8Array(encodeWav(new Float32Array(0))), new Uint8Array(encodeWav(new Float32Array(16_000 * 31)))]) {
       expect(wavSeconds(b)).toBeNull();
     }
   });

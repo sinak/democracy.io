@@ -6,7 +6,7 @@ export const WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
 /** The only format the page sends: 16 kHz, 16-bit, mono PCM (see encodeWav in app/lib/voice.ts). */
 export const WAV_RATE = 16_000;
 /** The page sends a phrase at a time, never more than 20 seconds; allow a little slack. */
-export const MAX_SECONDS = 25;
+export const MAX_SECONDS = 30;
 export const MAX_WAV_BYTES = 44 + MAX_SECONDS * WAV_RATE * 2;
 
 /**

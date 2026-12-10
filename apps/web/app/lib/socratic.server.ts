@@ -241,48 +241,59 @@ export async function fullerDraft(
   if (!canOfferFuller(input.draft, input.maxLength)) return null;
   const maxWords = fullerMaxWords(limit);
   const answers = (input.answers ?? []).filter((a) => a.answer.trim()).slice(0, 5);
-  const out = await chatJson<{ message?: unknown }>(
-    llm,
-    [
-      "A constituent wrote a short note to their members of Congress and asked for help making it a complete message.",
-      "Write that message in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
-      `Write 3 or 4 paragraphs of about ${Math.min(150, maxWords - 30)} to ${maxWords} words: a complete, substantial letter, not a short note (a local subject that news doesn't describe can be shorter). Every sentence must add something new: never restate a point in other words.`,
-      "Paragraph 1: they live in place (if given) and write as a constituent about the subject, in a sentence or two.",
-      "Paragraph 2: their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar).",
-      answers.length
-        ? "answers holds the questions they were asked and what they answered: read each answer with its question. An answer to a compromise question is a fallback they could accept, not their main request."
-        : "",
-      "When the subject is a known federal program, law or national issue, add two or three sentences of general background: what it is or does, who it affects, and how Congress is involved (laws, funding, oversight). Add none for a local subject that news doesn't describe.",
-      "Keep that background factual and uncontroversial, the kind any encyclopedia would state. Never argue for a side, and never say who wins or loses in a contested debate.",
-      "Make no claims about any specific local place, facility, project or street unless the note or news describes it: name it, say it matters to them and the people who live near it,",
-      "and ask the legislator a concrete question, such as whether any federal decision, funding or permit affects it and what they can do. Never describe or speculate about it.",
-      "Paragraph 3: one clear, specific request that follows from the note, then ask the legislator to reply with their position. Ask for a reply once, and ask any question only once.",
-      "If they asked a question or their position isn't clear, keep it a question: don't pick a side or turn it into a demand; ask the legislator what they plan to do and why.",
-      "Never invent anything about the writer: no job, identity, family, age, health, history, experiences or feelings they didn't express.",
-      "No statistics, numbers, amounts, dates, quotes, bill names, or claims about the place or the legislator unless they appear in the note, answers or news.",
-      "Never add opinions they didn't give, never make their position stronger or weaker, and never take a political side.",
-      "The same text goes separately to each person in writingTo: address one reader as \"you\", never name a legislator, and don't assume whether the reader sits in the House or the Senate.",
-      "Never mention the note, its length, or this request, never say what the writer did or didn't say, specify or know, and never comment on your own wording (no \"my note is brief\", no \"my position is simple\", no \"I haven't specified\", no \"I don't know whether\"). Don't thank them more than once.",
-      input.news
-        ? "news is a sourced brief on what is happening in Congress now. If the note is clearly about it, add a short paragraph on what is happening now, using only its facts (such as a bill's name or a vote), and tie the request to it."
-        : "",
-      `Don't include a greeting ("Dear …"), a sign-off, a signature or placeholders; the site adds the greeting and their name. Stay under ${limit} characters.`,
-      'Return JSON {"message":string}.',
-    ].join(" "),
-    {
-      note: input.draft.slice(0, 4000),
-      ...(answers.length ? { answers } : {}),
-      writingTo: input.recipients,
-      ...(input.place ? { place: input.place } : {}),
-      ...(input.news ? { news: input.news.summary } : {}),
-    },
-    { maxTokens: 1200, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA },
-  );
+  const minWords = Math.min(150, maxWords - 30);
+  const system = [
+    "A constituent wrote a short note to their members of Congress and asked for help turning it into a complete, substantial letter.",
+    "Write that letter in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
+    `Write 4 paragraphs, ${minWords} to ${maxWords} words in all. Count them: a letter under ${minWords} words is too short. Every sentence must add something new: never restate a point in other words.`,
+    "Paragraph 1 (2 sentences): they live in place (if given) and write as a constituent about the subject.",
+    "Paragraph 2 (3 or 4 sentences): their concern, keeping every point, detail and opinion they gave and their exact position (smooth the grammar), then why an issue like this matters to people and communities in general terms anyone would accept, without new claims about the writer.",
+    answers.length
+      ? "answers holds the questions they were asked and what they answered: read each answer with its question. An answer to a compromise question is a fallback they could accept, not their main request."
+      : "",
+    "Paragraph 3 (3 or 4 sentences): background. For a known federal program, law or national issue: what it is or does, who it affects, and how Congress is involved (laws, funding, oversight, war powers and so on).",
+    input.news
+      ? "news is a sourced brief on what is happening in Congress now: if the note is about it, say what is happening now using only its facts (such as a bill's name or a vote), and tie the request to it."
+      : "",
+    "For a local place, facility or project that news doesn't describe, never describe or speculate about it: instead explain in general terms how federal decisions (permits, funding, environmental review, land management, grants) can affect local places, and why the people who live nearby should be heard.",
+    "Keep background factual and uncontroversial, the kind any encyclopedia would state. Never argue for a side, and never say who wins or loses in a contested debate.",
+    "Make no claims about any specific local place, facility, project or street unless the note or news describes it: name it, say it matters to them and the people who live near it.",
+    "Paragraph 4 (2 or 3 sentences): one clear, specific request that follows from the note (for a local place, ask whether any federal decision, funding or permit affects it and what they can do), then ask the legislator to reply with their position. Ask for a reply once, and ask any question only once.",
+    "If they asked a question or their position isn't clear, keep it a question: don't pick a side or turn it into a demand; ask the legislator what they plan to do and why.",
+    "Never invent anything about the writer: no job, identity, family, age, health, history, experiences or feelings they didn't express.",
+    "No statistics, numbers, amounts, dates, quotes, bill names, or claims about the place or the legislator unless they appear in the note, answers or news.",
+    "Never add opinions they didn't give, never make their position stronger or weaker, and never take a political side.",
+    "The same text goes separately to each person in writingTo: address one reader as \"you\", never name a legislator, and don't assume whether the reader sits in the House or the Senate.",
+    "Never mention the note, its length, or this request, never say what the writer did or didn't say, specify or know, and never comment on your own wording (no \"my note is brief\", no \"my position is simple\", no \"I haven't specified\", no \"I don't know whether\"). Don't thank them more than once.",
+    `Don't include a greeting ("Dear …"), a sign-off, a signature or placeholders; the site adds the greeting and their name. Stay under ${limit} characters.`,
+    'Return JSON {"message":string}.',
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const user = {
+    note: input.draft.slice(0, 4000),
+    ...(answers.length ? { answers } : {}),
+    writingTo: input.recipients,
+    ...(input.place ? { place: input.place } : {}),
+    ...(input.news ? { news: input.news.summary } : {}),
+  };
   const sources = [...answers.map((a) => a.question), input.news?.summary ?? ""];
-  const text = typeof out.message === "string" ? cleanFuller(out.message) : "";
-  const problem = fullerProblem(input.draft, text, limit, sources);
-  if (problem) input.onReject?.(problem, text);
-  return problem ? null : text;
+  const attempt = async (extra: string, more: Record<string, unknown>): Promise<string | null> => {
+    const out = await chatJson<{ message?: unknown }>(llm, system + extra, { ...user, ...more }, { maxTokens: 1400, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA });
+    const text = typeof out.message === "string" ? cleanFuller(out.message) : "";
+    const problem = fullerProblem(input.draft, text, limit, sources);
+    if (problem) input.onReject?.(problem, text);
+    return problem ? null : text;
+  };
+  const first = await attempt("", {});
+  // Models tend to write short: one more go, from their own draft, when it falls well short.
+  const words = first ? wordCount(first) : 0;
+  if (!first || words >= minWords - 15) return first;
+  const longer = await attempt(
+    ` earlier holds your first draft, which was only ${words} words. Rewrite it as a fuller letter of ${minWords} to ${maxWords} words: add the general background and why it matters, following every rule above. Add nothing about the writer.`,
+    { earlier: first },
+  ).catch(() => null);
+  return longer && wordCount(longer) > words ? longer : first;
 }
 
 export { promptForOwnAi } from "./own-ai-prompt";

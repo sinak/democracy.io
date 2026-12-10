@@ -244,12 +244,13 @@ export function draftOf(phrases: string[]): string {
 
 /** A word reduced to its letters and digits, for lining two transcripts up. */
 const bare = (w: string) => w.toLowerCase().replace(/[^a-z0-9]/g, "");
-const tokens = (t: string) => t.split(/\s+/).filter((w) => bare(w));
+/** Words with their punctuation. A lone dash or "..." stays a token, so no match can reach across it. */
+const tokens = (t: string) => t.split(/\s+/).filter(Boolean);
 
-/** Where `needle` (bare words) occurs in `hay` (bare words), if exactly once. */
-function findOnce(hay: string[], needle: string[]): number {
+/** Where `needle` occurs in `hay` at or after `from`, if exactly once there. */
+function findOnce(hay: string[], needle: string[], from = 0): number {
   let found = -1;
-  for (let i = 0; i + needle.length <= hay.length; i++) {
+  for (let i = from; i + needle.length <= hay.length; i++) {
     if (needle.every((w, j) => hay[i + j] === w)) {
       if (found >= 0) return -1;
       found = i;
@@ -258,53 +259,74 @@ function findOnce(hay: string[], needle: string[]): number {
   return found;
 }
 
+/** The speech model's closing period or "..." on a phrase (not "?", "!" or the dot of "U.S."). */
+const CLOSING_STOP = /(\w\w)(?:\.\.\.|\u2026|\.)[ \t]*$/;
+
 /**
  * Fixes the seams between phrases. Each phrase is transcribed on its own (so words
  * appear quickly), which makes the speech model end each one with a period, even
  * mid-sentence. `whole` is the same stretch of audio transcribed in one go, which
- * punctuates the seams properly. The person's words are never changed: only the
+ * often punctuates the seams properly. The person's words are never changed: only the
  * punctuation and capital letter at each seam are taken from `whole`, and only where
- * the words on both sides of the seam match it exactly. Elsewhere the seam stays as
- * appendPhrase joined it.
+ * the words on both sides of the seam match it exactly, once. Anything unclear keeps
+ * the seam as appendPhrase joined it, which is the text already in the box.
  */
 export function fixSeams(phrases: string[], whole: string): string {
   const parts = phrases.filter((p) => p.trim());
-  const hay = tokens(whole);
+  const draft = draftOf(parts);
+  // Sometimes the whole recording comes back unpunctuated ("i pay 400 a month"): no use.
+  const w = whole.trim();
+  if (!/^["'(]?[A-Z0-9]/.test(w) || !/[.?!]/.test(w) || /(^|\s)i(\s|'|$)/.test(w)) return draft;
+  const hay = tokens(w);
   const bareHay = hay.map(bare);
+  const bareDraft = tokens(draft).map(bare);
   let out = parts[0] ?? "";
+  let after = 0;
   for (let k = 1; k < parts.length; k++) {
     const next = parts[k];
     // Two words either side of the seam, or fewer if the whole version heard a word differently.
+    // The words must occur once in each version, in order, so two seams can't share a match.
     let left: string[] = [];
     let at = -1;
     for (const [l, r] of [[2, 2], [1, 2], [2, 1], [1, 1]]) {
       left = tokens(out).slice(-l);
       const right = tokens(next).slice(0, r);
-      at = left.length && right.length ? findOnce(bareHay, [...left, ...right].map(bare)) : -1;
+      if (left.length < l || right.length < r) continue;
+      const needle = [...left, ...right].map(bare);
+      if (needle.some((x) => !x) || findOnce(bareDraft, needle) < 0) continue;
+      at = findOnce(bareHay, needle, after);
       if (at >= 0) break;
     }
     if (at < 0) {
       out = appendPhrase(out, next);
       continue;
     }
+    after = at + left.length;
     const end = hay[at + left.length - 1];
     const first = hay[at + left.length];
-    // The whole recording ends a sentence here too: keep the seam as it is.
-    if (/[.?!]["')\]]*$/.test(end)) {
+    const body = out.replace(/[ \t]+$/, "");
+    if (/[.?!]["')\]]*$/.test(end) && !/\.\.\.$|\u2026$/.test(end)) {
+      // A sentence ends here in the whole version too: keep the stop, with a capital after it.
+      if (/[.?!]["')\]]*$/.test(body) && /^[A-Z]/.test(first) && /^[a-z]/.test(next)) {
+        out = `${body} ${next[0].toUpperCase()}${next.slice(1)}`;
+      } else out = appendPhrase(out, next);
+      continue;
+    }
+    // Only a plain word or a comma in the whole version means "carry on". A colon, dash or
+    // "..." there is left as it was.
+    const comma = /,$/.test(end);
+    if (!comma && !/[a-z0-9']$/i.test(end)) {
       out = appendPhrase(out, next);
       continue;
     }
-    // Drop the phrase's closing period (not a "?", "!" or an abbreviation such as "U.S."),
-    // and take a comma from the whole version if it has one.
-    let joined = out.replace(/(\w\w)\.([ \t]*)$/, "$1");
-    if (joined !== out.trimEnd() && /,$/.test(end) && !/[,;:]$/.test(joined)) joined += ",";
-    if (joined === out.trimEnd()) {
+    const joined = body.replace(CLOSING_STOP, "$1");
+    if (joined === body) {
       out = appendPhrase(out, next);
       continue;
     }
-    // Lower-case the next word if the whole version does ("For" -> "for"), but never "I", "I'm".
-    const lower = /^[a-z]/.test(first) && /^[A-Z][a-z]/.test(next) && !/^I\b/.test(next);
-    out = `${joined} ${lower ? next[0].toLowerCase() + next.slice(1) : next}`;
+    // "For" -> "for" when the whole version has it lower case. "I" and names keep their capital there.
+    const lower = /^[a-z]/.test(first) && /^(?:A(?=[\s,]|$)|[A-Z][a-z])/.test(next);
+    out = `${joined}${comma ? "," : ""} ${lower ? next[0].toLowerCase() + next.slice(1) : next}`;
   }
   return out;
 }

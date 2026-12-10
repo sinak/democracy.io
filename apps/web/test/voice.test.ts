@@ -232,6 +232,24 @@ describe("small helpers", () => {
     // Matches the draft when nothing needs fixing.
     expect(fixSeams(["A b.", "C d."], "")).toBe(draftOf(["A b.", "C d."]));
   });
+  it("leaves seams alone when the whole version is unclear (found in review and on real Whisper)", () => {
+    // Real Whisper: the whole stretch came back unpunctuated. It must not remove a real period.
+    const insulin = ["The thing that worries me most is", "how expensive insulin has become.", "I pay $400 a month."];
+    expect(fixSeams(insulin, "thing that worries me most is how expensive insulin has become i pay 400 a month")).toBe(draftOf(insulin));
+    // A confirmed sentence break keeps its period, and gets its capital back.
+    expect(fixSeams(["Vote now.", "please listen."], "Vote now. Please listen.")).toBe("Vote now. Please listen.");
+    // Colons, semicolons and dashes in the whole version don't turn into run-ons.
+    expect(fixSeams(["One thing is clear.", "We need help."], "One thing is clear: we need help.")).toBe("One thing is clear. We need help.");
+    expect(fixSeams(["I called twice.", "Nobody answered."], "I called twice; nobody answered.")).toBe("I called twice. Nobody answered.");
+    expect(fixSeams(["I don't know.", "We tried."], "I don't know — we tried.")).toBe("I don't know. We tried.");
+    // Two seams with the same words can't borrow from one match.
+    const twice = ["We need help.", "Please listen.", "I can help.", "Please call."];
+    expect(fixSeams(twice, "We need it. Please listen. I can help, please call.")).toBe("We need help. Please listen. I can help, please call.");
+    // "A" is lower-cased mid-sentence like any other word.
+    expect(fixSeams(["My son's school needs.", "A full-time nurse."], "My son's school needs a full-time nurse.")).toBe("My son's school needs a full-time nurse.");
+    // A trailing "..." is dropped when the sentence runs on.
+    expect(fixSeams(["I'm writing because...", "The clinic is closing."], "I'm writing because the clinic is closing.")).toBe("I'm writing because the clinic is closing.");
+  });
   it("names microphones readably", () => {
     expect(micLabel("MacBook Pro Microphone (Built-in)", 0)).toBe("MacBook Pro Microphone");
     expect(micLabel("Yeti Stereo Microphone (046d:0aba)", 1)).toBe("Yeti Stereo Microphone");

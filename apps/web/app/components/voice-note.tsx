@@ -23,6 +23,8 @@ const REQUEST_TIMEOUT_MS = 20_000;
  * back. It holds up the next words, so a slow one is dropped and the quick draft stays.
  */
 const TIDY_WAIT_MS = 4_000;
+/** What a short answer box tells screen readers when its words are in (others see them land). */
+const ANSWER_ADDED = "Answer added.";
 
 interface Mic {
   id: string;
@@ -150,6 +152,7 @@ export function VoiceNote({
   onBusyChange,
   compact = false,
   disabled = false,
+  blockedReason,
   hidden = false,
   label = "voice note",
 }: {
@@ -165,6 +168,8 @@ export function VoiceNote({
   compact?: boolean;
   /** Another voice note on the page is recording, or the page is busy. */
   disabled?: boolean;
+  /** Why it's disabled, shown on hover. */
+  blockedReason?: string;
   /** The box went out of sight (another tab, or the campaign letter as written): recording stops. */
   hidden?: boolean;
   /** What a recording is called in the button's spoken label: "voice note", "voice answer". */
@@ -315,8 +320,17 @@ export function VoiceNote({
       if (!r) controller.abort();
       s.inFlight--;
       if (session.current === s) setPending(s.inFlight);
-      // A refusal here (rate limit, voice off) is left to the next phrase to report: the words are already in.
-      if (!r || s.abandoned || s.terminal || !r.res.ok || typeof r.out.text !== "string") return;
+      if (!r || s.abandoned || s.terminal) return;
+      if (r.out.enabled === false || r.out.stop) {
+        // Refused (rate limit, voice off): the words already in the box stay, and recording stops.
+        s.terminal = true;
+        s.serverOff = r.out.enabled === false;
+        s.failed = r.out.error ?? "Voice notes aren't available right now. You can type instead.";
+        s.requests.forEach((c) => c.abort());
+        if (session.current === s && !s.ended) void stop();
+        return;
+      }
+      if (!r.res.ok || typeof r.out.text !== "string") return;
       const draft = draftOf(st.drafts);
       const tidy = fixSeams(st.drafts, cleanTranscript(r.out.text));
       if (draft && tidy !== draft) onReplaceRef.current?.(draft, tidy);
@@ -445,7 +459,7 @@ export function VoiceNote({
   }
 
   async function start() {
-    if (session.current) return;
+    if (session.current || hidden) return;
     setProblem(null);
     setWarning(null);
     setDone(null);
@@ -545,7 +559,8 @@ export function VoiceNote({
     }, 250);
   }
 
-  async function stop(note?: string) {
+  /** quiet: stopped because the box went out of sight, so silence so far isn't a problem worth an alert. */
+  async function stop(note?: string, quiet = false) {
     const s = session.current;
     if (!s || s.ended) return;
     s.ended = true;
@@ -578,6 +593,7 @@ export function VoiceNote({
     const name = s.micName;
     const more = micCount.current > 1;
     if (s.failed) setProblem(s.words ? `${s.failed} The words before that are in the box.` : s.failed);
+    else if (quiet && s.words === 0) return;
     else if (s.peak < DEAD_MIC_LEVEL)
       setProblem(`No sound came from ${name}. It may be muted or the wrong microphone. ${more ? "Pick another one below, or check" : "Check"} your device's sound settings.`);
     else if (s.phrases === 0)
@@ -587,8 +603,8 @@ export function VoiceNote({
           : `We didn't hear any speech from ${name}. Try again a little closer${more ? ", or pick another microphone" : ""}.`,
       );
     else if (s.words === 0) setProblem("We heard you, but couldn't make out the words. Try again a little closer to the microphone.");
-    // A short answer box shows its words right there; a count would only add clutter.
-    else setDone(note ?? (compact ? null : `Added ${s.words} ${s.words === 1 ? "word" : "words"}. Edit them as you like.`));
+    // A short answer box shows its words right there: only screen readers get told.
+    else setDone(note ?? (compact ? ANSWER_ADDED : `Added ${s.words} ${s.words === 1 ? "word" : "words"}. Edit them as you like.`));
   }
 
   async function chooseMic(id: string) {
@@ -635,8 +651,16 @@ export function VoiceNote({
   const stopRef = useRef(stop);
   stopRef.current = stop;
   useEffect(() => {
-    if (hidden) void stopRef.current();
+    if (hidden) void stopRef.current(undefined, true);
   }, [hidden]);
+  // Nor by a browser tab they've left.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) void stopRef.current(undefined, true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   if (!canRecord) return null;
   if (serverOff) {
@@ -659,7 +683,7 @@ export function VoiceNote({
         aria-label={live ? `Stop recording the ${label}` : `Talk: record a ${label}`}
         aria-pressed={live}
         disabled={phase === "finishing" || blocked}
-        title={blocked ? "Finish the other recording first" : undefined}
+        title={blocked ? blockedReason : undefined}
         onClick={() => (live ? void stop() : void start())}
         className={`inline-flex h-14 w-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[6px] border text-[11px] font-semibold disabled:opacity-60 ${phase === "finishing" ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"} ${
           live ? "border-[#C8340F] bg-[#C8340F] text-white" : "border-field bg-white text-ink hover:border-ink"
@@ -718,7 +742,7 @@ export function VoiceNote({
           </p>
         )}
         {done && !problem && phase === "idle" && (
-          <p role="status" className="text-muted">
+          <p role="status" className={done === ANSWER_ADDED ? "sr-only" : "text-muted"}>
             {done}
           </p>
         )}

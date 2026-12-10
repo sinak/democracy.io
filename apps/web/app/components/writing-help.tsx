@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { applyEdits, locate, refreshContexts, toggleAt, type AppliedEdit, type Edit } from "~/lib/applied-edits";
 import { Link } from "react-router";
 import { appendPhrase, replaceDraft } from "~/lib/voice";
@@ -186,29 +186,65 @@ function FindYourWords({
   /** Which box's voice note is recording or finishing ("vent", "q0", "q1"…), if any. Only one at a time. */
   const [voiceOwner, setVoiceOwner] = useState<string | null>(null);
   const voiceBusy = voiceOwner !== null;
-  const voiceProps = (key: string) => ({
-    addressToken,
-    hidden: voiceOff,
-    disabled: busy || (voiceBusy && voiceOwner !== key),
-    onBusyChange: (b: boolean) => setVoiceOwner((o) => (b ? key : o === key ? null : o)),
-  });
+  const voiceProps = (key: string) => {
+    const other = voiceBusy && voiceOwner !== key;
+    return {
+      addressToken,
+      hidden: voiceOff,
+      disabled: busy || other,
+      blockedReason: other ? "Finish the other recording first" : "Wait for the writing help to finish",
+      onBusyChange: (b: boolean) => setVoiceOwner((o) => (b ? key : o === key ? null : o)),
+    };
+  };
   /** The box being dictated into gets the recording colour. */
   const voiceBorder = (key: string) => (voiceOwner === key ? "border-[#C8340F]" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
   const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  // Each box's text as it is now ("vent", "q0"…), and as dictation last left it.
+  const textNow = useRef<Record<string, string>>({});
+  textNow.current = { vent, ...Object.fromEntries(answers.map((a, i) => [`q${i}`, a])) };
+  const voiceLeft = useRef<Record<string, string>>({});
+  // Where the cursor was in the box dictation is changing, to put it back once the new text is in.
+  const caret = useRef<{ el: HTMLTextAreaElement; prev: string; from: number; to: number; dir: "forward" | "backward" | "none" } | null>(null);
+  const scrollDown = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    const c = caret.current;
+    caret.current = null;
+    if (c && document.activeElement === c.el && c.el.value !== c.prev) {
+      // The change is one stretch of the box: positions before it stay, positions after it move with it.
+      const next = c.el.value;
+      let head = 0;
+      while (head < c.prev.length && head < next.length && c.prev[head] === next[head]) head++;
+      const shift = next.length - c.prev.length;
+      const map = (o: number) => (o <= head ? o : Math.min(next.length, Math.max(head, o + shift)));
+      c.el.setSelectionRange(map(c.from), map(c.to), c.dir);
+    }
+    const el = scrollDown.current;
+    scrollDown.current = null;
+    if (el) el.scrollTop = el.scrollHeight;
+  });
   /**
-   * Call just before dictated words change a box. If the person is typing in it, their
-   * cursor stays where it was (setting the text would throw it to the end); otherwise
-   * the newest words are scrolled into view.
+   * Hooks one box up to its voice note. Dictation only builds on its own words: once the
+   * person has typed in the box, a new phrase can't touch their text before it, and the
+   * tidy pass is skipped. Their cursor stays where it was; otherwise the newest words
+   * are scrolled into view.
    */
-  const afterVoice = (el: HTMLTextAreaElement | null | undefined) => {
-    if (!el) return;
-    const typing = document.activeElement === el;
-    const { selectionStart: from, selectionEnd: to } = el;
-    requestAnimationFrame(() => {
-      if (!typing) el.scrollTop = el.scrollHeight;
-      else if (document.activeElement === el) el.setSelectionRange(Math.min(from, el.value.length), Math.min(to, el.value.length));
-    });
+  const dictation = (key: string, el: () => HTMLTextAreaElement | null | undefined, set: (text: string) => void) => {
+    const apply = (change: (text: string, ours: boolean) => string) => {
+      const prev = textNow.current[key] ?? "";
+      const next = change(prev, prev === voiceLeft.current[key]);
+      if (next === prev) return;
+      textNow.current[key] = voiceLeft.current[key] = next;
+      const box = el();
+      if (box && document.activeElement === box) {
+        caret.current = { el: box, prev, from: box.selectionStart, to: box.selectionEnd, dir: box.selectionDirection ?? "none" };
+      } else scrollDown.current = box ?? null;
+      set(next);
+    };
+    return {
+      onText: (t: string, joined: boolean) => apply((x, ours) => appendPhrase(x, t, joined && ours)),
+      onReplace: (draft: string, tidy: string) => apply((x, ours) => (ours ? replaceDraft(x, draft, tidy) : x)),
+    };
   };
   const resultsRef = useRef<HTMLHeadingElement>(null);
   const questionsRef = useRef<HTMLHeadingElement>(null);
@@ -542,14 +578,11 @@ function FindYourWords({
                 {...voiceProps(`q${i}`)}
                 compact
                 label={questions.length > 1 ? `voice answer to question ${i + 1}` : "voice answer"}
-                onText={(t, joined) => {
-                  afterVoice(answerRefs.current[i]);
-                  setAnswers((a) => a.map((x, j) => (j === i ? appendPhrase(x, t, joined) : x)));
-                }}
-                onReplace={(draft, tidy) => {
-                  afterVoice(answerRefs.current[i]);
-                  setAnswers((a) => a.map((x, j) => (j === i ? replaceDraft(x, draft, tidy) : x)));
-                }}
+                {...dictation(
+                  `q${i}`,
+                  () => answerRefs.current[i],
+                  (text) => setAnswers((a) => a.map((x, j) => (j === i ? text : x))),
+                )}
               />
             </div>
           </div>
@@ -589,14 +622,7 @@ function FindYourWords({
         />
         <VoiceNote
           {...voiceProps("vent")}
-          onText={(t, joined) => {
-            afterVoice(ventRef.current);
-            setVent((v) => appendPhrase(v, t, joined));
-          }}
-          onReplace={(draft, tidy) => {
-            afterVoice(ventRef.current);
-            setVent((v) => replaceDraft(v, draft, tidy));
-          }}
+          {...dictation("vent", () => ventRef.current, setVent)}
         />
       </div>
       {facts.length > 0 && (

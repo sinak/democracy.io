@@ -165,7 +165,11 @@ export function CampaignForm({
               <button name="intent" value="draft" className={buttonOutline} disabled={busy} formNoValidate>Save draft</button>
             </>
           )}
-          <span className="text-sm text-muted">Published campaigns get an automatic content review before they can appear in Trending.</span>
+          <span className="text-sm text-muted">
+            {mode === "edit-published"
+              ? "Published campaigns get an automatic content review before they can appear in Trending."
+              : "Once it's published, you'll get a link to share and code to put the campaign on your own website. Published campaigns get an automatic content review before they can appear in Trending."}
+          </span>
         </div>
       </Form>
 

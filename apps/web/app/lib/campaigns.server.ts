@@ -312,7 +312,7 @@ export async function campaignsCreatedToday(db: D1Database, userId: string): Pro
 }
 
 /** Whether people can send through this campaign right now. */
-export function isJoinable(c: CampaignRow): boolean {
+export function isJoinable(c: Pick<CampaignRow, "status" | "moderation_status">): boolean {
   return c.status === "published" && c.moderation_status !== "blocked";
 }
 

@@ -78,6 +78,23 @@ export function embedStartHref(o: EmbedOptions, start: EmbedStart = {}): string 
   return withEmbed(`/embed${s ? `?${s}` : ""}`, o);
 }
 
+const escapeAttr = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\s+/g, " ");
+
+/** The iframe + embed.js code an embedder pastes into their page. `site` is this site's origin, without a trailing slash. */
+export function embedSnippet(site: string, o: EmbedOptions, start: EmbedStart, title: string): string {
+  return (
+    `<iframe src="${escapeAttr(site + embedStartHref(o, start))}" title="${escapeAttr(title)}" ` +
+    `style="width:100%;max-width:680px;height:${o.compact ? 560 : 720}px;border:0;color-scheme:light" allow="microphone; clipboard-write; web-share" loading="lazy"></iframe>\n` +
+    `<script src="${escapeAttr(site)}/embed.js" async></script>`
+  );
+}
+
+/** The iframe title for a campaign's form (screen readers announce it on the host page). */
+export function campaignEmbedTitle(title: string): string {
+  return `${title}: write to Congress (Democracy.io)`;
+}
+
 /** What a pasted Democracy.io link points at, as /embed parameters. `host` is this site's own host (staging, previews). */
 export function startFromLink(raw: string, host: string): EmbedStart | null {
   let url: URL;

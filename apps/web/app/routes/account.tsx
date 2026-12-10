@@ -2,6 +2,7 @@ import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/account";
 import { ErrorList, Page, buttonDark, buttonOutline, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
+import { isJoinable, type CampaignRow } from "~/lib/campaigns.server";
 import { deleteAccount, requireUser, sessionCookie, signOut } from "~/lib/auth.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
@@ -26,11 +27,18 @@ export async function loader({ request }: Route.LoaderArgs) {
       .bind(user.id)
       .all<{ batch_id: string; at: string; subject: string; recipients: string; is_public: number; status: string }>(),
     env.DB.prepare("SELECT slug, title, status, moderation_status FROM campaigns WHERE organizer_user_id = ? ORDER BY created_at DESC").bind(user.id).all<{
-      slug: string; title: string; status: string; moderation_status: string;
+      slug: string; title: string; status: CampaignRow["status"]; moderation_status: CampaignRow["moderation_status"];
     }>(),
   ]);
   if (!profile?.visibility) throw redirect("/welcome?next=/account");
-  return { email: user.email, profile, saved, facts: facts.results, messages: messages.results, campaigns: campaigns.results };
+  return {
+    email: user.email,
+    profile,
+    saved,
+    facts: facts.results,
+    messages: messages.results,
+    campaigns: campaigns.results.map((c) => ({ ...c, embeddable: isJoinable(c) })),
+  };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -157,10 +165,17 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               {d.campaigns.map((c) => (
                 <li key={c.slug} className="flex flex-wrap items-center justify-between gap-2 p-4">
                   <Link to={`/c/${c.slug}`} className="font-semibold">{c.title}</Link>
-                  <span className="flex items-center gap-3 text-sm text-muted">
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
                     {c.status}
                     {c.moderation_status === "blocked" ? " · blocked" : ""}
-                    <Link to={`/c/${c.slug}/edit`}>Edit</Link>
+                    {c.embeddable && (
+                      <Link to={`/c/${c.slug}#embed`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Embed on your site: ${c.title}`}>
+                        Embed on your site
+                      </Link>
+                    )}
+                    <Link to={`/c/${c.slug}/edit`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Edit: ${c.title}`}>
+                      Edit
+                    </Link>
                   </span>
                 </li>
               ))}

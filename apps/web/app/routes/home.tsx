@@ -76,7 +76,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 Who represents you?
               </h2>
               {loaderData.deleted && (
-                <p role="status" className="rounded-[6px] border border-[#E5B8AC] bg-tint px-3.5 py-2.5 text-[15px] text-ink">
+                <p role="status" className="rounded-[6px] border border-tint-line bg-tint px-3.5 py-2.5 text-[15px] text-ink">
                   Your account and its data have been deleted.
                 </p>
               )}
@@ -110,7 +110,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 {busy ? "Finding your legislators…" : "Find my legislators"} <span aria-hidden="true" className="ml-2">→</span>
               </button>
             </div>
-            <p className="flex items-center justify-center gap-2 rounded-b-[7px] border-t border-line bg-[#F9F9FA] px-5 py-3 text-center text-[14px] text-muted sm:px-7">
+            <p className="flex items-center justify-center gap-2 rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3 text-center text-[14px] text-muted sm:px-7">
               <svg width="14" height="17" viewBox="0 0 16 18" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
                 <rect x="2.5" y="8" width="11" height="8" rx="1.5" />
                 <path d="M5 8V5a3 3 0 0 1 6 0v3m-3 3v2" />
@@ -167,7 +167,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       </section>
 
       {loaderData.topics.length > 0 && (
-        <section className="border-t border-line bg-white" aria-labelledby="trend-h">
+        <section className="border-t border-line bg-paper" aria-labelledby="trend-h">
           <div className="mx-auto max-w-[1140px] px-5 py-11 sm:px-6 md:py-14">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <h2 id="trend-h" className="font-display text-[28px] leading-tight font-semibold tracking-[-0.015em] text-ink sm:text-[32px]">
@@ -182,7 +182,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                 <li key={t.slug}>
                   <Link
                     to={`/topics/${t.slug}`}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-[15px] font-medium text-ink no-underline transition-colors hover:border-ink hover:bg-sand sm:gap-2.5 sm:px-4"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-line bg-paper px-4 py-2 text-[15px] font-medium text-ink no-underline transition-colors hover:border-ink hover:bg-sand sm:gap-2.5 sm:px-4"
                   >
                     <span>{t.name}</span>
                     <span className="text-[13px] font-medium text-muted tabular-nums">
@@ -197,7 +197,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
       )}
 
       {loaderData.campaigns.length > 0 && (
-        <section className="border-t border-line bg-[#F9F9FA]" aria-labelledby="camp-h">
+        <section className="border-t border-line bg-paper-2" aria-labelledby="camp-h">
           <div className="mx-auto max-w-[1140px] px-5 py-12 sm:px-6 md:py-16">
             <div className="flex flex-wrap items-baseline justify-between gap-3">
               <h2 id="camp-h" className="font-display text-[28px] leading-tight font-semibold tracking-[-0.015em] text-ink sm:text-[32px]">

@@ -19,7 +19,7 @@ function defaultIndex(t: Trend) {
 }
 
 // A partial period is hatched, so it reads differently without relying on a paler color.
-const PARTIAL_FILL = "repeating-linear-gradient(135deg, var(--color-link) 0 2px, #fff 2px 5px)";
+const PARTIAL_FILL = "repeating-linear-gradient(135deg, var(--color-link) 0 2px, var(--color-paper) 2px 5px)";
 
 export function TrendChart({
   id,
@@ -86,7 +86,7 @@ export function TrendChart({
                 onClick={() => pick(r)}
                 className={
                   "min-h-[36px] rounded-full px-3.5 font-medium transition-colors " +
-                  (range === r ? "bg-white text-ink shadow-[0_1px_3px_rgba(43,43,46,0.14)]" : "text-muted hover:text-ink")
+                  (range === r ? "bg-paper text-ink shadow-[0_1px_3px_rgba(43,43,46,0.14)]" : "text-muted hover:text-ink")
                 }
               >
                 {r === "year" ? "Past year" : "All time"}
@@ -159,7 +159,7 @@ export function TrendChart({
             <span
               key={v}
               aria-hidden="true"
-              className="pointer-events-none absolute left-0 rounded-sm bg-white/85 pr-1 text-[12px] leading-none text-muted tabular-nums"
+              className="pointer-events-none absolute left-0 rounded-sm bg-paper/85 pr-1 text-[12px] leading-none text-muted tabular-nums"
               style={{ bottom: `calc(${(v / trend.max) * 100}% - 15px)` }}
             >
               {compact(v)}

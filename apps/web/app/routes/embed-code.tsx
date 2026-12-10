@@ -150,7 +150,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 <p className="text-[15px] text-body">A general form: people write their own message about anything.</p>
               )}
               {d.target.kind === "campaign" && !d.target.joinable && (
-                <p role="status" className="rounded-[6px] border border-[#DC9786] bg-tint px-3.5 py-2.5 text-[15px] text-[#7A1E10]">
+                <p role="status" className="rounded-[6px] border border-alert-line bg-tint px-3.5 py-2.5 text-[15px] text-alert-ink">
                   This campaign isn't taking letters right now, so the form will say so.
                 </p>
               )}
@@ -181,7 +181,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   </button>
                 </div>
                 {d.linkError && (
-                  <p id="link-error" role="alert" className="text-[14.5px] text-[#A3201A]">
+                  <p id="link-error" role="alert" className="text-[14.5px] text-danger">
                     {d.linkError}
                   </p>
                 )}
@@ -193,11 +193,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-1 text-[15px] font-semibold text-ink">Button and link color</legend>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                  <input type="radio" name="accentOn" checked={!accentOn} onChange={() => setAccentOn(false)} className="size-4 accent-[#D23C0E]" />
+                  <input type="radio" name="accentOn" checked={!accentOn} onChange={() => setAccentOn(false)} className="size-4 accent-link" />
                   Democracy.io's red gradient
                 </label>
                 <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                  <input type="radio" name="accentOn" checked={accentOn} onChange={() => setAccentOn(true)} className="size-4 accent-[#D23C0E]" />
+                  <input type="radio" name="accentOn" checked={accentOn} onChange={() => setAccentOn(true)} className="size-4 accent-link" />
                   Your color
                 </label>
                 {accentOn && (
@@ -207,7 +207,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                       aria-label="Pick a color"
                       value={`#${/^[0-9a-f]{6}$/i.test(accent) ? accent : "1a5fb4"}`}
                       onChange={(e) => setAccent(e.target.value.slice(1))}
-                      className="h-11 w-14 cursor-pointer rounded-[6px] border border-field bg-white p-1"
+                      className="h-11 w-14 cursor-pointer rounded-[6px] border border-field bg-paper p-1"
                     />
                     <label className="flex items-center gap-1.5 text-[15px] text-muted">
                       <span aria-hidden="true">#</span>
@@ -253,7 +253,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 </select>
               </label>
               <label className="flex min-h-[40px] cursor-pointer items-start gap-2.5 text-[15px] leading-snug">
-                <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[#D23C0E]" />
+                <input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-link" />
                 <span>
                   <span className="font-semibold text-ink">Compact</span>
                   <span className="block text-muted">Smaller heading, no intro text or progress steps. Good for sidebars.</span>
@@ -324,7 +324,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                   <label
                     key={o.label}
                     className={`flex min-h-[40px] cursor-pointer items-center rounded-[4px] px-3.5 text-[14.5px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
-                      phone === o.v ? "bg-white font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
+                      phone === o.v ? "bg-paper font-semibold text-ink shadow-xs" : "font-medium text-muted hover:text-ink"
                     }`}
                   >
                     <input type="radio" name="previewWidth" className="sr-only" checked={phone === o.v} onChange={() => setPhone(o.v)} />
@@ -338,7 +338,7 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
             </p>
             {bg === "transparent" && (
               <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-[15px]">
-                <input type="checkbox" checked={darkHost} onChange={(e) => setDarkHost(e.target.checked)} className="size-4 accent-[#D23C0E]" />
+                <input type="checkbox" checked={darkHost} onChange={(e) => setDarkHost(e.target.checked)} className="size-4 accent-link" />
                 Show it on a dark page
               </label>
             )}

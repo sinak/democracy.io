@@ -14,12 +14,63 @@
   --color-link: #c2340f;
   --color-link-hover: #96270a;
   --color-tint: #fdeee8;
+  /* Surfaces: the page and cards (white), and the faint panel under a card. */
+  --color-paper: #ffffff;
+  --color-paper-2: #f9f9fa;
+  /* Borders of tinted (tint) boxes, and of alert boxes. */
+  --color-tint-line: #e5b8ac;
+  --color-alert-line: #dc9786;
+  --color-alert-ink: #7a1e10;
+  /* Status text. */
+  --color-danger: #a3201a;
+  --color-success: #1f6b3a;
+  --color-success-tint: #e8f4ec;
+  --color-warn: #8a4b00;
+  /* Dimmed backdrop behind dialogs. */
+  --color-scrim: #2b2b2e;
+}
+
+/*
+ * Dark mode follows the device setting. Every color above is a variable, so
+ * this one block re-colors the site. Embedded forms (html[data-embed]) stay
+ * light: they sit on other people's sites, styled by the embedder.
+ * Every text pair here passes WCAG AA (4.5:1) on paper, paper-2 and sand.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) {
+    --color-ink: #ececef;
+    --color-body: #cdcdd3;
+    --color-muted: #a6a6ae;
+    --color-line: #34343a;
+    --color-field: #5c5c64;
+    --color-placeholder: #8e8e96;
+    --color-sand: #222226;
+    --color-sand-2: #2c2c31;
+    --color-link: #ff8257;
+    --color-link-hover: #ffa785;
+    --color-tint: #3a211a;
+    --color-paper: #17171a;
+    --color-paper-2: #1c1c20;
+    --color-tint-line: #6e3a2b;
+    --color-alert-line: #8a4433;
+    --color-alert-ink: #ffb9a6;
+    --color-danger: #ff8f85;
+    --color-success: #7fd49b;
+    --color-success-tint: #17301f;
+    --color-warn: #f2b866;
+    --color-scrim: #000000;
+  }
+}
+
+/* Native controls, scrollbars and form fields follow the theme (not in embeds). */
+:root:not([data-embed]) {
+  color-scheme: light dark;
 }
 
 @layer base {
   html,
   body {
-    @apply bg-white text-ink antialiased;
+    @apply bg-paper text-ink antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
@@ -51,6 +102,13 @@
   color: transparent;
 }
 
+/* The wordmark gradient, lightened in dark mode so it stays readable on the dark page. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-embed]) .text-grad {
+    background-image: linear-gradient(90deg, #ff6f45 0%, #ff5f98 100%);
+  }
+}
+
 /* Iconic 4px top ribbon on form cards and composer sheets */
 .capitol-bar {
   background: var(--dio-bar, linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%));
@@ -59,7 +117,7 @@
 /* The same rule as a card's own background, so it follows the card's rounded
    corners without overflow: hidden (which would clip popups like address suggestions). */
 .capitol-top {
-  background: var(--dio-bar, linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%)) top / 100% 4px no-repeat, #fff;
+  background: var(--dio-bar, linear-gradient(90deg, #ff5b21 0%, #f92f6c 100%)) top / 100% 4px no-repeat, var(--color-paper);
   padding-top: 4px;
 }
 

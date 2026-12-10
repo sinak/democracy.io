@@ -83,7 +83,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
             <p className="mt-2 text-[15px] text-muted">
               Status: {d.status} · <Link to={`/c/${d.slug}`}>View page</Link>
             </p>
-            {d.saved && <p role="status" className="mt-2 text-sm font-medium text-[#1F6B3A]">Draft saved.</p>}
+            {d.saved && <p role="status" className="mt-2 text-sm font-medium text-success">Draft saved.</p>}
           </div>
           {d.status === "published" && (
             <Form method="post">

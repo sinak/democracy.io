@@ -183,7 +183,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           {d.letter && (
             <section className="flex flex-col gap-3" aria-labelledby="letter-h">
               <h2 id="letter-h" className="font-display text-[26px] font-semibold">The letter</h2>
-              <div className="rounded-xl border border-line bg-[#F9F9FA] p-6">
+              <div className="rounded-xl border border-line bg-paper-2 p-6">
                 <p className="text-sm font-semibold text-muted">Subject: {d.letter.subject}</p>
                 <p className="mt-3 text-[15px] text-muted">Dear [your legislator],</p>
                 <div className="mt-2 flex flex-col gap-3 text-base leading-relaxed">
@@ -219,9 +219,9 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           </details>
         </main>
 
-        <aside id="join" className="flex min-w-0 flex-[1_1_380px] scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-white p-[26px] shadow-[0_2px_12px_rgba(21,23,28,0.06)] lg:sticky lg:top-6">
+        <aside id="join" className="flex min-w-0 flex-[1_1_380px] scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-paper p-[26px] shadow-[0_2px_12px_rgba(21,23,28,0.06)] lg:sticky lg:top-6">
           {d.justPublished && d.isOrganizer && d.c.moderation !== "blocked" && (
-            <div role="status" className="rounded-lg bg-[#E8F4EC] p-3 text-[15px] text-[#1F6B3A]">
+            <div role="status" className="rounded-lg bg-success-tint p-3 text-[15px] text-success">
               {d.c.moderation === "approved"
                 ? "Published. Share the link below to get your first supporters."
                 : "Published. Share the link below to get your first supporters. It will appear in Trending once our automatic review finishes."}
@@ -275,8 +275,8 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
         <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
       </div>
       {d.c.moderation === "blocked" && (
-        <div className="flex flex-col gap-2 rounded-lg border border-[#E9A08A] bg-white p-3">
-          <p className="font-semibold text-[#A3201A]">This campaign is hidden by our automated content review.</p>
+        <div className="flex flex-col gap-2 rounded-lg border border-alert-line bg-paper p-3">
+          <p className="font-semibold text-danger">This campaign is hidden by our automated content review.</p>
           {d.c.moderationReason && <p className="text-body">{d.c.moderationReason}</p>}
           {actionData?.intent === "appeal" && "done" in actionData ? (
             <p role="status">Your appeal was reviewed. Reload to see the result.</p>

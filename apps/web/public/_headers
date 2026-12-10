@@ -1,0 +1,6 @@
+# Static asset headers (Cloudflare Workers static assets).
+# Everything Vite writes under /assets/ has a content hash in its name, so it never
+# changes: let browsers keep it for a year without re-checking. Without this, every
+# full page load re-checks the fonts first, and text flashes in a fallback meanwhile.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

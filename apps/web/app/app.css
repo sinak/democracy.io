@@ -1,8 +1,9 @@
 @import "tailwindcss" source(".");
 
 @theme {
-  --font-sans: "Public Sans", ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-display: "Source Serif 4", Georgia, "Times New Roman", serif;
+  /* The "Fallback" faces (app/fonts.css) are size-matched stand-ins shown until the web fonts load. */
+  --font-sans: "Public Sans", "Public Sans Fallback", "Public Sans Fallback Roboto", ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display: "Source Serif 4", "Source Serif 4 Fallback", "Source Serif 4 Fallback Noto", Georgia, "Times New Roman", serif;
   --color-ink: #2b2b2e;
   --color-body: #47474d;
   --color-muted: #5f5f66;
@@ -90,6 +91,11 @@
   :root:not([data-embed]) dialog::backdrop {
     background: rgb(0 0 0 / 0.6);
   }
+}
+
+/* Headlines (h1, 32-54px) swap in fallbacks tuned for large sizes: see app/fonts.css. */
+h1 {
+  --font-display: "Source Serif 4", "Source Serif 4 Fallback Display", "Source Serif 4 Fallback Display Noto", Georgia, "Times New Roman", serif;
 }
 
 @layer base {

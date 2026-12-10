@@ -57,8 +57,14 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
 2. Read `documentation/schema.md` and the current YAML. Rewrite only what changed: selectors, option lists (`$TOPIC`, `$NAME_PREFIX`, states), new required fields (map them to the closest `$VARIABLE` from `support/variables.yaml`, or a fixed value if it's a yes/no newsletter question: answer no). Keep the existing style. Look at recent commits in the repo for examples of good fixes. Never add a step that submits the form other than the existing final `click_on`.
 3. Push the change to a branch `dio-fix/<bioguide>-<yyyymmdd>` on unitedstates/contact-congress (Sina has push access). If pushing there is refused, push to Sina's fork instead and use that repo below.
 4. Verify: start the Form check workflow on sinak/democracy.io with `members=<bioguide>`, `cc_repo=<repo you pushed to>`, `cc_ref=<your branch>`, `file_issues=false`, and read that run's own `report.json` (check back in 10–15 minutes rather than waiting in a loop). Iterate up to 3 times.
-5. When it passes, open a PR to `master` on unitedstates/contact-congress titled like `S001150 (Schiff): new topic list` and describe what changed on the office's site. Don't merge it: Action Network's maintainers merge contact-congress PRs. Comment the PR link on the triage issue and leave it open; the Form check closes it once the fix is merged and the form passes.
-6. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
+5. Before opening the PR, send one real test message to that office (Sina's standing rule, 2026-12-10). Offices ignore messages with a test subject, so this is safe. Use:
+   - address: a USPS post office in that senator's state (for a representative, in their district); look one up on usps.com and say which one you used;
+   - prefix `Mr.`, name `Sina Khanifar`, email `test@democracy.io`, subject `TEST - please ignore`, and a body that says it's a delivery test from democracy.io;
+   - send it through the production site, then check that office's delivery status. If a form needs a phone number, or shows a CAPTCHA you can't get past, ask Sina instead of guessing.
+   - production delivers with the YAML on contact-congress `master`, not your branch, so the test proves the office's form still takes Phantom's messages; the Form check run above is what proves your change.
+   Open the PR only once that test was delivered, and say in the PR that it was. If it failed, comment what happened on the triage issue and label `needs-sina`.
+6. When the form check and the test message pass, open a PR to `master` on unitedstates/contact-congress titled like `S001150 (Schiff): new topic list` and describe what changed on the office's site. Don't merge it: Action Network's maintainers merge contact-congress PRs. Comment the PR link on the triage issue and leave it open; the Form check closes it once the fix is merged and the form passes.
+7. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
 
 ## When there's nothing to do
 

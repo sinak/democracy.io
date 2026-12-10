@@ -396,7 +396,7 @@ export function StreetAddressField({
         hidden={!expanded}
         // Keep focus in the field while using the list (or its scrollbar).
         onMouseDown={(e) => e.preventDefault()}
-        className="absolute top-full right-0 left-0 z-30 mt-1 overflow-hidden rounded-[6px] border border-field bg-white font-normal shadow-[0_14px_34px_-12px_rgba(43,43,46,0.28)]"
+        className="absolute top-full right-0 left-0 z-30 mt-1 overflow-hidden rounded-[6px] border border-field bg-overlay font-normal shadow-[0_14px_34px_-12px_rgba(0,0,0,0.3)]"
       >
         <ul ref={listRef} id={listId} role="listbox" aria-label="Address suggestions" className="max-h-[330px] overflow-y-auto overscroll-contain py-1">
           {items.map((s, i) => (
@@ -409,7 +409,7 @@ export function StreetAddressField({
               onMouseMove={() => active !== i && setActive(i)}
               className={`flex min-h-[46px] cursor-pointer flex-col justify-center px-3.5 py-2 text-[15px] leading-snug ${
                 i === active
-                  ? "bg-sand shadow-[inset_3px_0_0_#2B2B2E] forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight] forced-colors:outline-solid"
+                  ? "bg-sand shadow-[inset_3px_0_0_var(--color-ink)] forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight] forced-colors:outline-solid"
                   : ""
               }`}
             >
@@ -421,7 +421,7 @@ export function StreetAddressField({
             </li>
           ))}
         </ul>
-        <p className="border-t border-line bg-[#F9F9FA] px-3.5 py-1.5 text-right text-[12px] text-muted" aria-hidden="true">
+        <p className="border-t border-line bg-paper-2 px-3.5 py-1.5 text-right text-[12px] text-muted" aria-hidden="true">
           Suggestions by HERE
         </p>
       </div>

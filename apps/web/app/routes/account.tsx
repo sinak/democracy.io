@@ -116,7 +116,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
   const busy = nav.state === "submitting";
   const flash = (intent: string) =>
     actionData?.intent === intent ? (
-      actionData.errors ? <ErrorList errors={actionData.errors} /> : <p role="status" className="text-sm font-medium text-[#1F6B3A]">Saved.</p>
+      actionData.errors ? <ErrorList errors={actionData.errors} /> : <p role="status" className="text-sm font-medium text-success">Saved.</p>
     ) : null;
   return (
     <Page>
@@ -193,11 +193,11 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             <ul className="flex flex-wrap gap-2">
               {d.facts.map((f) => (
                 <li key={f.id}>
-                  <Form method="post" className="inline-flex items-center gap-1 rounded-full border border-[#F3C9B9] bg-tint py-1.5 pr-1.5 pl-3 text-sm text-[#8F2A0E]">
+                  <Form method="post" className="inline-flex items-center gap-1 rounded-full border border-tint-line bg-tint py-1.5 pr-1.5 pl-3 text-sm text-alert-ink">
                     <input type="hidden" name="intent" value="remove-fact" />
                     <input type="hidden" name="id" value={f.id} />
                     {f.text}
-                    <button aria-label={`Remove "${f.text}"`} className="cursor-pointer rounded-full border-0 bg-transparent px-1.5 text-base leading-none text-[#8F2A0E] hover:bg-white">×</button>
+                    <button aria-label={`Remove "${f.text}"`} className="cursor-pointer rounded-full border-0 bg-transparent px-1.5 text-base leading-none text-alert-ink hover:bg-paper">×</button>
                   </Form>
                 </li>
               ))}
@@ -219,7 +219,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               <legend className="mb-2 text-[15px] font-semibold">Who can see your profile</legend>
               {VISIBILITY_OPTIONS.map((o) => (
                 <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-3.5 has-[:checked]:border-ink has-[:checked]:bg-sand">
-                  <input type="radio" name="visibility" value={o.value} defaultChecked={d.profile.visibility === o.value} className="mt-1 size-4 accent-[#D23C0E]" />
+                  <input type="radio" name="visibility" value={o.value} defaultChecked={d.profile.visibility === o.value} className="mt-1 size-4 accent-link" />
                   <span>
                     <span className="block font-semibold">{o.title}</span>
                     <span className="block text-sm text-body">{o.body}</span>
@@ -246,7 +246,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 ["showLetters", "Letters I marked public", d.profile.show_letters],
               ].map(([name, label, on]) => (
                 <label key={name as string} className="flex items-center gap-2.5 text-[15px]">
-                  <input type="checkbox" name={name as string} defaultChecked={Boolean(on)} className="size-4 accent-[#D23C0E]" />
+                  <input type="checkbox" name={name as string} defaultChecked={Boolean(on)} className="size-4 accent-link" />
                   {label}
                 </label>
               ))}
@@ -257,7 +257,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               {flash("profile")}
             </div>
             {d.profile.moderation_status === "blocked" && (
-              <p className="text-sm text-[#A3201A]">Your profile text was hidden by our automated review. Edit it and save again for a new review.</p>
+              <p className="text-sm text-danger">Your profile text was hidden by our automated review. Edit it and save again for a new review.</p>
             )}
           </Form>
         </Section>
@@ -266,8 +266,8 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
           <p className="text-[15px] text-body">
             Download everything we hold about you as a JSON file: <a href="/account/export" download>Export my data</a>.
           </p>
-          <details className="rounded-xl border border-[#E9A08A] p-4">
-            <summary className="cursor-pointer font-semibold text-[#A3201A]">Delete my account</summary>
+          <details className="rounded-xl border border-alert-line p-4">
+            <summary className="cursor-pointer font-semibold text-danger">Delete my account</summary>
             <Form method="post" className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-[15px] text-body">
@@ -279,7 +279,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 Type "delete" to confirm
                 <input name="confirm" autoComplete="off" className={`${inputClass} max-w-[240px]`} />
               </label>
-              <button className="self-start cursor-pointer rounded-lg border-0 bg-[#A3201A] px-4 py-2.5 font-semibold text-white">Delete my account</button>
+              <button className="self-start cursor-pointer rounded-lg border-0 bg-[#A3201A] px-4 py-2.5 font-semibold text-white ring-1 ring-danger hover:bg-[#8a1b16]">Delete my account</button>
             </Form>
           </details>
         </Section>

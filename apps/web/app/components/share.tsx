@@ -51,7 +51,7 @@ export function ShareButtons({ url, text }: { url: string; text: string }) {
             value={url}
             autoFocus
             onFocus={(e) => e.currentTarget.select()}
-            className="min-h-[44px] w-full rounded-[6px] border border-field bg-white px-3 text-[15px] text-ink"
+            className="min-h-[44px] w-full rounded-[6px] border border-field bg-paper px-3 text-[15px] text-ink"
           />
         </label>
       )}

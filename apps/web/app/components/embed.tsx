@@ -143,7 +143,7 @@ function PoweredBy({ transparent }: { transparent: boolean }) {
   return (
     <p
       className={`mx-auto mt-2 mb-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0 px-3 text-[13px] text-muted ${
-        transparent ? "rounded-[6px] bg-white/95" : ""
+        transparent ? "rounded-[6px] bg-paper/95" : ""
       }`}
     >
       <a href="/?ref=embed" {...outside} className="inline-flex min-h-[36px] items-center gap-1 font-medium text-body no-underline hover:underline">

@@ -63,7 +63,7 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
   // Legislator profiles live at /senator/… and /representative/…, but belong to "Find your legislators".
   const inLegislators = /^\/(senator|representative)\//.test(useLocation().pathname);
   return (
-    <header className="relative z-10 border-b border-line bg-white">
+    <header className="relative z-10 border-b border-line bg-paper">
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-center gap-x-3 gap-y-0 px-5 py-1 sm:px-6 md:gap-x-7 md:py-2.5">
         {!minimal && (
           <details className="group relative -ml-2 md:hidden">
@@ -74,7 +74,7 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
               </svg>
               <span className="sr-only">Menu</span>
             </summary>
-            <nav aria-label="Main" className="absolute top-full left-0 z-20 mt-1 flex w-[240px] flex-col rounded-[8px] border border-line bg-white p-2 text-[16px] font-medium shadow-[0_14px_34px_-16px_rgba(43,43,46,0.3)]">
+            <nav aria-label="Main" className="absolute top-full left-0 z-20 mt-1 flex w-[240px] flex-col rounded-[8px] border border-line bg-overlay p-2 text-[16px] font-medium shadow-[0_14px_34px_-16px_rgba(0,0,0,0.35)]">
               <Link to="/campaigns" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Campaigns</Link>
               <Link to="/topics" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Topics</Link>
               <Link to="/legislators" className="flex min-h-[44px] items-center rounded-[6px] px-3 text-ink no-underline hover:bg-sand">Find your legislators</Link>
@@ -225,7 +225,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
                   ? "capitol-fill text-[color:var(--dio-on-fill,#fff)]"
                   : here
                     ? "capitol-fill text-[color:var(--dio-on-fill,#fff)] shadow-[0_0_0_4px_var(--dio-ring,rgba(224,30,90,0.14))]"
-                    : "border border-field bg-white text-muted"
+                    : "border border-field bg-paper text-muted"
               }`}
             >
               {done ? (
@@ -250,7 +250,7 @@ export function Steps({ current }: { current: 1 | 2 | 3 }) {
 export function ErrorList({ errors }: { errors?: string[] | null }) {
   if (!errors?.length) return null;
   return (
-    <div role="alert" className="rounded-[6px] border border-[#DC9786] bg-[#FDEEE8] p-4 text-[15px] text-[#7A1E10]">
+    <div role="alert" className="rounded-[6px] border border-alert-line bg-alert-tint p-4 text-[15px] text-alert-ink">
       {errors.length === 1 ? (
         <p>{errors[0]}</p>
       ) : (
@@ -274,15 +274,15 @@ export const buttonPrimary =
   "capitol-fill inline-flex min-h-[48px] cursor-pointer items-center justify-center rounded-[6px] border-0 px-5 py-3 text-center text-base font-semibold !text-[color:var(--dio-on-fill,#fff)] no-underline transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-55";
 
 export const buttonDark =
-  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border-0 bg-ink px-[18px] py-2.5 text-center text-[15px] font-semibold !text-white no-underline transition-colors hover:bg-[#2c3039] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border-0 bg-ink px-[18px] py-2.5 text-center text-[15px] font-semibold !text-paper no-underline transition-colors hover:bg-ink/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
 
 export const buttonAccentOutline =
-  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-[#C2340F] bg-white px-[18px] py-2.5 text-center text-[15px] font-semibold !text-[#C2340F] no-underline transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-link bg-paper px-[18px] py-2.5 text-center text-[15px] font-semibold !text-link no-underline transition-colors hover:bg-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
 
 export const buttonOutline =
-  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-ink bg-white px-4 py-2.5 text-center text-[15px] font-semibold !text-ink no-underline transition-colors hover:bg-sand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
+  "inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-[6px] border border-ink bg-paper px-4 py-2.5 text-center text-[15px] font-semibold !text-ink no-underline transition-colors hover:bg-sand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-55";
 
 export const inputClass =
-  "min-h-[48px] w-full rounded-[6px] border border-field bg-white px-3.5 py-2.5 text-base font-normal tracking-normal normal-case text-ink placeholder:text-placeholder transition-colors focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/15";
+  "min-h-[48px] w-full rounded-[6px] border border-field bg-paper px-3.5 py-2.5 text-base font-normal tracking-normal normal-case text-ink placeholder:text-placeholder transition-colors focus:border-ink focus:outline-2 focus:outline-offset-0 focus:outline-ink/15";
 
 export const labelClass = "flex flex-col gap-1.5 text-[15px] font-semibold text-ink";

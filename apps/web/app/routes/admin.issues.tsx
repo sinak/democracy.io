@@ -76,7 +76,7 @@ export default function AdminIssues({ loaderData, actionData }: Route.ComponentP
                   </span>
                 </div>
                 {actionData && "error" in actionData && actionData.id === s.id && (
-                  <p role="alert" className="mt-2 text-[15px] text-red-700">{actionData.error}</p>
+                  <p role="alert" className="mt-2 text-[15px] text-danger">{actionData.error}</p>
                 )}
                 <div className="mt-4 grid gap-4 md:grid-cols-[2fr_1.4fr_auto]">
                   <Form method="post" className="flex flex-wrap items-end gap-2">

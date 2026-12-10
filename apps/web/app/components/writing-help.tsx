@@ -40,7 +40,7 @@ export function WritingHelp(props: {
     <aside
       id="writing-help"
       hidden={props.hidden}
-      className="flex min-w-0 scroll-mt-4 flex-[1_1_340px] flex-col overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_8px_24px_-16px_rgba(43,43,46,0.12)] lg:sticky lg:top-6"
+      className="flex min-w-0 scroll-mt-4 flex-[1_1_340px] flex-col overflow-hidden rounded-[8px] border border-line bg-paper shadow-[0_8px_24px_-16px_rgba(43,43,46,0.12)] lg:sticky lg:top-6"
       aria-labelledby="writing-help-h"
     >
       <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
@@ -63,7 +63,7 @@ export function WritingHelp(props: {
             onClick={() => setTab(id)}
             className={`min-h-[48px] flex-1 cursor-pointer border-0 border-b-2 px-3 py-3 text-[14.5px] transition-colors ${
               tab === id
-                ? "border-[#C8340F] bg-white font-semibold text-ink"
+                ? "border-link bg-paper font-semibold text-ink"
                 : "border-transparent bg-transparent font-medium text-muted hover:text-ink"
             }`}
           >
@@ -197,7 +197,7 @@ function FindYourWords({
     };
   };
   /** The box being dictated into gets the recording colour. */
-  const voiceBorder = (key: string) => (voiceOwner === key ? "border-[#C8340F]" : "border-field");
+  const voiceBorder = (key: string) => (voiceOwner === key ? "border-link" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
   const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
   // Each box's text as it is now ("vent", "q0"…), and as dictation last left it.
@@ -472,7 +472,7 @@ function FindYourWords({
             Review your message
           </a>
         </p>
-        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         {!showingFuller && !restored && edits.length > 0 && (
           <section aria-labelledby="changes-h" className="flex flex-col gap-2">
             <h3 id="changes-h" className="text-sm font-semibold text-ink">What we changed</h3>
@@ -481,15 +481,15 @@ function FindYourWords({
                 const found = locate(draft, e) >= 0;
                 const shown = e.replacement || "(removed)";
                 return (
-                  <li key={i} className="rounded-lg border border-line bg-white p-3 text-sm">
+                  <li key={i} className="rounded-lg border border-line bg-paper p-3 text-sm">
                     {e.undone ? (
                       <p>
                         <span className="text-body">{e.original}</span> <span className="text-[13px] text-muted">(kept your wording)</span>
                       </p>
                     ) : (
                       <p>
-                        <del className="text-[#A3201A]">{e.original}</del> <span aria-hidden="true">→</span>{" "}
-                        <ins className="text-[#1F6B3A] no-underline">{shown}</ins>
+                        <del className="text-danger">{e.original}</del> <span aria-hidden="true">→</span>{" "}
+                        <ins className="text-success no-underline">{shown}</ins>
                       </p>
                     )}
                     <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3">
@@ -583,7 +583,7 @@ function FindYourWords({
                 rows={2}
                 value={answers[i]}
                 onChange={(e) => setAnswers((a) => a.map((x, j) => (j === i ? e.target.value : x)))}
-                className={`min-w-0 flex-1 rounded-lg border bg-white p-2.5 text-base sm:text-[15px] ${voiceBorder(`q${i}`)}`}
+                className={`min-w-0 flex-1 rounded-lg border bg-paper p-2.5 text-base sm:text-[15px] ${voiceBorder(`q${i}`)}`}
               />
               <VoiceNote
                 {...voiceProps(`q${i}`)}
@@ -598,7 +598,7 @@ function FindYourWords({
             </div>
           </div>
         ))}
-        {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <button type="button" className={buttonDark} disabled={busy || voiceBusy} onClick={() => tighten(false)}>
           {busy ? "Thinking…" : voiceBusy ? "Finish your voice answer first" : "Help me shape my message"}
         </button>
@@ -629,7 +629,7 @@ function FindYourWords({
           value={vent}
           onChange={(e) => setVent(e.target.value)}
           placeholder="e.g. my kid's school has one counselor for 600 kids and nobody is doing anything"
-          className={`min-w-0 flex-1 rounded-[6px] border bg-white p-3 text-base leading-normal text-ink placeholder:text-placeholder ${voiceOwner === "vent" ? "border-[#C8340F]" : "border-field focus:border-ink"}`}
+          className={`min-w-0 flex-1 rounded-[6px] border bg-paper p-3 text-base leading-normal text-ink placeholder:text-placeholder ${voiceOwner === "vent" ? "border-link" : "border-field focus:border-ink"}`}
         />
         <VoiceNote
           {...voiceProps("vent")}
@@ -641,14 +641,14 @@ function FindYourWords({
           <p className="text-[13px] text-muted">From your saved info (tap to add):</p>
           <div className="flex flex-wrap gap-2">
             {facts.map((f) => (
-              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="min-h-[38px] cursor-pointer rounded-[6px] border border-[#E5B8AC] bg-tint px-3 py-1.5 text-sm font-medium text-link">
+              <button key={f} type="button" onClick={() => setVent((v) => (v ? `${v}. ${f}` : f))} className="min-h-[38px] cursor-pointer rounded-[6px] border border-tint-line bg-tint px-3 py-1.5 text-sm font-medium text-link">
                 + {f}
               </button>
             ))}
           </div>
         </div>
       )}
-      {error && <p role="alert" className="text-sm text-[#A3201A]">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <button type="button" className={buttonDark + " w-full"} disabled={busy || voiceBusy || vent.trim().length < 10} onClick={askQuestions}>
         {busy ? "Thinking…" : voiceBusy ? "Finish your voice note first" : "Next: a few questions"}
       </button>
@@ -686,7 +686,7 @@ function OwnAi({ recipients, maxLength, draft, subject }: Parameters<typeof Writ
       {showPrompt && <p className="text-sm text-body">Your browser didn't let us copy it. Select the prompt below and copy it yourself.</p>}
       <details className="text-sm" open={showPrompt || undefined}>
         <summary className="cursor-pointer text-muted">See the prompt</summary>
-        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-white p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
+        <pre className="mt-2 max-h-64 overflow-auto rounded-lg border border-line bg-paper p-3 text-[13px] whitespace-pre-wrap">{prompt}</pre>
       </details>
       <p className="text-[13px] leading-normal text-muted">
         It says who you're writing to, the topic and the length limit, and asks your AI to interview you rather than write for you. Paste the result back into Message.

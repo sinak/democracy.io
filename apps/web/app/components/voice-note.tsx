@@ -527,7 +527,7 @@ export function VoiceNote({
       const el = meter.current;
       if (el) {
         el.style.transform = `scaleX(${meterFill(s.level)})`;
-        el.style.backgroundColor = s.speaking ? "#1F6B3A" : "#9A9AA2";
+        el.style.backgroundColor = s.speaking ? "var(--color-success)" : "var(--color-placeholder)";
       }
       s.raf = requestAnimationFrame(draw);
     };
@@ -668,7 +668,7 @@ export function VoiceNote({
   if (!canRecord) return null;
   if (serverOff) {
     return problem ? (
-      <p role="alert" className="basis-full text-[13px] leading-snug text-[#A3201A]">
+      <p role="alert" className="basis-full text-[13px] leading-snug text-danger">
         {problem}
       </p>
     ) : null;
@@ -689,7 +689,7 @@ export function VoiceNote({
         title={blocked ? blockedReason : undefined}
         onClick={() => (live ? void stop() : void start())}
         className={`inline-flex h-14 w-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[6px] border text-[11px] font-semibold disabled:opacity-60 ${phase === "finishing" ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"} ${
-          live ? "border-[#C8340F] bg-[#C8340F] text-white" : "border-field bg-white text-ink hover:border-ink"
+          live ? "border-[#C8340F] bg-[#C8340F] text-white" : "border-field bg-paper text-ink hover:border-ink"
         }`}
       >
         {live ? (
@@ -697,7 +697,7 @@ export function VoiceNote({
             <rect x="2" y="2" width="12" height="12" rx="2" fill="#fff" />
           </svg>
         ) : (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2B2B2E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="9" y="3" width="6" height="11" rx="3" />
             <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
           </svg>
@@ -719,12 +719,12 @@ export function VoiceNote({
         )}
         {phase === "recording" && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[6px] border border-line bg-sand px-3 py-2">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#A3201A]">
-              <span className="size-2 animate-pulse rounded-full bg-[#C8340F]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 font-semibold text-danger">
+              <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden="true" />
               Recording <span className="tabular-nums">{clock(elapsed)}</span>
             </span>
             <span className="h-2 w-24 overflow-hidden rounded-full bg-sand-2" aria-hidden="true" title="Turns green when we hear your voice">
-              <span ref={meter} className="block h-full w-full origin-left rounded-full transition-transform duration-75" style={{ transform: "scaleX(0)", backgroundColor: "#9A9AA2" }} />
+              <span ref={meter} className="block h-full w-full origin-left rounded-full transition-transform duration-75" style={{ transform: "scaleX(0)", backgroundColor: "var(--color-placeholder)" }} />
             </span>
             <span className="text-muted" role="status">
               {switching
@@ -741,12 +741,12 @@ export function VoiceNote({
           </p>
         )}
         {warning && phase !== "idle" && (
-          <p role="status" className="font-medium text-[#8A4B00]">
+          <p role="status" className="font-medium text-warn">
             {warning}
           </p>
         )}
         {problem && (
-          <p role="alert" className="text-[#A3201A]">
+          <p role="alert" className="text-danger">
             {problem}
           </p>
         )}
@@ -762,7 +762,7 @@ export function VoiceNote({
               value={chosen}
               onChange={(e) => void chooseMic(e.target.value)}
               disabled={phase === "finishing" || phase === "starting" || switching}
-              className="max-w-full min-w-0 rounded-[6px] border border-field bg-white px-2 py-1.5 text-[13px] text-ink"
+              className="max-w-full min-w-0 rounded-[6px] border border-field bg-paper px-2 py-1.5 text-[13px] text-ink"
             >
               <option value="">Browser default</option>
               {mics.map((m) => (

@@ -120,11 +120,11 @@ export function CampaignForm({
               different, choose a new version.
             </p>
             <label className="flex items-start gap-2.5 text-[15px]">
-              <input type="radio" name="changeKind" value="minor" defaultChecked={suggestion === "minor"} className="mt-1 size-4 accent-[#D23C0E]" />
+              <input type="radio" name="changeKind" value="minor" defaultChecked={suggestion === "minor"} className="mt-1 size-4 accent-link" />
               <span><strong>Small fix</strong>: typos or a sentence. Same letter version.</span>
             </label>
             <label className="flex items-start gap-2.5 text-[15px]">
-              <input type="radio" name="changeKind" value="major" defaultChecked={suggestion === "major"} className="mt-1 size-4 accent-[#D23C0E]" />
+              <input type="radio" name="changeKind" value="major" defaultChecked={suggestion === "major"} className="mt-1 size-4 accent-link" />
               <span><strong>New version</strong>: offices see it as a new campaign. Your page and totals carry over.</span>
             </label>
           </fieldset>
@@ -137,10 +137,10 @@ export function CampaignForm({
           <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>
           <label className="flex flex-wrap items-center gap-2.5 text-[15px]">
             Goal (people who write)
-            <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field px-2.5 py-2" />
+            <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field bg-paper px-2.5 py-2 text-ink placeholder:text-placeholder focus:border-ink" />
           </label>
           <label className="flex items-center gap-2.5 text-[15px]">
-            <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-[#D23C0E]" />
+            <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-link" />
             Organized by an organization
           </label>
           {org && (
@@ -172,15 +172,15 @@ export function CampaignForm({
       <aside className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
         <p className="text-[13px] font-semibold tracking-[0.06em] text-muted uppercase">Share preview</p>
         <div className="overflow-hidden rounded-[14px] border border-line">
-          <div className="flex h-40 items-end bg-ink p-[18px]">
+          <div className="flex h-40 items-end bg-[#2b2b2e] p-[18px]">
             <span className="font-display text-2xl leading-tight font-bold text-white">{title || "Your campaign title"}</span>
           </div>
-          <div className="flex flex-col gap-1.5 p-4">
+          <div className="flex flex-col gap-1.5 bg-paper-2 p-4">
             <span className="text-[13px] text-muted">democracy.io/c/…</span>
             <span className="text-[15px] font-semibold">Write to your legislators: {title || "your campaign"}</span>
           </div>
         </div>
-        <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-[#F9F9FA] p-5">
+        <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-paper-2 p-5">
           <h2 className="font-display text-lg font-semibold">What supporters see</h2>
           <p className="text-sm leading-normal text-body">
             Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email
@@ -195,7 +195,7 @@ export function CampaignForm({
 function Check({ name, children, defaultChecked }: { name: string; children: React.ReactNode; defaultChecked?: boolean }) {
   return (
     <label className="flex items-start gap-2.5 text-[15px] leading-snug">
-      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-[#D23C0E]" />
+      <input type="checkbox" name={name} defaultChecked={defaultChecked} className="mt-0.5 size-4 accent-link" />
       <span>{children}</span>
     </label>
   );

@@ -129,7 +129,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
         <ChamberBackdrop variant="banner" />
         <div className="relative mx-auto max-w-[1140px] px-5 py-5 sm:px-6 md:py-10">
           <div className="flex items-center gap-4 sm:gap-6">
-            <div className="shrink-0 rounded-[6px] border border-line bg-white p-1 shadow-[0_4px_14px_-6px_rgba(43,43,46,0.16)]">
+            <div className="shrink-0 rounded-[6px] border border-line bg-paper p-1 shadow-[0_4px_14px_-6px_rgba(43,43,46,0.16)]">
               <LegislatorPhoto
                 bioguideId={l.bioguideId}
                 name={l.fullName}
@@ -176,7 +176,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                   <li key={t.slug}>
                     <Link
                       to={`/topics/${t.slug}`}
-                      className="inline-flex min-h-[44px] items-center rounded-full border border-line bg-white px-4 py-2 text-[15px] font-medium text-ink no-underline transition-colors hover:border-ink hover:bg-sand"
+                      className="inline-flex min-h-[44px] items-center rounded-full border border-line bg-paper px-4 py-2 text-[15px] font-medium text-ink no-underline transition-colors hover:border-ink hover:bg-sand"
                     >
                       {t.topic}
                     </Link>
@@ -207,7 +207,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               </h2>
               <ul className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3.5">
                 {offices.map((o) => (
-                  <li key={o.city + o.address} className="flex flex-col gap-1.5 rounded-[6px] border border-line bg-[#F9F9FA] p-5 text-[15.5px]">
+                  <li key={o.city + o.address} className="flex flex-col gap-1.5 rounded-[6px] border border-line bg-paper-2 p-5 text-[15.5px]">
                     <span className="font-display text-[18px] font-semibold text-ink">{o.city}</span>
                     <address className="leading-snug text-body not-italic">{o.address}</address>
                     {o.phone && (
@@ -299,7 +299,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </Form>
           </div>
           {l.contactUrl && (
-            <div className="rounded-b-[7px] border-t border-line bg-[#F9F9FA] px-5 py-3.5 text-[14px] text-muted sm:px-7">
+            <div className="rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3.5 text-[14px] text-muted sm:px-7">
               Prefer to go direct? Use {pronoun}{" "}
               <a href={l.contactUrl} rel="noopener" className="font-medium underline">
                 official contact form

@@ -57,7 +57,7 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
             <legend className="sr-only">Profile visibility</legend>
             {VISIBILITY_OPTIONS.map((o) => (
               <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-4 has-[:checked]:border-ink has-[:checked]:bg-sand">
-                <input type="radio" name="visibility" value={o.value} required className="mt-1 size-4 accent-[#D23C0E]" />
+                <input type="radio" name="visibility" value={o.value} required className="mt-1 size-4 accent-link" />
                 <span>
                   <span className="block font-semibold">{o.title}</span>
                   <span className="block text-[15px] text-body">{o.body}</span>

@@ -97,7 +97,7 @@ export default function Feedback({ loaderData, actionData }: Route.ComponentProp
                 key={k.value}
                 className={`flex cursor-pointer gap-3 rounded-lg border p-3.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${kind === k.value ? "border-ink bg-sand" : "border-field"}`}
               >
-                <input type="radio" name="kind" value={k.value} required checked={kind === k.value} onChange={() => setKind(k.value)} className="mt-1 accent-[#D23C0E]" />
+                <input type="radio" name="kind" value={k.value} required checked={kind === k.value} onChange={() => setKind(k.value)} className="mt-1 accent-link" />
                 <span className="flex flex-col">
                   <span className="font-semibold">{k.label}</span>
                   <span className="text-sm text-muted">{k.hint}</span>

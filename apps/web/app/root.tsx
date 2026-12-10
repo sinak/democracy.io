@@ -43,12 +43,22 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
+  // Embedded forms stay light whatever the device's setting: app.css keys dark mode off this attribute.
+  const { pathname, search } = useLocation();
+  const embed = pathname === "/embed" || Boolean(readEmbed(search));
   return (
-    <html lang="en" className="scroll-smooth">
+    <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#ffffff" />
+        {embed ? (
+          <meta name="theme-color" content="#ffffff" />
+        ) : (
+          <>
+            <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+            <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17171a" />
+          </>
+        )}
         <Meta />
         <Links />
       </head>

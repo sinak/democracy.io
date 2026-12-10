@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buttonOutline, inputClass } from "./site";
 
 /**
@@ -8,12 +8,20 @@ import { buttonOutline, inputClass } from "./site";
 export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutline }: { code: string; label: string; rows?: number; buttonClassName?: string }) {
   const [copied, setCopied] = useState<"" | "yes" | "manual">("");
   const ref = useRef<HTMLTextAreaElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // New code (a style changed on /embed-code) hasn't been copied yet.
+  useEffect(() => {
+    clearTimeout(timer.current);
+    setCopied("");
+  }, [code]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const done = (how: "yes" | "manual") => {
+    clearTimeout(timer.current);
     setCopied(how);
     if (how === "manual") {
       ref.current?.focus();
       ref.current?.select();
-    } else setTimeout(() => setCopied(""), 2000);
+    } else timer.current = setTimeout(() => setCopied(""), 2000);
   };
   return (
     <>
@@ -44,7 +52,7 @@ export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutlin
           {copied === "yes" ? (
             <span className="sr-only">{label} copied to clipboard</span>
           ) : copied === "manual" ? (
-            "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac)."
+            "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac), or on a phone choose Copy from the menu."
           ) : (
             ""
           )}

@@ -137,7 +137,15 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <h2 id="what-h" className="font-display text-[22px] font-semibold">1. What the form is for</h2>
               {targetLabel ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px]">
-                  <span className="min-w-0 font-medium text-ink">{targetLabel}</span>
+                  <span className="min-w-0 font-medium text-ink">
+                    {d.target.kind === "campaign" ? (
+                      <>
+                        Campaign: <Link to={`/c/${d.target.slug}`}>{d.target.title}</Link>
+                      </>
+                    ) : (
+                      targetLabel
+                    )}
+                  </span>
                   <Link to="/embed-code" className="inline-flex min-h-[44px] items-center text-[15px]" preventScrollReset>
                     Use a general form instead
                   </Link>

@@ -3,6 +3,8 @@ import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
 import { CampaignEmbed } from "~/components/campaign-embed";
+import { launchTrendingNote, organizerEmbedPlacement } from "~/lib/campaign-embed";
+import { useEffect } from "react";
 import { StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
@@ -137,32 +139,26 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
   const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
   const to = d.c.recipients === "senate" ? "Goes to your two senators" : d.c.recipients === "house" ? "Goes to your House representative" : "Goes to your House rep and both senators";
   const shareUrl = `${d.site}/c/${d.c.slug}`;
-  // Right after publishing, the organizer gets the share links and embed code at the top of the page.
-  const showLaunch = d.isOrganizer && d.justPublished && d.joinable;
+  // Right after publishing, the organizer gets the share links and embed code under the title; later, in #embed further down.
+  const placement = organizerEmbedPlacement({ isOrganizer: d.isOrganizer, joinable: d.joinable, justPublished: d.justPublished });
+  const showLaunch = placement === "launch";
+  const trendingNote = launchTrendingNote(d.c.moderation);
+  // Links to #embed (organizer bar, edit page, account) move keyboard and screen reader focus there too, not just the scroll.
+  useEffect(() => {
+    if (!placement) return;
+    const focusEmbed = () => {
+      if (window.location.hash === "#embed") document.getElementById("embed")?.focus();
+    };
+    focusEmbed();
+    window.addEventListener("hashchange", focusEmbed);
+    return () => window.removeEventListener("hashchange", focusEmbed);
+  }, [placement]);
   return (
     <Page>
       <JsonLd data={{ "@context": "https://schema.org", "@type": "WebPage", name: d.c.title, description: d.c.summary ?? undefined, url: `${SITE_URL}/c/${d.c.slug}` }} />
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-10 px-6 pt-10 pb-18">
         <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
           {d.isOrganizer && <OrganizerBar d={d} actionData={actionData} busy={nav.state === "submitting"} />}
-          {showLaunch && (
-            <section aria-labelledby="live-h" className="flex flex-col gap-5 rounded-xl border border-line bg-success-tint p-5 sm:p-6">
-              <div className="flex flex-col gap-2">
-                <h2 id="live-h" className="font-display text-[26px] leading-tight font-semibold text-success">Your campaign is live</h2>
-                <p className="text-[15px] leading-relaxed text-body">
-                  Get your first supporters: share the link, or put the form on your own website.
-                  {d.c.moderation === "approved" ? "" : " It will appear in Trending once our automatic review finishes."}
-                </p>
-              </div>
-              <div className="flex flex-col gap-2">
-                <h3 className="text-[15px] font-semibold text-ink">Share the link</h3>
-                <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
-              </div>
-              <div id="embed" className="scroll-mt-6 border-t border-line pt-5">
-                <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} headingLevel={3} />
-              </div>
-            </section>
-          )}
           {d.issue && (
             <Link to={`/topics/${d.issue.slug}`} className="self-start rounded-md bg-tint px-2 py-1 text-[13px] font-semibold text-link no-underline">
               {d.issue.name} · Campaign
@@ -189,6 +185,23 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               </div>
               <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a goal of {d.c.goal!.toLocaleString()} people</p>
             </div>
+          )}
+          {showLaunch && (
+            <section aria-labelledby="live-h" className="flex flex-col gap-5 rounded-xl border border-line bg-success-tint p-5 sm:p-6">
+              <div className="flex flex-col gap-2">
+                <h2 id="live-h" className="font-display text-[26px] leading-tight font-semibold text-success">Your campaign is live</h2>
+                <p className="text-[15px] leading-relaxed text-body">
+                  Get your first supporters: share the link, or put the form on your own website.{trendingNote ? ` ${trendingNote}` : ""}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <h3 className="text-[15px] font-semibold text-ink">Share the link</h3>
+                <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
+              </div>
+              <div id="embed" tabIndex={-1} aria-labelledby="embed-h" role="region" className="scroll-mt-6 border-t border-line pt-5 focus:outline-none">
+                <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} headingLevel={3} rows={4} />
+              </div>
+            </section>
           )}
           {d.joinable && (
             <a href="#join" className={buttonPrimary + " self-start lg:hidden"}>Add your voice</a>
@@ -225,8 +238,8 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               ))}
             </section>
           )}
-          {d.isOrganizer && d.joinable && !showLaunch && (
-            <section id="embed" aria-labelledby="embed-h" className="mt-2 scroll-mt-6 rounded-[14px] border border-line bg-sand p-6">
+          {placement === "section" && (
+            <section id="embed" tabIndex={-1} aria-labelledby="embed-h" className="mt-2 scroll-mt-6 rounded-[14px] border border-line bg-sand p-6 focus:outline-none">
               <CampaignEmbed site={d.site} slug={d.c.slug} title={d.c.title} />
             </section>
           )}
@@ -267,18 +280,24 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           ) : (
             <p className="text-[15px] text-body">{d.c.status === "archived" ? "This campaign has ended." : "This campaign isn't accepting letters right now."}</p>
           )}
-          <div className="flex flex-col gap-2 border-t border-line pt-4">
-            <p className="text-sm font-semibold">Share this campaign</p>
-            <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
-            {d.joinable && (
-              <Link
-                to={d.isOrganizer ? "#embed" : `/embed-code?c=${encodeURIComponent(d.c.slug)}`}
-                className="inline-flex min-h-[44px] items-center self-start text-[15px]"
-              >
-                Embed this campaign on your site
-              </Link>
-            )}
-          </div>
+          {/* While the launch box shows, its share buttons and embed code replace these. */}
+          {!showLaunch && (
+            <div className="flex flex-col gap-2 border-t border-line pt-4">
+              <p className="text-sm font-semibold">Share this campaign</p>
+              <ShareButtons url={shareUrl} text={`Write to Congress: ${d.c.title}`} />
+              {d.joinable &&
+                (placement === "section" ? (
+                  // A plain anchor: a router link would drop the rest of the URL.
+                  <a href="#embed" className="inline-flex min-h-[44px] items-center self-start text-[15px] underline">
+                    Embed this campaign on your site
+                  </a>
+                ) : (
+                  <Link to={`/embed-code?c=${encodeURIComponent(d.c.slug)}`} className="inline-flex min-h-[44px] items-center self-start text-[15px] underline">
+                    Embed this campaign on your site
+                  </Link>
+                ))}
+            </div>
+          )}
         </aside>
       </div>
     </Page>
@@ -295,7 +314,7 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
           {d.c.moderation === "limited" && " · live, but kept out of Trending"}
         </span>
         <span className="flex flex-wrap gap-2">
-          {d.joinable && !(d.justPublished) && <a href="#embed" className={buttonOutline}>Embed on your site</a>}
+          {d.joinable && !d.justPublished && <a href="#embed" className={buttonOutline}>Embed on your site</a>}
           <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
         </span>
       </div>

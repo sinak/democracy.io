@@ -26,14 +26,15 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=15552000",
 };
 
-// Pages whose URLs carry signed tokens (an address, a receipt, a sign-in or confirm link):
-// never stored by browsers or shared caches, signed in or not.
-const NO_STORE_PATHS = /^\/(?:write|sent|copy|auth\/verify|confirm|welcome|account)(?:\/|$)/;
+// Pages whose URLs carry signed tokens (an address, a receipt, a sign-in or confirm link), and
+// their .data loader requests: never stored by browsers or shared caches, signed in or not.
+const NO_STORE_PATHS = /^\/(?:write|sent|copy|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
 
-/** Sentry cron monitor for each schedule in wrangler.jsonc. */
-function cronMonitorSlug(cron: string) {
-  return cron === "0 14 * * 1" ? "weekly-digest" : "hourly-jobs";
-}
+/** Sentry cron monitor for each schedule in wrangler.jsonc. Any other schedule (or a manual run) checks in nowhere. */
+const CRON_MONITORS: Record<string, string> = {
+  "17 * * * *": "hourly-jobs",
+  "0 14 * * 1": "weekly-digest",
+};
 
 // Trace headers a caller sends would otherwise be copied into our Sentry events.
 const TRACE_HEADERS = ["sentry-trace", "baggage", "traceparent", "tracestate"];
@@ -94,25 +95,34 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     }
   },
 
-  // Awaited, not handed to waitUntil: withSentry sends its events when this returns.
   async scheduled(controller, env: WorkerEnv) {
-    // allSettled: one failing job mustn't end the handler while the other is still running.
-    const run = () => Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
-    // In production, each run checks in with a Sentry cron monitor, so a run that never happens raises an alert.
-    const results =
-      env.SENTRY_ENVIRONMENT === "production"
-        ? await Sentry.withMonitor(cronMonitorSlug(controller.cron), run, {
-            schedule: { type: "crontab", value: controller.cron },
-            timezone: "Etc/UTC",
-            checkinMargin: 10,
-            maxRuntime: 15,
-          })
-        : await run();
-    for (const r of results) {
-      if (r.status === "fulfilled") continue;
-      const err = (r.reason instanceof Error ? r.reason : new Error(String(r.reason))) as Error;
-      Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
-      await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+    const run = async () => {
+      // allSettled: one failing job mustn't end the handler while the other is still running.
+      const results = await Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
+      const failures = results.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason : new Error(String(r.reason))] : []));
+      for (const err of failures) {
+        Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
+        await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+      }
+      // Thrown after both jobs are done, so the cron monitor records this run as failed.
+      if (failures.length) throw new Error(`${failures.length} scheduled job(s) failed`);
+    };
+    // In production, each run checks in with a Sentry cron monitor, so a run that never happens,
+    // hangs or fails raises an alert. Awaited, not handed to waitUntil: withSentry sends its events when this returns.
+    const slug = env.SENTRY_ENVIRONMENT === "production" ? CRON_MONITORS[controller.cron] : undefined;
+    try {
+      if (slug) {
+        await Sentry.withMonitor(slug, run, {
+          schedule: { type: "crontab", value: controller.cron },
+          timezone: "Etc/UTC",
+          checkinMargin: 10,
+          maxRuntime: 15,
+        });
+      } else {
+        await run();
+      }
+    } catch {
+      // Already reported above, job by job.
     }
   },
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);

@@ -62,7 +62,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const embed = readEmbed(url.searchParams);
   const r = url.searchParams.get("r");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
+  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const { index } = await getLegislatorData();
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
@@ -104,7 +105,8 @@ export async function action({ request }: Route.ActionArgs) {
   const embed = readEmbed(url.searchParams);
   const r = String(form.get("r") ?? "");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
+  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
   const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
   if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
@@ -158,16 +160,25 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   }, [failedKey]);
   // Offices we're still retrying in the background: check again every 20 seconds for a few minutes.
   const queued = result.outcomes.some((o) => o.status === "queued");
-  const revalidator = useRevalidator();
+  // A hidden tab doesn't check; it checks again as soon as it's shown.
+  const { revalidate, state: revalidation } = useRevalidator();
+  const idle = useRef(true);
+  idle.current = revalidation === "idle";
   const checks = useRef(0);
   useEffect(() => {
-    if (!queued || checks.current >= 15) return;
-    const t = setTimeout(() => {
+    if (!queued) return;
+    const check = () => {
+      if (checks.current >= 15 || document.visibilityState !== "visible" || !idle.current) return;
       checks.current += 1;
-      if (document.visibilityState === "visible") revalidator.revalidate();
-    }, 20_000);
-    return () => clearTimeout(t);
-  }, [queued, revalidator, result]);
+      revalidate();
+    };
+    const t = setInterval(check, 20_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [queued, revalidate]);
   const shareUrl = result.campaign ? `${site}/c/${result.campaign.slug}` : site;
   const shareText = result.campaign
     ? `I just wrote to Congress about "${result.campaign.title}". Add your voice:`

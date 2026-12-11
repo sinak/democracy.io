@@ -1,3 +1,4 @@
+import { ORGANIZER_UPDATES } from "./constants";
 // Campaigns: create, edit with versioned letters, publish, join, and counts.
 //
 // Versioning: each campaign has letter versions. A minor edit (typos, a
@@ -85,7 +86,7 @@ export function parseCampaignForm(form: FormData): CampaignInput {
     goal: Number.isFinite(goal) && goal > 0 ? Math.min(goal, 10_000_000) : null,
     allowStories: form.get("allowStories") === "on",
     showPublicLetters: form.get("showPublicLetters") === "on",
-    askForUpdates: form.get("askForUpdates") === "on",
+    askForUpdates: ORGANIZER_UPDATES && form.get("askForUpdates") === "on",
     organizationName: s("organizationName"),
     organizationUrl: s("organizationUrl"),
   };

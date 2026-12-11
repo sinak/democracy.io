@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { contentSecurityPolicy, describeViolation, makeNonce } from "../app/lib/csp";
+import { contentSecurityPolicy, describeViolation, makeNonce, privateCacheControl } from "../app/lib/csp";
 import { fullCopyEmail, linkCopyEmail } from "../app/lib/message-copy";
-import { checkHealth } from "../app/lib/health.server";
+import { cachedHealth, checkHealth, resetHealthCache } from "../app/lib/health.server";
 import { freshDb } from "./helpers/d1";
 
 describe("contentSecurityPolicy", () => {
@@ -25,30 +25,52 @@ describe("contentSecurityPolicy", () => {
 });
 
 describe("describeViolation", () => {
-  it("keeps the directive, the blocked host and the page path only", () => {
+  const site = "https://democracy.io";
+  it("keeps the directive, the blocked host and the page's route template only", () => {
     expect(
-      describeViolation({
-        "effective-directive": "script-src-elem",
-        "blocked-uri": "https://evil.example.com/x.js?email=a@b.c",
-        "document-uri": "https://democracy.io/write?a=secret",
-      }),
+      describeViolation(
+        {
+          "effective-directive": "script-src-elem",
+          "blocked-uri": "https://evil.example.com/x.js?email=a@b.c",
+          "document-uri": "https://democracy.io/write?a=secret",
+        },
+        site,
+      ),
     ).toEqual({ message: "CSP blocked script-src-elem from evil.example.com", page: "/write" });
   });
+  it("never keeps a handle or a draft's slug", () => {
+    expect(describeViolation({ "effective-directive": "img-src", "blocked-uri": "data", "document-uri": "https://democracy.io/u/jane-doe" }, site)?.page).toBe("/u/[handle]");
+    expect(describeViolation({ "effective-directive": "img-src", "blocked-uri": "data", "document-uri": "https://democracy.io/c/secret-draft/edit" }, site)?.page).toBe("/c/[campaign]/edit");
+  });
   it("drops reports caused by browser extensions", () => {
-    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "chrome-extension://abc" })).toBeNull();
-    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "inline", "source-file": "moz-extension://x" })).toBeNull();
+    const doc = "https://democracy.io/";
+    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "chrome-extension://abc", "document-uri": doc }, site)).toBeNull();
+    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "inline", "source-file": "moz-extension://x", "document-uri": doc }, site)).toBeNull();
+    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "webkit-masked-url://hidden/", "document-uri": doc }, site)).toBeNull();
   });
   it("names inline violations without quoting anything", () => {
-    expect(describeViolation({ "violated-directive": "script-src 'self'", "blocked-uri": "inline" })?.message).toBe("CSP blocked script-src from inline");
+    expect(describeViolation({ "violated-directive": "script-src 'self'", "blocked-uri": "inline", "document-uri": "https://democracy.io/" }, site)?.message).toBe(
+      "CSP blocked script-src from inline",
+    );
   });
-  it("ignores junk", () => {
-    expect(describeViolation(null)).toBeNull();
-    expect(describeViolation({ "blocked-uri": "https://x.com" })).toBeNull();
+  it("ignores junk, made-up directives and other sites' pages", () => {
+    expect(describeViolation(null, site)).toBeNull();
+    expect(describeViolation({ "blocked-uri": "https://x.com", "document-uri": "https://democracy.io/" }, site)).toBeNull();
+    expect(describeViolation({ "effective-directive": "Buy cheap pills", "blocked-uri": "inline", "document-uri": "https://democracy.io/" }, site)).toBeNull();
+    expect(describeViolation({ "effective-directive": "script-src", "blocked-uri": "inline", "document-uri": "https://other.example/" }, site)).toBeNull();
+  });
+});
+
+describe("privateCacheControl", () => {
+  it("keeps a browser's max-age but no shared caching", () => {
+    expect(privateCacheControl("public, max-age=300, s-maxage=3600, stale-while-revalidate=86400")).toBe("private, max-age=300");
+    expect(privateCacheControl("public, max-age=3600, s-maxage=86400")).toBe("private, max-age=3600");
+    expect(privateCacheControl("no-store")).toBe("private, no-store");
   });
 });
 
 describe("message copy emails", () => {
-  const req = { subject: "Fund the library", message: "Please fund it.\n\nThank you.", delivered: ["Sen. A", "Rep. B"] };
+  const req = { subject: "Fund the library", message: "Please fund it.\n\nThank you.", recipients: ["Sen. A", "Rep. B"] };
   it("gives signed-in senders their full text", () => {
     const m = fullCopyEmail(req);
     expect(m.text).toContain("Please fund it.");
@@ -82,6 +104,22 @@ describe("checkHealth", () => {
   it("is degraded when the relay is down or unreachable", async () => {
     expect((await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayDown })).status).toBe("degraded");
     expect((await checkHealth({ db, relayUrl: "https://relay.test/", fetchImpl: relayUnreachable })).relay).toBe("down");
+  });
+  it("is degraded without a relay to deliver through", async () => {
+    expect(await checkHealth({ db, fetchImpl: relayUp })).toEqual({ status: "degraded", database: "ok", relay: "not configured" });
+  });
+  it("reuses one answer for a few seconds", async () => {
+    resetHealthCache();
+    let calls = 0;
+    const counting = (async () => {
+      calls++;
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    await cachedHealth({ db, relayUrl: "https://relay.test", fetchImpl: counting }, 1_000);
+    await cachedHealth({ db, relayUrl: "https://relay.test", fetchImpl: counting }, 5_000);
+    expect(calls).toBe(1);
+    await cachedHealth({ db, relayUrl: "https://relay.test", fetchImpl: counting }, 20_000);
+    expect(calls).toBe(2);
   });
   it("is degraded when the database fails", async () => {
     const broken = { prepare: () => ({ first: async () => { throw new Error("D1 down"); } }) } as unknown as D1Database;

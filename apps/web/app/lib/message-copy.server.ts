@@ -18,7 +18,7 @@ export async function sendCopy(i: CopyRequest & { user: { email: string } | null
   if (i.user) {
     to = i.user.email;
   } else {
-    const token = await signValue(sessionSecret(), { ids: i.submissionIds }, COPY_LINK_TTL);
+    const token = await signValue(sessionSecret(), { kind: "copy", ids: i.submissionIds }, COPY_LINK_TTL);
     mail = linkCopyEmail(i, `${siteUrl()}/copy?t=${encodeURIComponent(token)}`);
   }
   let html = simpleHtml(mail.paragraphs, mail.button);
@@ -29,28 +29,31 @@ export async function sendCopy(i: CopyRequest & { user: { email: string } | null
 export interface MessageCopy {
   subject: string;
   body: string;
-  recipients: string[];
+  /** Each office and where its delivery stands now. */
+  offices: Array<{ name: string; status: string }>;
   sentAt: string;
 }
 
 /** The message behind a copy link, or null when the link is bad, expired, or the record is gone. */
 export async function readCopy(token: string | null): Promise<MessageCopy | null> {
-  const v = await verifyValue<{ ids?: unknown }>(sessionSecret(), token);
-  const ids = Array.isArray(v?.ids) ? v.ids.filter((x): x is string => typeof x === "string").slice(0, 10) : [];
+  const v = await verifyValue<{ kind?: unknown; ids?: unknown }>(sessionSecret(), token);
+  // Other signed values (an address, a receipt) share the secret: only a copy link opens this page.
+  if (v?.kind !== "copy") return null;
+  const ids = Array.isArray(v.ids) ? v.ids.filter((x): x is string => typeof x === "string").slice(0, 10) : [];
   if (!ids.length) return null;
   const rows = (
     await env.DB.prepare(
-      `SELECT recipient_name, subject, message_body, submitted_at FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
+      `SELECT recipient_name, subject, message_body, submitted_at, delivery_status FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
     )
       .bind(...ids)
-      .all<{ recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string }>()
+      .all<{ recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()
   ).results;
   const first = rows.find((r) => r.message_body);
   if (!first) return null;
   return {
     subject: first.subject ?? "",
     body: first.message_body!,
-    recipients: rows.map((r) => r.recipient_name).filter((n): n is string => Boolean(n)),
+    offices: rows.filter((r) => r.recipient_name).map((r) => ({ name: r.recipient_name!, status: r.delivery_status })),
     sentAt: first.submitted_at,
   };
 }

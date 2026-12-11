@@ -77,7 +77,7 @@ export default function StatePage({ loaderData }: Route.ComponentProps) {
       <SiteHeader>
         <Breadcrumbs items={[{ label: "Legislators", to: "/legislators" }, { label: state.name }]} />
       </SiteHeader>
-      <main className="mx-auto flex max-w-[1180px] flex-col gap-8 px-6 pt-10 pb-18">
+      <main id="content" tabIndex={-1} className="mx-auto flex max-w-[1180px] flex-col gap-8 px-6 pt-10 pb-18 outline-none">
         <div>
           <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">
             Contact {state.name}'s members of Congress

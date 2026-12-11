@@ -5,6 +5,13 @@ import { Link } from "react-router";
 import { Page } from "~/components/site";
 import { readCopy } from "~/lib/message-copy.server";
 
+const OFFICE_STATUS: Record<string, { text: string; tone: string }> = {
+  success: { text: "Delivered", tone: "text-success" },
+  queued: { text: "Still sending", tone: "text-body" },
+  captcha_needed: { text: "Not delivered yet: the office's form asks for a CAPTCHA", tone: "text-link" },
+  error: { text: "Didn't go through", tone: "text-danger" },
+};
+
 export function meta() {
   return [{ title: "Your message · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
@@ -21,10 +28,18 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
           <>
             <h1 className="font-display text-4xl font-bold">Your message</h1>
             <p className="mt-2 text-[15px] text-muted">
-              Sent to {copy.recipients.join(", ")} on{" "}
+              Written on{" "}
               {new Date(copy.sentAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}.
-              {copy.recipients.length > 1 && " Each office got its own greeting."}
+              {copy.offices.length > 1 && " Each office got its own greeting."}
             </p>
+            <ul className="mt-4 flex flex-col gap-1 text-[15px]">
+              {copy.offices.map((o) => (
+                <li key={o.name} className="flex flex-wrap gap-x-2">
+                  <span className="font-semibold text-ink">{o.name}</span>
+                  <span className={OFFICE_STATUS[o.status]?.tone ?? "text-muted"}>{OFFICE_STATUS[o.status]?.text ?? "Status unknown"}</span>
+                </li>
+              ))}
+            </ul>
             <article className="mt-8 rounded-[8px] border border-line bg-paper-2 p-5 text-[17px] leading-relaxed text-body sm:p-6">
               {copy.subject && <h2 className="mb-4 font-display text-xl font-semibold text-ink">{copy.subject}</h2>}
               <div className="whitespace-pre-wrap">{copy.body}</div>

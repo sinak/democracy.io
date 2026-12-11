@@ -55,7 +55,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const preloadSerif = font === "site";
   // Public settings for the browser's error reporting (lib/diag-client.ts); absent when Sentry is off.
   const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
-  // Inline scripts carry the response's CSP nonce (lib/csp.ts); only the server knows it.
+  // Inline scripts carry the response's CSP nonce (lib/csp.ts); only the server knows it, and browsers
+  // hide it from the DOM, so hydration is told not to compare it.
   const nonce = useNonce();
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
@@ -63,9 +64,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {/* Old links like /#!/compose: drop the hash before the page hydrates (lib/legacy-urls.ts). */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
         {/* Holds errors from before our code runs, for lib/report-error.ts. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
         {embed ? (
           <meta name="theme-color" content="#ffffff" />
         ) : (

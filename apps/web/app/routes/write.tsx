@@ -275,6 +275,18 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
+  // The boxes are uncontrolled so a tick or untick made before the page finished loading (slow phones)
+  // isn't silently undone by hydration; read what the boxes say once React takes over.
+  const recipientsRef = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    const boxes = recipientsRef.current?.querySelectorAll<HTMLInputElement>('input[name="to"]');
+    if (!boxes?.length) return;
+    setChecked((c) => {
+      const next = { ...c };
+      boxes.forEach((b) => (next[b.value] = b.checked));
+      return next;
+    });
+  }, []);
   // What the person typed. In "Send as written" mode the campaign's own text is shown (and sent) instead.
   const [customSubject, setSubject] = useState(d.campaign?.subject ?? d.topicName ?? "");
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
@@ -502,7 +514,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </p>
               )}
 
-              <fieldset className="flex flex-col gap-2.5">
+              <fieldset ref={recipientsRef} className="flex flex-col gap-2.5">
                 <legend className="mb-2 text-[15px] font-semibold text-ink">Recipients</legend>
                 <div className="flex flex-col divide-y divide-line overflow-hidden rounded-[6px] border border-line">
                   {d.offices.map((o) =>
@@ -515,7 +527,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                           type="checkbox"
                           name="to"
                           value={o.bioguideId}
-                          checked={checked[o.bioguideId]}
+                          defaultChecked={o.checked}
                           onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
                           className="size-4 accent-link"
                         />

@@ -164,7 +164,7 @@ const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: s
     links: [
       { label: "About Democracy.io", to: "/about" },
       { label: "Send feedback", to: "/feedback", feedback: true },
-      { label: "Contact us", to: "mailto:contact@democracy.io" },
+      { label: "contact@democracy.io", to: "mailto:contact@democracy.io?subject=Democracy.io" },
       { label: "Privacy", to: "/privacy" },
       { label: "Terms", to: "/terms" },
     ],

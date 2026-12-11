@@ -70,7 +70,7 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
               Profile address <span className="font-normal text-muted">(needed unless you choose Private)</span>
               <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                 democracy.io/u/
-                <input name="handle" pattern="[a-z0-9-]{3,30}" autoComplete="username" className={inputClass} />
+                <input name="handle" pattern="[a-z0-9\-]{3,30}" autoComplete="username" className={inputClass} />
               </span>
             </label>
           )}

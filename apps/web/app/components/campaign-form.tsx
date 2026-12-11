@@ -59,6 +59,7 @@ export function CampaignForm({
   const [letter, setLetter] = useState(values.letter);
   const [subject, setSubject] = useState(values.subject);
   const [org, setOrg] = useState(Boolean(values.organizationName));
+  const [recipients, setRecipients] = useState(values.recipients);
   const changed = original && (original.letter !== letter || original.subject !== subject);
   const suggestion = changed ? suggestKind(original!.letter, letter, original!.subject, subject) : null;
 
@@ -86,8 +87,8 @@ export function CampaignForm({
           </label>
           <label className="flex flex-[1_1_240px] flex-col gap-1.5 text-[15px] font-semibold">
             Who it goes to
-            <select name="recipients" defaultValue={values.recipients} className={inputClass}>
-              <option value="all">Each person's representative and both senators</option>
+            <select name="recipients" value={recipients} onChange={(e) => setRecipients(e.target.value as CampaignFormValues["recipients"])} className={inputClass}>
+              <option value="all">Each supporter's representative and both senators</option>
               <option value="senate">Senators only</option>
               <option value="house">House representative only</option>
             </select>
@@ -103,7 +104,7 @@ export function CampaignForm({
         </label>
         <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
           The letter
-          <span className="text-[13px] font-normal text-muted">We add "Dear Senator …," for each office. Supporters can send it as written or add their own story.</span>
+          <span className="text-[13px] font-normal text-muted">{greetingHint(recipients)} Supporters can send it as written or add their own story.</span>
           <textarea name="letter" rows={10} maxLength={10000} value={letter} onChange={(e) => setLetter(e.target.value)} className={`${inputClass} leading-relaxed`} />
           <span className="text-[13px] font-normal text-muted">
             {mode === "edit-published"
@@ -205,3 +206,8 @@ function Check({ name, children, defaultChecked }: { name: string; children: Rea
   );
 }
 
+function greetingHint(recipients: CampaignFormValues["recipients"]): string {
+  if (recipients === "senate") return 'We add "Dear Senator …," for each office.';
+  if (recipients === "house") return "We add a greeting with the House member's title and last name.";
+  return "We add a greeting with each office's title and last name.";
+}

@@ -99,6 +99,13 @@ export default function App() {
   );
 }
 
+/** Root has no title of its own; this only shows when a route error falls back to the root boundary. */
+export function meta({ error }: Route.MetaArgs) {
+  if (!error) return [];
+  const notFound = isRouteErrorResponse(error) && error.status === 404;
+  return [{ title: `${notFound ? "Page not found" : "Something went wrong"} · Democracy.io` }];
+}
+
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const notFound = isRouteErrorResponse(error) && error.status === 404;
   const { pathname, search } = useLocation();

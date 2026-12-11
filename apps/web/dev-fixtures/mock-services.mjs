@@ -107,6 +107,8 @@ createServer(async (req, res) => {
   if (p === "/fill-out-form") {
     const msg = JSON.parse(body);
     console.log(`[mock relay] fill-out-form ${msg.bio_id} topic=${msg.fields.$TOPIC ?? "-"} tag=${msg.campaign_tag} campaign=${msg.fields.$CAMPAIGN_UUID ?? "-"}`);
+    // MOCK_FAIL=S001150,... makes those offices' forms fail, to see the partial-failure screens.
+    if ((process.env.MOCK_FAIL ?? "").split(",").includes(msg.bio_id)) return json(res, 200, { status: "error", message: "mock failure" });
     if (msg.bio_id === "K000397") return json(res, 200, { status: "captcha_needed", url: `http://localhost:${port}/captcha.svg`, uid: "uid-" + Date.now() });
     return json(res, 200, { status: "success" });
   }

@@ -20,7 +20,7 @@ import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
-import { startSentry, type SentryBrowserConfig } from "~/lib/sentry-browser";
+import type { SentryBrowserConfig } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
 import { FeedbackButton } from "~/components/feedback-button";
 import { EmbedFrame, useEmbed } from "~/components/embed";
@@ -29,7 +29,7 @@ import { LEGACY_HASH_SCRIPT } from "~/lib/legacy-urls";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const sentry = sentryBrowserConfig();
+  const sentry = sentryBrowserConfig(env);
   // Embedded pages never act as (or reveal) a signed-in visitor.
   if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry };
   const user = await getUser(env.DB, request).catch(() => null);
@@ -48,7 +48,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const font = embedOptions?.font ?? "site";
   const preloadSans = font === "site" || font === "sans";
   const preloadSerif = font === "site";
-  // Public settings for the browser's error reporting (lib/sentry-browser.ts); absent when Sentry is off.
+  // Public settings for the browser's error reporting (lib/diag-client.ts); absent when Sentry is off.
   const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
@@ -84,8 +84,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 function useReporting() {
   const { pathname } = useLocation();
   useEffect(() => {
-    // Before the reporter, so errors it forwards are held until Sentry has loaded.
-    startSentry();
+    // Already listening since report-error.ts loaded (and so is Sentry, lib/diag-client.ts); this is a no-op kept for clarity.
     const stopErrors = installErrorReporter();
     const stopContext = installFeedbackContext();
     return () => {

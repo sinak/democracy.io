@@ -1,6 +1,7 @@
 // Keeping personal details out of error reports. Used on the server (our own
-// error_groups table, GitHub issues) and in the browser and the Worker on
-// everything sent to Sentry (docs/feedback-loop.md, "Sentry"). Runs in both
+// error_groups table, GitHub issues) and on everything sent to Sentry: in the
+// browser before sending, again in the Worker's /api/diag tunnel, and in the
+// Worker's own Sentry client (docs/feedback-loop.md, "Sentry"). Runs in both
 // places, so nothing here may import a *.server module.
 import type { Breadcrumb, Event, ExhaustiveDataCollection } from "@sentry/browser";
 import { routeTemplate } from "./route-template";
@@ -67,29 +68,17 @@ export function isClientNoise(message: string, stack?: string | null): boolean {
   return (stack ? /extension:\/\//.test(stack) : false) || CLIENT_NOISE.some((re) => re.test(message));
 }
 
-const QUOTES: Array<[string, string]> = [['"', '"'], ["'", "'"], ["`", "`"], ["“", "”"], ["‘", "’"]];
-
-/**
- * Error text for Sentry: scrubbed, and quoted text with a space in it (which reads
- * like something a person typed, not an identifier like 'map') replaced.
- */
-export function scrubErrorText(text: string): string {
-  let out = scrub(String(text).slice(0, 4000));
-  for (const [open, close] of QUOTES) {
-    out = out.replace(new RegExp(`${open}([^${open}${close}\\n]{0,500})${close}`, "g"), (all, inner: string) => (/\s/.test(inner) ? `${open}…${close}` : all));
-  }
-  return out.slice(0, 2000);
-}
-
 const OWN_HOST = /(?:^|\.)democracy\.io$|\.workers\.dev$|^localhost$|^127\.0\.0\.1$/i;
 
 /**
  * A URL with no query string or fragment. Pages on this site become route
  * templates (/u/[handle]); other sites keep only their host and scrubbed path.
+ * Anything that isn't a URL or a path is scrubbed text.
  */
 export function cleanUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string" || !raw) return undefined;
   const relative = raw.startsWith("/") && !raw.startsWith("//");
+  if (!relative && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) return scrub(raw.split(/[?#]/)[0]).slice(0, 200);
   try {
     const u = new URL(raw, "https://democracy.io");
     if (u.protocol !== "http:" && u.protocol !== "https:") return `${u.protocol}[other]`;
@@ -101,31 +90,91 @@ export function cleanUrl(raw: unknown): string | undefined {
   }
 }
 
-/** A request path or "GET /path" transaction name, with the path as a route template. */
-function cleanTransaction(name: string): string {
-  const m = /^([A-Z]+ )?(\/\S*)$/.exec(name);
-  return m ? `${m[1] ?? ""}${routeTemplate(m[2])}` : scrubErrorText(name);
+/**
+ * A script's URL in a stack frame: our own built files keep their name (source
+ * maps match them by it), anything else on this site (an inline script on a
+ * page) becomes the page's route template. Never a query string.
+ */
+export function cleanFrameUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  if (!/^https?:\/\//i.test(raw) && !raw.startsWith("/")) return raw.split(/[?#]/)[0].slice(0, 300);
+  try {
+    const u = new URL(raw, "https://democracy.io");
+    const own = raw.startsWith("/") || OWN_HOST.test(u.hostname);
+    if (own && /^\/assets\/[\w.-]+\.m?js$/.test(u.pathname)) return raw.startsWith("/") ? u.pathname : `${u.origin}${u.pathname}`;
+    return cleanUrl(raw);
+  } catch {
+    return "[other]";
+  }
 }
 
-/** CSS selectors from click breadcrumbs, without attribute values (a title or alt text can show anything). */
+// Capitalised words that are code or ordinary error wording, not names.
+const CODE_WORDS = new Set(
+  (
+    "React Response Request Promise Element Node Document Window Object Array Function Symbol Map Set Date Error Worker Chrome Safari Firefox Android " +
+    "Type Range Reference Syntax Network Abort Timeout Invalid Failed Cannot Unexpected Uncaught Unhandled Minified Hydration Script Not No Missing Could " +
+    "Can Unable Too Expected Received Value Property Undefined Null True False Maximum Internal Server Client Invariant Warning Text Content Rendered Route " +
+    "Loader Action Fetch Load Queue Cron Relay Smarty Cloudflare Sentry Email Delivery Database Table Column Constraint Unique Foreign Key Unknown " +
+    "Bad Gateway Service Unavailable Forbidden Unauthorized Found Method Allowed Many Requests The This That An In On At For With Of To By From Is Was " +
+    "Must Should Only Already Validation Parse Missing Required Duplicate Header Body Stream Reader Writer Buffer Blob File Url Event Target Storage Local Session Cache"
+  ).split(" "),
+);
+
+const QUOTES: Array<[string, string]> = [['"', '"'], ["'", "'"], ["`", "`"], ["“", "”"], ["‘", "’"]];
+
+/**
+ * Error text for Sentry. Links and our own paths lose query strings and names
+ * (route templates); emails, phones, addresses, ZIP codes and IP addresses are
+ * replaced; quoted values are kept only when they look like code ('map',
+ * 'user.id'); and capitalised words after the first, which read like names or
+ * places, become <name> unless they're common error wording.
+ */
+export function scrubErrorText(text: string): string {
+  let out = String(text).slice(0, 4000);
+  out = out
+    .replace(/\bhttps?:\/\/[^\s"'`<>)\]]+/gi, (u) => cleanFrameUrl(u) ?? "[link]")
+    .replace(/(^|[\s(=:,])(\/(?!\/)[^\s"'`<>)\],]*)/g, (_, pre: string, path: string) => pre + (/^\/assets\//.test(path) ? path.split(/[?#]/)[0] : routeTemplate(path)));
+  out = scrub(out)
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
+    .replace(/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi, "[ip]");
+  for (const [open, close] of QUOTES) {
+    out = out.replace(new RegExp(`${open}([^${open}${close}]{0,2000})${close}`, "g"), (all, inner: string) =>
+      /^[A-Za-z_$][\w$]{0,40}(?:\.[A-Za-z_$][\w$]{0,40}){0,4}(?:\(\))?$/.test(inner) && !/^[A-Z][a-z]+$/.test(inner) ? all : `${open}…${close}`,
+    );
+  }
+  out = out.replace(/(?<=\S\s+)[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*\b/g, (w) => (w.split(/[ -]/).every((p) => CODE_WORDS.has(p)) ? w : "<name>"));
+  return out.slice(0, 2000);
+}
+
+/** A click's CSS selector as element names and safe ids only (no classes, attributes, or ids with numbers). */
 function cleanSelector(text: string): string {
-  return scrub(text.replace(/\[([\w-]+)=(?:"[^"]*"|'[^']*'|[^\]]*)\]/g, (all, name: string) => (name === "type" || name === "name" ? all : `[${name}]`))).slice(0, 500);
+  return text
+    .split(/\s*>\s*/)
+    .slice(-4)
+    .map((seg) => {
+      const tag = /^[a-zA-Z][\w-]{0,20}/.exec(seg)?.[0] ?? "?";
+      const id = /#([A-Za-z][\w-]{0,40})/.exec(seg)?.[1];
+      return id && !/\d/.test(id) ? `${tag}#${id}` : tag;
+    })
+    .join(" > ");
 }
 
 /**
  * One breadcrumb (a step before the error), or null to drop it. Console output
- * is dropped (it can print anything); requests keep only method, cleaned URL and
- * status; page changes become route templates; anything else keeps no data.
+ * and typing are dropped; requests are kept only when they failed (method,
+ * cleaned URL and status); page changes become route templates; clicks keep
+ * element names and safe ids; anything else keeps scrubbed text and no data.
  */
 export function sanitizeBreadcrumb(b: Breadcrumb): Breadcrumb | null {
   const category = b.category ?? "";
-  if (category === "console") return null;
+  if (category === "console" || category === "ui.input") return null;
   const out: Breadcrumb = { type: b.type, category: b.category, level: b.level, timestamp: b.timestamp };
   const data = (b.data ?? {}) as Record<string, unknown>;
   if (category === "fetch" || category === "xhr" || category === "http") {
     const url = cleanUrl(data.url);
-    if (url && url.endsWith(SENTRY_TUNNEL_PATH)) return null;
-    out.data = { method: typeof data.method === "string" ? data.method : undefined, url, status_code: typeof data.status_code === "number" ? data.status_code : undefined };
+    const status = typeof data.status_code === "number" ? data.status_code : undefined;
+    if ((url && url.endsWith(SENTRY_TUNNEL_PATH)) || (status !== undefined && status < 400)) return null;
+    out.data = { method: typeof data.method === "string" ? data.method : undefined, url, status_code: status };
     return out;
   }
   if (category === "navigation") {
@@ -136,29 +185,66 @@ export function sanitizeBreadcrumb(b: Breadcrumb): Breadcrumb | null {
   return out;
 }
 
+const KEEP_CONTEXTS: Record<string, string[]> = {
+  trace: ["trace_id", "span_id"],
+  runtime: ["name", "version"],
+  cloud_resource: ["cloud.provider"],
+  response: ["status_code"],
+  os: ["name", "version"],
+  browser: ["name", "version"],
+};
+
 /**
- * Everything Sentry gets about an error, cleaned: no user, no cookies, headers
- * or body, the page as a route template, scrubbed messages and breadcrumbs.
+ * Everything Sentry gets about an error, cleaned: no user, cookies, headers
+ * (but the User-Agent) or body, pages as route templates, scrubbed messages,
+ * frames and breadcrumbs, and only a few known contexts (no time zone).
+ * Safe to run twice (the browser runs it, then the /api/diag tunnel again).
  */
 export function sanitizeEvent<E extends Event>(event: E): E {
   delete event.user;
   delete event.server_name;
+  delete event.extra;
+  delete event.modules;
   if (event.request) {
     const headers = (event.request.headers ?? {}) as Record<string, string>;
     const ua = headers["User-Agent"] ?? headers["user-agent"];
-    event.request = { url: cleanUrl(event.request.url), method: event.request.method, ...(ua ? { headers: { "User-Agent": ua } } : {}) };
+    event.request = { url: cleanUrl(event.request.url), method: event.request.method, ...(ua ? { headers: { "User-Agent": String(ua).slice(0, 400) } } : {}) };
   }
-  if (event.transaction) event.transaction = cleanTransaction(event.transaction);
+  if (event.transaction) {
+    const m = /^([A-Z]+ )?(\/\S*|https?:\/\/\S+)$/.exec(event.transaction);
+    event.transaction = m ? `${m[1] ?? ""}${cleanUrl(m[2]) ?? ""}` : scrubErrorText(event.transaction);
+  }
   if (event.message) event.message = scrubErrorText(event.message);
   if (event.logentry) event.logentry = { message: event.logentry.message ? scrubErrorText(event.logentry.message) : undefined };
   for (const ex of event.exception?.values ?? []) {
     if (ex.value) ex.value = scrubErrorText(ex.value);
-    for (const frame of ex.stacktrace?.frames ?? []) delete frame.vars;
+    for (const frame of ex.stacktrace?.frames ?? []) {
+      delete frame.vars;
+      delete frame.pre_context;
+      delete frame.context_line;
+      delete frame.post_context;
+      if (frame.filename) frame.filename = cleanFrameUrl(frame.filename);
+      if (frame.abs_path) frame.abs_path = cleanFrameUrl(frame.abs_path);
+    }
+  }
+  for (const image of (event.debug_meta?.images ?? []) as Array<{ code_file?: string }>) {
+    if (image.code_file) image.code_file = cleanFrameUrl(image.code_file);
   }
   if (event.tags) {
-    for (const [k, v] of Object.entries(event.tags)) if (typeof v === "string") event.tags[k] = /url|path|route|transaction/i.test(k) ? (cleanUrl(v) ?? "") : scrubErrorText(v);
+    for (const [k, v] of Object.entries(event.tags)) {
+      if (typeof v === "string") event.tags[k] = /url|path|route|page|transaction/i.test(k) ? (cleanUrl(v) ?? "") : scrubErrorText(v);
+    }
   }
-  delete event.extra;
+  if (event.contexts) {
+    const kept: Record<string, Record<string, unknown>> = {};
+    for (const [name, keys] of Object.entries(KEEP_CONTEXTS)) {
+      const ctx = event.contexts[name] as Record<string, unknown> | undefined;
+      if (!ctx) continue;
+      const picked = Object.fromEntries(keys.filter((k) => ctx[k] !== undefined && typeof ctx[k] !== "object").map((k) => [k, ctx[k]]));
+      if (Object.keys(picked).length) kept[name] = picked;
+    }
+    event.contexts = kept as E["contexts"];
+  }
   if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.map(sanitizeBreadcrumb).filter((b): b is Breadcrumb => b !== null);
   return event;
 }

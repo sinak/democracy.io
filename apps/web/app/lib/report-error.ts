@@ -1,9 +1,9 @@
 // Browser-side error reporting. Sends at most a few distinct errors per page
 // load to /api/errors, which strips personal details and groups them, and the
-// same errors to Sentry (sentry-browser.ts) with their full stack and the steps
+// same errors to Sentry (diag-client.ts) with their full stack and the steps
 // before them.
 import { noteError } from "./feedback-context";
-import { captureInSentry } from "./sentry-browser";
+import { captureInSentry } from "./diag-client";
 
 let sent = 0;
 const seen = new Set<string>();
@@ -36,13 +36,23 @@ export function reportError(error: unknown, extra?: { route?: string }) {
   }
 }
 
+const onError = (ev: ErrorEvent) => reportError(ev.error ?? ev.message);
+const onRejection = (ev: PromiseRejectionEvent) => reportError(ev.reason);
+let installed = false;
+
+/**
+ * Listens for uncaught errors and rejections, once. Runs as soon as this module
+ * loads (below), before React hydrates, so errors during hydration (React
+ * reports those as uncaught errors) and from child components' effects are
+ * caught too. The returned function is kept for callers; listening continues.
+ */
 export function installErrorReporter(): () => void {
-  const onError = (ev: ErrorEvent) => reportError(ev.error ?? ev.message);
-  const onRejection = (ev: PromiseRejectionEvent) => reportError(ev.reason);
-  window.addEventListener("error", onError);
-  window.addEventListener("unhandledrejection", onRejection);
-  return () => {
-    window.removeEventListener("error", onError);
-    window.removeEventListener("unhandledrejection", onRejection);
-  };
+  if (typeof window !== "undefined" && !installed) {
+    installed = true;
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+  }
+  return () => undefined;
 }
+
+installErrorReporter();

@@ -7,7 +7,7 @@ import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 import { sentryBrowserConfig, SENTRY_ISSUES_URL } from "~/lib/sentry.server";
-import { captureInSentry } from "~/lib/sentry-browser";
+import { captureInSentry } from "~/lib/diag-client";
 
 export function meta() {
   return [{ title: "Feedback and errors · Democracy.io admin" }, { name: "robots", content: "noindex" }];
@@ -62,7 +62,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
   ]);
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo, sentry: sentryBrowserConfig() ? SENTRY_ISSUES_URL : null };
+  return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo, sentry: sentryBrowserConfig(env) ? SENTRY_ISSUES_URL : null };
 }
 
 export async function action({ request }: Route.ActionArgs) {

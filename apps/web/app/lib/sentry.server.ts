@@ -5,9 +5,8 @@
 // addresses in third-party URLs), no console breadcrumbs, and every event is
 // cleaned by sanitizeEvent before it leaves. SENTRY_DSN unset: Sentry is off.
 import type { CloudflareOptions } from "@sentry/cloudflare";
-import { env } from "./config.server";
 import { SENTRY_DATA_COLLECTION, sanitizeBreadcrumb, sanitizeEvent } from "./error-privacy";
-import type { SentryBrowserConfig } from "./sentry-browser";
+import type { SentryBrowserConfig } from "./diag-client";
 
 export interface SentryEnv {
   /** The project's DSN (public; it's in every page). Unset: Sentry is off. */
@@ -31,23 +30,34 @@ export function buildRelease(): string | undefined {
   return typeof __BUILD_SHA__ === "string" && __BUILD_SHA__ ? __BUILD_SHA__ : undefined;
 }
 
-export function sentryOptions(e: SentryEnv): CloudflareOptions | undefined {
-  if (off(e)) return undefined;
-  return {
-    dsn: e.SENTRY_DSN,
-    environment: import.meta.env.DEV ? "development" : e.SENTRY_ENVIRONMENT || "production",
-    release: buildRelease(),
+/**
+ * Options for withSentry. Never undefined: with no options the SDK would read
+ * SENTRY_DSN from the Worker's variables by itself and send unscrubbed events,
+ * so when Sentry should be off (no DSN, or `npm run dev`) it gets a client that
+ * is switched off and drops everything anyway.
+ */
+export function sentryOptions(e: SentryEnv): CloudflareOptions {
+  const common: CloudflareOptions = {
     dataCollection: SENTRY_DATA_COLLECTION,
+    // No trace headers on our requests to Smarty, HERE, OpenRouter or GitHub.
+    tracePropagationTargets: [],
     maxBreadcrumbs: 30,
     // Console output can print anything; sanitizeBreadcrumb drops it too.
     integrations: (defaults) => defaults.filter((i) => i.name !== "Console"),
     beforeBreadcrumb: (b) => sanitizeBreadcrumb(b),
+  };
+  if (off(e)) return { ...common, dsn: "", enabled: false, beforeSend: () => null };
+  return {
+    ...common,
+    dsn: e.SENTRY_DSN,
+    environment: import.meta.env.DEV ? "development" : e.SENTRY_ENVIRONMENT || "production",
+    release: buildRelease(),
     beforeSend: (event) => sanitizeEvent(event),
   };
 }
 
 /** What the browser needs to report to Sentry, put in the page by root.tsx. Null when Sentry is off. */
-export function sentryBrowserConfig(): SentryBrowserConfig | null {
-  if (off(env) || !env.SENTRY_DSN) return null;
-  return { dsn: env.SENTRY_DSN, environment: import.meta.env.DEV ? "development" : env.SENTRY_ENVIRONMENT || "production", release: buildRelease() };
+export function sentryBrowserConfig(e: SentryEnv): SentryBrowserConfig | null {
+  if (off(e) || !e.SENTRY_DSN) return null;
+  return { dsn: e.SENTRY_DSN, environment: import.meta.env.DEV ? "development" : e.SENTRY_ENVIRONMENT || "production", release: buildRelease() };
 }

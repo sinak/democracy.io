@@ -50,7 +50,11 @@ export default async function handleRequest(
     signal: AbortSignal.timeout(streamTimeout + 1000),
     onError(error: unknown) {
       responseStatusCode = 500;
-      if (shellRendered) console.error(scrub(String((error as Error)?.message ?? error)).slice(0, 500));
+      if (shellRendered) {
+        console.error(scrub(String((error as Error)?.message ?? error)).slice(0, 500));
+        // Errors while streaming after the shell never reach handleError.
+        if (!request.signal.aborted && !isNoise(error)) captureException(error, { tags: { source: "server-stream", route: routeTemplate(new URL(request.url).pathname) } });
+      }
     },
   });
   shellRendered = true;

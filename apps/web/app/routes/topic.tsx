@@ -1,9 +1,11 @@
-import { Link, redirect } from "react-router";
+import { useEffect } from "react";
+import { isRouteErrorResponse, Link, redirect } from "react-router";
 import { stateByCode } from "@dio/core";
 import type { Route } from "./+types/topic";
 import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonOutline, buttonPrimary } from "~/components/site";
 import { CampaignCard } from "~/components/campaign-card";
 import { env } from "~/lib/config.server";
+import { reportError } from "~/lib/report-error";
 import { MIN_PUBLIC_COUNT } from "~/lib/constants";
 import { NewsBox } from "~/components/writing-help";
 import { briefFor } from "~/lib/news.server";
@@ -175,7 +177,11 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
   );
 }
 
-export function ErrorBoundary() {
+export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  // This page says "not found" for anything, so a real bug would otherwise go unreported in the browser.
+  useEffect(() => {
+    if (!isRouteErrorResponse(error)) reportError(error);
+  }, [error]);
   return (
     <div className="min-h-screen font-sans">
       <SiteHeader />

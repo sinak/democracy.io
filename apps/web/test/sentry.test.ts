@@ -1,23 +1,33 @@
 import { describe, expect, it } from "vitest";
 import type { Breadcrumb, ErrorEvent } from "@sentry/browser";
-import { cleanUrl, sanitizeBreadcrumb, sanitizeEvent, scrubErrorText, SENTRY_TUNNEL_PATH } from "../app/lib/error-privacy";
-import { envelopeTarget, forwardEnvelope, MAX_ENVELOPE_BYTES, parseDsn } from "../app/lib/sentry-tunnel.server";
+import { cleanFrameUrl, cleanUrl, sanitizeBreadcrumb, sanitizeEvent, scrubErrorText, SENTRY_TUNNEL_PATH } from "../app/lib/error-privacy";
+import { forwardEnvelope, MAX_ENVELOPE_BYTES, parseDsn, parseEnvelope, readLimited } from "../app/lib/sentry-tunnel.server";
+import { sentryOptions } from "../app/lib/sentry.server";
 
 const DSN = "https://abc123@o9731.ingest.us.sentry.io/4512581983207424";
 
 describe("scrubErrorText", () => {
-  it("removes personal details and typed text but keeps identifiers", () => {
-    const out = scrubErrorText("Cannot read properties of undefined (reading 'map') for jane@example.com at 123 Main St, 94110: \"please fix my street\"");
-    expect(out).toContain("(reading 'map')");
-    expect(out).not.toMatch(/jane|Main St|94110|please fix/);
+  it("keeps identifiers and error wording", () => {
+    expect(scrubErrorText("Cannot read properties of undefined (reading 'map')")).toBe("Cannot read properties of undefined (reading 'map')");
+    expect(scrubErrorText("TypeError: x.foo is not a function")).toBe("TypeError: x.foo is not a function");
+  });
+  it("removes personal details, typed text, names, IPs and private paths", () => {
+    const out = scrubErrorText(
+      "Bad input for jane@example.com at 123 Main St, 94110: \"please fix\nmy street\" 'Smith' Validation failed for Example Person at 192.0.2.1 on /u/jane-doe and https://democracy.io/auth/verify?token=abc",
+    );
+    expect(out).not.toMatch(/jane|Main St|94110|please fix|Smith|Example|Person|192\.0|token|abc/);
+    expect(out).toContain("Validation failed for <name> at [ip]");
+    expect(out).toContain("/u/[handle]");
+    expect(out).toContain("https://democracy.io/auth/verify");
   });
 });
 
-describe("cleanUrl", () => {
+describe("cleanUrl and cleanFrameUrl", () => {
   it("turns our pages into route templates without query strings", () => {
     expect(cleanUrl("https://democracy.io/u/jane-doe?x=1#y")).toBe("https://democracy.io/u/[handle]");
     expect(cleanUrl("/sent?r=signed-receipt")).toBe("/sent");
     expect(cleanUrl("/c/my-private-draft/edit")).toBe("/c/[campaign]/edit");
+    expect(cleanUrl("[other]")).toBe("[other]");
   });
   it("keeps only the host and path of other sites", () => {
     expect(cleanUrl("https://us-street.api.smarty.com/street-address?street=123+Main+St&zipcode=94110")).toBe("https://us-street.api.smarty.com/street-address");
@@ -25,23 +35,31 @@ describe("cleanUrl", () => {
   it("never passes through other schemes", () => {
     expect(cleanUrl("data:text/plain,hello")).toBe("data:[other]");
   });
+  it("keeps our built files' names for source maps, but not page URLs of inline scripts", () => {
+    expect(cleanFrameUrl("https://democracy.io/assets/root-Ab12.js?v=1")).toBe("https://democracy.io/assets/root-Ab12.js");
+    expect(cleanFrameUrl("https://democracy.io/auth/verify?token=secret")).toBe("https://democracy.io/auth/verify");
+    expect(cleanFrameUrl("https://democracy.io/u/jane")).toBe("https://democracy.io/u/[handle]");
+    expect(cleanFrameUrl("<anonymous>")).toBe("<anonymous>");
+  });
 });
 
 describe("sanitizeBreadcrumb", () => {
-  it("drops console output and our own Sentry requests", () => {
+  it("drops console output, typing, successful requests and our own Sentry requests", () => {
     expect(sanitizeBreadcrumb({ category: "console", message: "address: 123 Main St" })).toBeNull();
-    expect(sanitizeBreadcrumb({ category: "fetch", data: { method: "POST", url: `https://democracy.io${SENTRY_TUNNEL_PATH}`, status_code: 200 } })).toBeNull();
+    expect(sanitizeBreadcrumb({ category: "ui.input", message: "input#street" })).toBeNull();
+    expect(sanitizeBreadcrumb({ category: "fetch", data: { method: "GET", url: "/api/topics", status_code: 200 } })).toBeNull();
+    expect(sanitizeBreadcrumb({ category: "fetch", data: { method: "POST", url: `https://democracy.io${SENTRY_TUNNEL_PATH}`, status_code: 500 } })).toBeNull();
   });
-  it("keeps only method, cleaned URL and status for requests", () => {
-    const b = sanitizeBreadcrumb({ category: "fetch", type: "http", data: { method: "GET", url: "https://us-street.api.smarty.com/street-address?street=1+Elm+St", status_code: 200, request_body: "x" } });
-    expect(b?.data).toEqual({ method: "GET", url: "https://us-street.api.smarty.com/street-address", status_code: 200 });
+  it("keeps only method, cleaned URL and status for failed requests", () => {
+    const b = sanitizeBreadcrumb({ category: "fetch", type: "http", data: { method: "GET", url: "https://us-street.api.smarty.com/street-address?street=1+Elm+St", status_code: 502, request_body: "x" } });
+    expect(b?.data).toEqual({ method: "GET", url: "https://us-street.api.smarty.com/street-address", status_code: 502 });
   });
   it("turns page changes into route templates", () => {
     expect(sanitizeBreadcrumb({ category: "navigation", data: { from: "/u/jane", to: "/write?topic=x" } })?.data).toEqual({ from: "/u/[handle]", to: "/write" });
   });
-  it("strips attribute values from click selectors", () => {
-    const b = sanitizeBreadcrumb({ category: "ui.click", message: 'main > button#send[type="submit"][title="Send to Jane Doe"][alt="x"]' });
-    expect(b?.message).toBe('main > button#send[type="submit"][title][alt]');
+  it("keeps only element names and ids without numbers for clicks", () => {
+    const b = sanitizeBreadcrumb({ category: "ui.click", message: 'body > main.flex > form#f > input#ans-1234[aria-label="a]b"] > button#send.btn[type="submit"][title="Send to Jane Doe"]' });
+    expect(b?.message).toBe("main > form#f > input > button#send");
   });
   it("drops data it doesn't know", () => {
     const b = sanitizeBreadcrumb({ category: "custom", message: "call 415-555-1234", data: { email: "a@b.co" } } as Breadcrumb);
@@ -51,18 +69,36 @@ describe("sanitizeBreadcrumb", () => {
 });
 
 describe("sanitizeEvent", () => {
-  it("leaves nothing about the person", () => {
-    const event = sanitizeEvent({
+  const dirty = () =>
+    ({
       type: undefined,
       user: { id: "1", email: "a@b.co", ip_address: "1.2.3.4" },
       server_name: "host",
       transaction: "GET /u/jane-doe",
       request: { url: "https://democracy.io/c/secret-draft?token=abc", method: "POST", headers: { "User-Agent": "UA", Cookie: "dio_session=x", Referer: "https://democracy.io/sent?r=x" }, cookies: { a: "b" }, data: "street=1 Elm St", query_string: "token=abc" },
-      exception: { values: [{ type: "Error", value: "Bad address 1 Elm St, 94110 for a@b.co", stacktrace: { frames: [{ filename: "https://democracy.io/assets/root-abc.js", vars: { street: "1 Elm St" } }] } }] },
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: "Bad address 1 Elm St, 94110 for a@b.co",
+            stacktrace: {
+              frames: [
+                { filename: "https://democracy.io/assets/root-abc.js", vars: { street: "1 Elm St" }, context_line: "const street = '1 Elm St'" },
+                { filename: "https://democracy.io/auth/verify?token=secret", abs_path: "https://democracy.io/auth/verify?token=secret" },
+              ],
+            },
+          },
+        ],
+      },
+      debug_meta: { images: [{ type: "sourcemap", code_file: "https://democracy.io/u/jane?x=1", debug_id: "d" }] },
+      contexts: { culture: { timezone: "America/Los_Angeles" }, trace: { trace_id: "t", span_id: "s", data: { x: 1 } }, cloud_resource: { "cloud.provider": "cloudflare" } },
       tags: { route: "/u/jane-doe", source: "server" },
       extra: { body: "Dear Senator" },
       breadcrumbs: [{ category: "console", message: "x" }, { category: "navigation", data: { from: "/", to: "/u/jane" } }],
-    } as ErrorEvent);
+    }) as unknown as ErrorEvent;
+
+  it("leaves nothing about the person", () => {
+    const event = sanitizeEvent(dirty());
     expect(event.user).toBeUndefined();
     expect(event.server_name).toBeUndefined();
     expect(event.extra).toBeUndefined();
@@ -71,14 +107,42 @@ describe("sanitizeEvent", () => {
     const ex = event.exception!.values![0];
     expect(ex.value).toBe("Bad address [address], [zip] for [email]");
     expect(ex.stacktrace!.frames![0]).toEqual({ filename: "https://democracy.io/assets/root-abc.js" });
+    expect(ex.stacktrace!.frames![1]).toEqual({ filename: "https://democracy.io/auth/verify", abs_path: "https://democracy.io/auth/verify" });
+    expect((event.debug_meta!.images![0] as { code_file: string }).code_file).toBe("https://democracy.io/u/[handle]");
+    expect(event.contexts).toEqual({ trace: { trace_id: "t", span_id: "s" }, cloud_resource: { "cloud.provider": "cloudflare" } });
     expect(event.tags).toEqual({ route: "/u/[handle]", source: "server" });
     expect(event.breadcrumbs).toEqual([{ category: "navigation", data: { from: "/", to: "/u/[handle]" } }]);
+  });
+
+  it("gives the same result when run twice (browser, then the tunnel)", () => {
+    const once = sanitizeEvent(dirty());
+    expect(sanitizeEvent(structuredClone(once))).toEqual(once);
+  });
+});
+
+describe("sentryOptions", () => {
+  it("is a switched-off client that drops everything when Sentry should be off", () => {
+    // Tests run in dev mode, like `npm run dev`: a DSN in the variables must not turn it on.
+    for (const env of [{ SENTRY_DSN: DSN, SENTRY_ENVIRONMENT: "production" }, {}]) {
+      const o = sentryOptions(env);
+      expect(o.enabled).toBe(false);
+      expect(o.dsn).toBe("");
+      expect(o.beforeSend!({ type: undefined } as ErrorEvent, {})).toBeNull();
+      expect(o.dataCollection?.userInfo).toBe(false);
+      expect(o.tracePropagationTargets).toEqual([]);
+    }
+  });
+  it("turns on in dev only with SENTRY_DEV=1, as development", () => {
+    const o = sentryOptions({ SENTRY_DSN: DSN, SENTRY_DEV: "1" });
+    expect(o.enabled).not.toBe(false);
+    expect(o.environment).toBe("development");
   });
 });
 
 describe("Sentry tunnel", () => {
-  const envelope = (dsn: string) => `${JSON.stringify({ event_id: "1", dsn })}\n{"type":"event"}\n{}`;
-  const bytes = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const envelope = (dsn: string, ...items: string[]) => enc([JSON.stringify({ event_id: "e1", dsn, sdk: { name: "sentry.javascript.browser", version: "11" }, trace: { transaction: "/u/jane" } }), ...items].join("\n"));
+  const eventItem = (e: object) => `${JSON.stringify({ type: "event" })}\n${JSON.stringify(e)}`;
 
   it("parses DSNs", () => {
     expect(parseDsn(DSN)).toEqual({ host: "o9731.ingest.us.sentry.io", projectId: "4512581983207424", publicKey: "abc123" });
@@ -86,25 +150,47 @@ describe("Sentry tunnel", () => {
     expect(parseDsn(undefined)).toBeNull();
   });
 
-  it("forwards only envelopes for our own project", () => {
-    expect(envelopeTarget(envelope(DSN), DSN)).toBe("https://o9731.ingest.us.sentry.io/api/4512581983207424/envelope/");
-    expect(envelopeTarget(envelope("https://abc123@evil.example/4512581983207424"), DSN)).toBeNull();
-    expect(envelopeTarget(envelope("https://other@o9731.ingest.us.sentry.io/4512581983207424"), DSN)).toBeNull();
-    expect(envelopeTarget(envelope("https://abc123@o9731.ingest.us.sentry.io/1"), DSN)).toBeNull();
-    expect(envelopeTarget("not json\n{}", DSN)).toBeNull();
-    expect(envelopeTarget(envelope(DSN), undefined)).toBeNull();
+  it("accepts only envelopes for our own project", () => {
+    const item = eventItem({ message: "x" });
+    expect(parseEnvelope(envelope(DSN, item), DSN).ok).toBe(true);
+    expect(parseEnvelope(envelope("https://abc123@evil.example/4512581983207424", item), DSN)).toEqual({ ok: false, status: 400 });
+    expect(parseEnvelope(envelope("https://other@o9731.ingest.us.sentry.io/4512581983207424", item), DSN)).toEqual({ ok: false, status: 400 });
+    expect(parseEnvelope(enc("not json\n{}"), DSN)).toEqual({ ok: false, status: 400 });
+    expect(parseEnvelope(envelope(DSN, item), undefined)).toEqual({ ok: false, status: 404 });
   });
 
-  it("sends the body and nothing from the visitor's request", async () => {
+  it("keeps only the error event, cleaned, and drops other items", () => {
+    const replay = `${JSON.stringify({ type: "replay_recording", length: 5 })}\nAB\nCD`;
+    const attachment = `${JSON.stringify({ type: "attachment" })}\nsecret file`;
+    const p = parseEnvelope(envelope(DSN, replay, attachment, eventItem({ message: "for jane@example.com", user: { email: "a@b.co" } })), DSN);
+    expect(p.ok && p.event).toEqual({ message: "for [email]" });
+  });
+
+  it("answers 200 and sends nothing when there's no event (sessions, client reports)", () => {
+    expect(parseEnvelope(envelope(DSN, `${JSON.stringify({ type: "session" })}\n{}`), DSN)).toEqual({ ok: false, status: 200 });
+  });
+
+  it("refuses envelopes with too many items", () => {
+    const many = Array.from({ length: 11 }, () => `${JSON.stringify({ type: "client_report" })}\n{}`);
+    expect(parseEnvelope(envelope(DSN, ...many), DSN)).toEqual({ ok: false, status: 400 });
+  });
+
+  it("sends a fresh envelope with the cleaned event and no trace data", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fakeFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
       return new Response(null, { status: 200 });
     }) as typeof fetch;
-    expect(await forwardEnvelope(bytes(envelope(DSN)), DSN, fakeFetch)).toBe(200);
+    const res = await forwardEnvelope(envelope(DSN, eventItem({ event_id: "e1", request: { url: "https://democracy.io/u/jane?x=1" } })), DSN, fakeFetch);
+    expect(res.status).toBe(200);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://o9731.ingest.us.sentry.io/api/4512581983207424/envelope/");
     expect(calls[0].init.headers).toEqual({ "Content-Type": "application/x-sentry-envelope" });
+    const [h, item, payload] = String(calls[0].init.body).split("\n");
+    expect(JSON.parse(h)).toMatchObject({ event_id: "e1", dsn: DSN, sdk: { name: "sentry.javascript.browser", version: "11" } });
+    expect(JSON.parse(h).trace).toBeUndefined();
+    expect(JSON.parse(item)).toEqual({ type: "event" });
+    expect(JSON.parse(payload)).toEqual({ event_id: "e1", request: { url: "https://democracy.io/u/[handle]" } });
   });
 
   it("refuses foreign or oversized envelopes without calling Sentry", async () => {
@@ -113,13 +199,26 @@ describe("Sentry tunnel", () => {
       called = true;
       return new Response(null);
     }) as typeof fetch;
-    expect(await forwardEnvelope(bytes(envelope("https://abc123@evil.example/1")), DSN, fakeFetch)).toBe(400);
-    expect(await forwardEnvelope(new ArrayBuffer(MAX_ENVELOPE_BYTES + 1), DSN, fakeFetch)).toBe(413);
+    expect((await forwardEnvelope(envelope("https://abc123@evil.example/1", eventItem({})), DSN, fakeFetch)).status).toBe(400);
+    expect((await forwardEnvelope(new Uint8Array(MAX_ENVELOPE_BYTES + 1), DSN, fakeFetch)).status).toBe(413);
     expect(called).toBe(false);
   });
 
-  it("passes Sentry's rate limit on so the SDK backs off", async () => {
-    const fakeFetch = (async () => new Response(null, { status: 429 })) as typeof fetch;
-    expect(await forwardEnvelope(bytes(envelope(DSN)), DSN, fakeFetch)).toBe(429);
+  it("passes Sentry's rate limits on so the SDK backs off", async () => {
+    const fakeFetch = (async () => new Response(null, { status: 429, headers: { "Retry-After": "60", "X-Sentry-Rate-Limits": "60:error:organization", "Set-Cookie": "x=y" } })) as typeof fetch;
+    expect(await forwardEnvelope(envelope(DSN, eventItem({})), DSN, fakeFetch)).toEqual({ status: 429, headers: { "Retry-After": "60", "X-Sentry-Rate-Limits": "60:error:organization" } });
+  });
+
+  it("stops reading a body as soon as it's too big, with or without Content-Length", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        c.enqueue(new Uint8Array(64 * 1024));
+      },
+    });
+    expect(await readLimited(endless, MAX_ENVELOPE_BYTES)).toBeNull();
+    expect(pulled).toBeLessThan(10);
+    expect(await readLimited(new Response("hello").body, MAX_ENVELOPE_BYTES)).toEqual(enc("hello"));
   });
 });

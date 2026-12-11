@@ -23,8 +23,18 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
 };
 
+// Trace headers a caller sends would otherwise be copied into our Sentry events.
+const TRACE_HEADERS = ["sentry-trace", "baggage", "traceparent", "tracestate"];
+function withoutTraceHeaders<R extends Request>(request: R): R {
+  if (!TRACE_HEADERS.some((h) => request.headers.has(h))) return request;
+  const headers = new Headers(request.headers);
+  for (const h of TRACE_HEADERS) headers.delete(h);
+  // The copy keeps the request's cf properties (country, colo) for the app.
+  return new Request(request, { headers, cf: (request as { cf?: IncomingRequestCfProperties }).cf } as RequestInit) as R;
+}
+
 // withSentry reports errors from every handler below to Sentry when SENTRY_DSN is set (lib/sentry.server.ts).
-export default Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
+const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
   async fetch(request) {
     // Old democracy.io URLs (http, www, /privacy-policy, /%23!/…) move to where they live now.
     const moved = legacyRedirect(new URL(request.url), request.method);
@@ -61,12 +71,16 @@ export default Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     }
   },
 
-  async scheduled(controller, env: WorkerEnv, ctx) {
-    ctx.waitUntil(
-      Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]).catch((err: Error) => {
-        Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
-        return recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack });
-      }),
-    );
+  // Awaited, not handed to waitUntil: withSentry sends its events when this returns.
+  async scheduled(controller, env: WorkerEnv) {
+    await Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]).catch((err: Error) => {
+      Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
+      return recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack });
+    });
   },
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);
+
+export default {
+  ...handler,
+  fetch: (request, env, ctx) => (handler.fetch as ExportedHandlerFetchHandler<WorkerEnv>)(withoutTraceHeaders(request), env, ctx),
+} satisfies ExportedHandler<WorkerEnv, QueuedDelivery>;

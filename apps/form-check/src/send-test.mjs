@@ -13,7 +13,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { BIOGUIDE, allowedUrl, expectedOptions, isStub, looksBlocked, parseMember } from "./steps.mjs";
+import { BIOGUIDE, SUBMITS, allowedUrl, expectedOptions, isStub, looksBlocked, parseMember } from "./steps.mjs";
 
 const STATES = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
@@ -102,6 +102,19 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
     userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
     viewport: { width: 1280, height: 1600 },
   });
+  // A dry run must never write anything to the office: answer every non-GET
+  // request locally, in case a javascript step or the page submits in a way
+  // the SUBMITS check below doesn't recognise.
+  let blockedWrites = 0;
+  if (!send) {
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
+    await context.route("**/*", (route) => {
+      const m = route.request().method();
+      if (m === "GET" || m === "HEAD") return route.continue();
+      blockedWrites++;
+      return route.fulfill({ status: 204, body: "" });
+    });
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(timeoutMs);
   let lastStatus = null;
@@ -133,9 +146,28 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
         case "wait":
           await sleep(Math.min(Number(step.items[0]?.value ?? 1) || 1, 15) * 1000);
           break;
-        case "javascript":
+        case "javascript": {
+          // Some YAMLs submit with a javascript click instead of click_on: treat that step as the submit.
+          const submits = step.items.some((item) => SUBMITS.test(String(item.value ?? "")));
+          if (submits && !submitted) {
+            if (await page.locator(CAPTCHA).count()) {
+              await shot("filled.jpg");
+              return result("captcha", { notes: ["The form shows a CAPTCHA before submitting; a person has to solve it."] });
+            }
+            await shot("filled.jpg");
+            if (!send) {
+              notes.push(`Dry run: stopped before step ${step.index} (a javascript step that clicks or submits) without running it.`);
+              return result("dry_run_ok");
+            }
+            submitted = true;
+          }
           for (const item of step.items) await (await frameFor(page, item))?.evaluate(String(item.value));
+          if (submits) {
+            await page.waitForLoadState("load", { timeout: 20_000 }).catch(() => undefined);
+            await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+          }
           break;
+        }
         case "find":
           for (const item of step.items) {
             const frame = await frameFor(page, item);
@@ -212,6 +244,7 @@ export async function sendTest(browser, member, vars, { send = false, artifactsD
       }
     }
     await shot("after-submit.jpg");
+    if (blockedWrites) notes.push(`Blocked ${blockedWrites} request(s) that would have written to the site during the dry run.`);
     if (!submitted) return result(send ? "error" : "dry_run_ok", { notes: [...notes, "The YAML has no click_on step."] });
     const want = member.success?.body?.contains;
     const body = await page.locator("body").innerText().catch(() => "");

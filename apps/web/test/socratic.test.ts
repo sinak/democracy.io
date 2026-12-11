@@ -133,8 +133,36 @@ describe("Find your words", () => {
     expect(fullerProblem("Fund school counselors.", "A 12-year-old should have a counselor, so please fund school counselors." + pad, 2000)).toMatch(/number 12/);
     // A position on a bill only if the writer named it.
     const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
-    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toMatch(/position on H\.R\. 4821/);
+    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toMatch(/position on a bill/);
     expect(fullerProblem("Please support H.R. 4821.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toBeNull();
+  });
+
+  it("handles the reviewers' cases both ways", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    const f = (d: string, text: string, src: string[] = []) => fullerProblem(d, text + pad, 2000, src);
+    const brief = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    // A role word used as a modifier isn't a role.
+    expect(f("Protect student loans.", "As a student, I ask you to protect student loans for everyone.")).toMatch(/personal detail/);
+    expect(f("Raise teacher pay.", "As a teacher, I ask you to raise teacher pay across the country.")).toMatch(/personal detail/);
+    expect(f("Fix roads.", "As a truck driver, I ask you to fix roads in our district.")).toMatch(/personal detail/);
+    // An invented "no kids" is still invented.
+    expect(f("Protect schools.", "I have no children, but please protect schools in our district.")).toMatch(/personal detail/);
+    // Mom is mother; a parent has kids; kids don't say mother or father.
+    expect(f("I'm a mom. Protect schools.", "As a mother, I ask you to protect schools in our district.")).toBeNull();
+    expect(f("Parent of two. Protect schools.", "My kids go to school here, so please protect schools in our district.")).toBeNull();
+    expect(f("I have kids. Protect schools.", "As a father, I ask you to protect schools in our district.")).toMatch(/personal detail/);
+    expect(f("I'm a K-12 teacher. Fund schools.", "As a K-12 teacher, I ask you to fund schools in our district.")).toBeNull();
+    expect(f("Rents rose 15% here.", "Rents rose 15 percent here, so please act on housing costs.")).toBeNull();
+    // The writer's "support the counselor bill" lets the letter name it; the brief alone doesn't.
+    expect(f("Please support the counselor bill.", "Please support H.R. 4821, the School Counselor Workforce Act, and fund counselors.", brief)).toBeNull();
+    expect(f("Please support the counselor bill.", "Please support HR 4821 and fund counselors in our district.", brief)).toBeNull();
+    expect(f("Fund school counselors.", "Please support the School Counselor Workforce Act (H.R. 4821) and fund counselors.", brief)).toMatch(/position on a bill/);
+    expect(f("Fund school counselors.", "Please support counselors and urge Congress to act this year on funding.")).toBeNull();
+    // "Dec. 8" in the brief is "December 8" in the letter, whatever comes next.
+    const nda = ["The House voted on the NDAA on Dec. 8."];
+    expect(f("Stop a war with Iran.", "The House voted on December 8. On that day leaders spoke. Please stop a war with Iran.", nda)).toBeNull();
+    expect(f("Stop a war with Iran.", "The House voted on December 8. House Democrats spoke. Please stop a war with Iran.", nda)).toBeNull();
+    expect(f("Cap insulin.", "My insulin costs $35/month, so please cap insulin.", ["Medicare spends $35 billion a year."])).toMatch(/out of context/);
   });
 
   it("allows numbers from the news brief", async () => {

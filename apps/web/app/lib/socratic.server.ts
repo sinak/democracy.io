@@ -159,8 +159,8 @@ function numbersIn(text: string, countOne = true): string[] {
 const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|trillion|thousand|thousands|hundreds|dozen|dozens|half|majority|most americans)\b/gi;
 // Personal details we must never add, like "As a nurse", "I'm a retired teacher" or "my son".
 const IDENTITY =
-  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|taxpayer|voter|union member";
-const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[a-z-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
+  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|taxpayer|voter|driver|union member";
+const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[\\w'-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
 const FAMILY_WORDS =
   "son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage|town|neighborhood";
 // "my son", "my young son", "our kids", and the writer's own "I have two kids".
@@ -171,7 +171,7 @@ const NEGATED = /\b(?:no|not|never|don't|don’t|without)\b/i;
 const claimsOf = (re: RegExp, text: string) => [...text.matchAll(re)].filter((m) => !NEGATED.test(m[0])).flatMap((m) => m.slice(1).filter(Boolean)).map((w) => w.toLowerCase());
 // A role written as a fragment, as the About-you facts and short answers are: "Navy veteran", "Parent of two".
 // "My doctor" or "the teacher" names someone else, so those words can't lead the fragment.
-const ROLE_FRAGMENT = new RegExp(`(?:^|[.\\n;])\\s*(?:(?!(?:my|our|your|his|her|their|the|this|that)\\b)[\\w'-]+\\s+){0,2}?(${IDENTITY})\\b`, "gi");
+const ROLE_FRAGMENT = new RegExp(`(?:^|[.\\n;])\\s*(?:(?!(?:my|our|your|his|her|their|the|this|that)\\b)[\\w'-]+\\s+){0,2}?(${IDENTITY})(?=\\s*(?:$|[.,;:\\n]|(?:of|for|in|at|since|and|with|from)\\b))`, "gi");
 const PARENT_OF = new Set(["kid", "son", "daughter", "grandchildren"]);
 // Words that name the same relation.
 const SAME: Record<string, string> = { children: "kid", child: "kid", kids: "kid", kid: "kid", mom: "mother", dad: "father", grandkids: "grandchildren" };
@@ -180,6 +180,7 @@ const matchWords = (re: RegExp, text: string) => [...text.matchAll(re)].flatMap(
 // The whole word, or its plural: "nurses" doesn't vouch for "nursery", nor "home" for "homeless".
 const hasWord = (w: string, text: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?\\b`, "i").test(text);
 const singular = (w: string) => w.replace(/(?:e?s)$/, "");
+const role = (w: string) => { const r = singular(w.toLowerCase()); return r === "mom" ? "mother" : r === "dad" ? "father" : r; };
 
 /**
  * Digits from the sources may only come back as the sources used them: "H.R. 4821" in a news
@@ -199,13 +200,22 @@ function numberOutOfContext(text: string, draft: string, sources: string): strin
 const STOP = new Set(
   "a an the to in of for by on at as with from about up down than over under nearly around some and or is are was were be been being would will could has have had our we my your their its this that these those it they there more less only just".split(" "),
 );
+// "Dec. 8" in the brief is "December 8" in the letter.
+const MONTHS: Record<string, string> = Object.fromEntries(
+  "january february march april may june july august september october november december"
+    .split(" ")
+    .flatMap((m) => [[m, m], [m.slice(0, 3), m], ...(m === "september" ? [["sept", m]] : [])]),
+);
 const NUMBER_TOKEN = /^\$?\d[\d,]*(?:\.\d+)?%?$/;
 /** Each number (digits or "two".."hundred") with the nearest real word on each side, punctuation stripped. */
 function numberContexts(text: string): Array<{ n: string; context: string[] }> {
   const tokens = text
-    .split(/[\s\u2013\u2014]+|(?<=\d)-|-(?=\d)/)
+    .split(/[\s\u2013\u2014/]+|(?<=\d)-|-(?=\d)/)
     .map((t) => t.toLowerCase().replace(/^[(\[{"'“‘]+|[)\]}"'”’.,;:!?]+$/g, ""))
-    .filter(Boolean);
+    .filter(Boolean)
+    // "H.R." and "HR" are the same word.
+    .map((t) => (/\d/.test(t) ? t : t.replace(/\./g, "")))
+    .map((t) => MONTHS[t] ?? t);
   const out: Array<{ n: string; context: string[] }> = [];
   tokens.forEach((t, i) => {
     let n: string | null = NUMBER_TOKEN.test(t) ? t.replace(/,/g, "") : t in NUMBER_WORDS ? NUMBER_WORDS[t] : null;
@@ -224,6 +234,15 @@ function numberContexts(text: string): Array<{ n: string; context: string[] }> {
   });
   return out;
 }
+
+// "Support H.R. 4821", "co-sponsor HR 4821", "pass the X Act (H.R. 4821)": a stance on a named bill.
+const BILL_NO = String.raw`(?:H\.?\s?R\.?|S\.|H\.?\s?Res\.?|S\.?\s?Res\.?)\s?\d+`;
+const POSITION = new RegExp(
+  // Case matters for "Act" ("urge Congress to act" is no bill), so the verbs spell out both cases.
+  String.raw`\b(?:[Ss]upport|[Oo]ppose|[Bb]ack|[Vv]ote\s+(?:for|against|yes on|no on)|[Pp]ass|[Bb]lock|[Ss]top|[Cc]o-?sponsor)\s+(?:[\w'’-]+\s+){0,8}?(?:\(?${BILL_NO}|[A-Z][\w'-]*\s+Act\b)`,
+);
+// The writer asked for a stance on a bill in their own words.
+const BILL_ASK = /\b(?:support|oppose|back|vote|pass|block|stop|co-?sponsor)\b[^.?!\n]{0,60}\b(?:bill|act|legislation)\b/i;
 
 /**
  * Checks a fuller version before we offer it. Returns why it was rejected, or null if it's
@@ -246,22 +265,27 @@ export function fullerProblem(draft: string, text: string, maxLength: number, so
   if (newNumber) return `number ${newNumber}`;
   const misused = numberOutOfContext(text, draft, sources.join("\n"));
   if (misused) return `number ${misused} out of context`;
-  const newQuantity = matchWords(QUANTITY_WORDS, text).find((w) => !hasWord(w, known));
+  const hasPercent = [...knownNumbers].some((n) => n.endsWith("%"));
+  const newQuantity = matchWords(QUANTITY_WORDS, text).find((w) => !hasWord(w, known) && !(hasPercent && /^percent/.test(w)));
   if (newQuantity) return `quantity "${newQuantity}"`;
   // "As a nurse" or "my kids" only when the writer said so about themselves ("I'm a nurse", "I have
   // two kids"), in the note or their answers: "I support nurses" or "my doctor says" vouch for nothing.
   // Only their own words count: never our questions or the news brief.
   const own = [draft, ...answers].join("\n");
   const relations = new Set([...claimsOf(FAMILY, own), ...claimsOf(HAVE_FAMILY, own)].map(relation));
-  const identities = new Set([...claimsOf(SELF_CLAIM, own), ...claimsOf(ROLE_FRAGMENT, own)].map(singular));
-  if ([...relations].some((r) => PARENT_OF.has(r))) ["parent", "mother", "father", "mom", "dad"].forEach((w) => identities.add(w));
+  const identities = new Set([...claimsOf(SELF_CLAIM, own), ...claimsOf(ROLE_FRAGMENT, own)].map(role));
+  // A mom or dad is a parent; kids make a parent (not a mother or father); a parent has kids.
+  if (["mother", "father"].some((r) => identities.has(r))) identities.add("parent");
+  if ([...relations].some((r) => PARENT_OF.has(r))) identities.add("parent");
+  if (identities.has("parent")) relations.add("kid");
+  // On the letter's side "I have no kids" is a claim too.
   const claim =
-    claimsOf(SELF_CLAIM, text).find((w) => !identities.has(singular(w))) ??
-    [...claimsOf(FAMILY, text), ...claimsOf(HAVE_FAMILY, text)].find((w) => !relations.has(relation(w)));
+    matchWords(SELF_CLAIM, text).find((w) => !identities.has(role(w))) ??
+    [...matchWords(FAMILY, text), ...matchWords(HAVE_FAMILY, text)].find((w) => !relations.has(relation(w)));
   if (claim) return `personal detail "${claim}"`;
-  // A position on a specific bill only if the writer named it: the brief naming it isn't an endorsement.
-  const bill = text.match(/\b(?:support|oppose|vote\s+(?:for|against|yes on|no on)|pass|block|cosponsor)\s+(?:the\s+)?((?:H\.\s?R\.|S\.|H\.\s?Res\.|S\.\s?Res\.)\s?\d+)/i);
-  if (bill && !own.replace(/\s/g, "").toLowerCase().includes(bill[1].replace(/\s/g, "").toLowerCase())) return `position on ${bill[1]}`;
+  // A position on a bill only if the writer asked for one: the brief naming a bill isn't an endorsement.
+  // "Support the counselor bill" in the note lets the letter name the bill the brief gives.
+  if (POSITION.test(text) && !POSITION.test(own) && !BILL_ASK.test(own)) return "position on a bill";
   return null;
 }
 

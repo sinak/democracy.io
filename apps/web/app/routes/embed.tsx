@@ -12,9 +12,15 @@ import { getIssue, getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
 import { legislatorPath } from "@dio/core";
 import { DEFAULT_EMBED, readEmbed, withEmbed } from "~/lib/embed";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
-  return [{ title: "Write to Congress · Democracy.io" }, { name: "robots", content: "noindex" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Write to Congress · Democracy.io" },
+    { name: "robots", content: "noindex" },
+    // These URLs can carry signed state: previews point at the home page instead.
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/", title: "Write to Congress in two minutes", description: "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information." }),
+  ];
 }
 
 const SLUG = /^[\w-]{1,80}$/;

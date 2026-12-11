@@ -3,13 +3,15 @@ import { Link } from "react-router";
 import type { Route } from "./+types/assistants";
 import { Page, SITE_URL, buttonOutline } from "~/components/site";
 import { siteUrl } from "~/lib/config.server";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
+export function meta({ matches }: Route.MetaArgs) {
   const description = "Connect Claude, ChatGPT or another AI assistant to Democracy.io to find your legislators, read campaigns and prepare a message that you confirm by email.";
   return [
     { title: "Use Democracy.io with your AI assistant" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/assistants` },
+    ...siteSocialMeta("assistants", { origin: siteOrigin(matches), path: "/assistants", title: "Use Democracy.io with your AI assistant", description }),
   ];
 }
 

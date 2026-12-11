@@ -5,6 +5,7 @@ import type { Route } from "./+types/legislators-state";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { displayName, honorific, seatLabel } from "~/lib/legislator-page";
+import { siteOrigin, socialMeta, stateImagePath } from "~/lib/og/meta";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const raw = params.state;
@@ -26,18 +27,24 @@ export function headers({ loaderHeaders }: Route.HeadersArgs) {
   return loaderHeaders;
 }
 
-export function meta({ loaderData: data }: Route.MetaArgs) {
+export function meta({ loaderData: data, matches }: Route.MetaArgs) {
   if (!data) return [{ title: "State not found · Democracy.io" }];
   const { state } = data;
+  const description = state.delegateOnly
+    ? `Contact ${state.name}'s delegate to Congress. Phone numbers, offices and a contact form that fills itself in.`
+    : `Contact ${state.name}'s two U.S. senators and ${data.house.length} ${data.house.length === 1 ? "representative" : "representatives"}. Phone numbers, offices and a contact form that fills itself in.`;
   return [
     { title: `Contact ${state.name}'s members of Congress · Democracy.io` },
-    {
-      name: "description",
-      content: state.delegateOnly
-        ? `Contact ${state.name}'s delegate to Congress. Phone numbers, offices and a contact form that fills itself in.`
-        : `Contact ${state.name}'s two U.S. senators and ${data.house.length} representatives. Phone numbers, offices and a contact form that fills itself in.`,
-    },
+    { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/legislators/${state.slug}` },
+    ...socialMeta({
+      origin: siteOrigin(matches),
+      path: `/legislators/${state.slug}`,
+      title: `Contact ${state.name}'s members of Congress`,
+      description,
+      image: stateImagePath(state, data.house.length),
+      imageAlt: `Contact ${state.name}'s members of Congress on Democracy.io`,
+    }),
   ];
 }
 

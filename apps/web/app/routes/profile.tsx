@@ -2,6 +2,7 @@ import { data, Link } from "react-router";
 import type { Route } from "./+types/profile";
 import { Page, SITE_URL } from "~/components/site";
 import { env } from "~/lib/config.server";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const p = await env.DB.prepare(
@@ -46,11 +47,19 @@ export async function loader({ params }: Route.LoaderArgs) {
   };
 }
 
-export function meta({ loaderData: d }: Route.MetaArgs) {
+export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Profile not found · Democracy.io" }];
   return [
     { title: `${d.name} on Democracy.io` },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/u/${d.handle}` },
+    ...siteSocialMeta("campaigns", {
+      origin: siteOrigin(matches),
+      path: `/u/${d.handle}`,
+      type: "profile",
+      title: `${d.name} on Democracy.io`,
+      // A bio only once the review has approved the profile, as with search indexing.
+      description: !d.limited && d.bio ? d.bio.slice(0, 200) : `Campaigns and letters to Congress from ${d.name} on Democracy.io.`,
+    }),
     // Profiles aren't search-indexed until the AI review approves them.
     ...(d.limited ? [{ name: "robots", content: "noindex" }] : []),
   ];

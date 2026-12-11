@@ -1,8 +1,15 @@
 import { Link } from "react-router";
 import { ProsePage } from "~/components/prose";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
+import type { Route } from "./+types/privacy";
 
-export function meta() {
-  return [{ title: "Privacy policy · Democracy.io" }, { name: "description", content: "What Democracy.io collects, why, and how to export or delete it." }];
+export function meta({ matches }: Route.MetaArgs) {
+  const description = "What Democracy.io collects, why, and how to export or delete it.";
+  return [
+    { title: "Privacy policy · Democracy.io" },
+    { name: "description", content: description },
+    ...siteSocialMeta("privacy", { origin: siteOrigin(matches), path: "/privacy", title: "Democracy.io privacy policy", description }),
+  ];
 }
 
 export default function Privacy() {

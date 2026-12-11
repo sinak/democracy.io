@@ -1,14 +1,16 @@
 import { Link } from "react-router";
-import { Page } from "~/components/site";
+import { Page, SITE_URL } from "~/components/site";
 import { LINKEDIN_URL, WAVEFORM_URL } from "~/components/from-sina";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
+import type { Route } from "./+types/about";
 
-export function meta() {
+export function meta({ matches }: Route.MetaArgs) {
+  const description = "Who built Democracy.io, how it started at EFF, and how your message reaches your members of Congress.";
   return [
     { title: "About · Democracy.io" },
-    {
-      name: "description",
-      content: "Who built Democracy.io, how it started at EFF, and how your message reaches your members of Congress.",
-    },
+    { name: "description", content: description },
+    { tagName: "link", rel: "canonical", href: `${SITE_URL}/about` },
+    ...siteSocialMeta("about", { origin: siteOrigin(matches), path: "/about", title: "About Democracy.io", description }),
   ];
 }
 

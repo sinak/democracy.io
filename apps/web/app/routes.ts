@@ -50,4 +50,6 @@ export default [
   route("l/:bioguideId", "routes/legislator-by-id.ts"),
   route("sitemap.xml", "routes/sitemap.ts"),
   route("robots.txt", "routes/robots.ts"),
+  // Share images for link previews (lib/og/meta.ts)
+  route("og/:kind/:file", "routes/og.ts"),
 ] satisfies RouteConfig;

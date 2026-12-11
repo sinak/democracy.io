@@ -97,3 +97,16 @@ export function faqFor(l: Legislator): Faq[] {
   });
   return faq;
 }
+
+/** The text on a legislator's share image (lib/og/cards.tsx LegislatorCard), less the photo. */
+export function legislatorCardText(l: Legislator) {
+  const seat = l.chamber === "senate" ? stateName(l) : seatLabel(l);
+  const since = new Date(l.servingSince + "T00:00:00Z").getUTCFullYear();
+  return {
+    name: displayName(l),
+    role: `U.S. ${honorific(l)} · ${seat}`,
+    detail: [l.party, Number.isFinite(since) ? `In office since ${since}` : ""].filter(Boolean).join(" · "),
+    cta: `Write to ${shortTitle(l)}`,
+    initials: `${l.firstName[0] ?? ""}${l.lastName[0] ?? ""}`,
+  };
+}

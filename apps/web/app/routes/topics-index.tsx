@@ -7,13 +7,15 @@ import { trendingTopics } from "~/lib/trending.server";
 import { activeTopicDays } from "~/lib/send-counts.server";
 import { addDays, mondayOf, risingTopics } from "~/lib/trend";
 import { Sparkline } from "~/components/trend-chart";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
+export function meta({ matches }: Route.MetaArgs) {
   const description = "What people are writing to Congress about this week, and every policy area Congress works on.";
   return [
     { title: "Topics: what people are writing to Congress about · Democracy.io" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/topics` },
+    ...siteSocialMeta("topics", { origin: siteOrigin(matches), path: "/topics", title: "What people are writing to Congress about", description }),
   ];
 }
 

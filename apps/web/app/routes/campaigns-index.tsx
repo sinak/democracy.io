@@ -4,12 +4,15 @@ import { Page, SITE_URL, buttonDark } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { browseCampaigns } from "~/lib/campaigns.server";
 import { CampaignCard } from "~/components/campaign-card";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
+export function meta({ matches }: Route.MetaArgs) {
+  const description = "Join a campaign: start from a letter someone else wrote, add why it matters to you, and send it to your own legislators.";
   return [
     { title: "Campaigns · Democracy.io" },
-    { name: "description", content: "Join a campaign: start from a letter someone else wrote, add why it matters to you, and send it to your own legislators." },
+    { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/campaigns` },
+    ...siteSocialMeta("campaigns", { origin: siteOrigin(matches), path: "/campaigns", title: "Campaigns on Democracy.io", description }),
   ];
 }
 

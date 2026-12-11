@@ -1,7 +1,12 @@
 import { ProsePage } from "~/components/prose";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
+import type { Route } from "./+types/terms";
 
-export function meta() {
-  return [{ title: "Terms of use · Democracy.io" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Terms of use · Democracy.io" },
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/terms", title: "Democracy.io terms of use", description: "The terms for using Democracy.io to write to Congress." }),
+  ];
 }
 
 export default function Terms() {

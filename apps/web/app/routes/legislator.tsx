@@ -14,6 +14,7 @@ import { TrendChart } from "~/components/trend-chart";
 import {
   displayName,
   faqFor,
+  legislatorCardText,
   honorific,
   metaDescription,
   pageTitle,
@@ -22,6 +23,7 @@ import {
   shortTitle,
   stateName,
 } from "~/lib/legislator-page";
+import { ogImagePath, ogVersion, siteOrigin, socialMeta } from "~/lib/og/meta";
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const { index, offices } = await getLegislatorData();
@@ -61,20 +63,24 @@ export function headers({ loaderHeaders }: Route.HeadersArgs) {
   return loaderHeaders;
 }
 
-export function meta({ loaderData: data }: Route.MetaArgs) {
+export function meta({ loaderData: data, matches }: Route.MetaArgs) {
   if (!data) return [{ title: "Legislator not found · Democracy.io" }];
   const l = data.legislator;
   const url = SITE_URL + legislatorPath(l);
+  const t = legislatorCardText(l);
   return [
     { title: pageTitle(l) },
     { name: "description", content: metaDescription(l) },
     { tagName: "link", rel: "canonical", href: url },
-    { property: "og:type", content: "profile" },
-    { property: "og:title", content: `Contact ${honorific(l)} ${displayName(l)}` },
-    { property: "og:description", content: metaDescription(l) },
-    { property: "og:url", content: url },
-    { property: "og:image", content: legislatorPhotoUrl(l.bioguideId) },
-    { name: "twitter:card", content: "summary" },
+    ...socialMeta({
+      origin: siteOrigin(matches),
+      path: legislatorPath(l),
+      type: "profile",
+      title: `Contact ${honorific(l)} ${displayName(l)}`,
+      description: metaDescription(l),
+      image: ogImagePath("legislator", l.bioguideId, ogVersion(l.bioguideId, t.name, t.role, t.detail, t.cta)),
+      imageAlt: `${honorific(l)} ${displayName(l)}, ${seatLabel(l)}. ${t.cta} on Democracy.io.`,
+    }),
   ];
 }
 

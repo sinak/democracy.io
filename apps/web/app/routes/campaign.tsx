@@ -13,8 +13,9 @@ import { hashIp } from "~/lib/crypto.server";
 import { clientIp, lookupAddress, signAddress } from "~/lib/flow.server";
 import { readAddressForm } from "~/lib/address-form.server";
 import { hit } from "~/lib/rate-limit.server";
-import { campaignCount, campaignModerationTextFor, currentVersion, getCampaignBySlug, isJoinable, publicLetters, versions } from "~/lib/campaigns.server";
+import { campaignCount, campaignModerationTextFor, currentVersion, getCampaignBySlug, isJoinable, publicLetters, publicOrganizer, versions } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
+import { campaignImagePath, siteOrigin, siteSocialMeta, socialMeta } from "~/lib/og/meta";
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const c = await getCampaignBySlug(env.DB, params.slug);
@@ -29,16 +30,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     c.show_public_letters ? publicLetters(env.DB, c.id) : Promise.resolve([]),
     versions(env.DB, c.id),
     c.issue_id ? env.DB.prepare("SELECT name, slug FROM issues WHERE id = ?").bind(c.issue_id).first<{ name: string; slug: string }>() : null,
-    env.DB.prepare("SELECT handle, display_name, visibility, show_campaigns, moderation_status FROM profiles WHERE user_id = ?").bind(c.organizer_user_id).first<{
-      handle: string | null; display_name: string | null; visibility: string | null; show_campaigns: number; moderation_status: string;
-    }>(),
+    publicOrganizer(env.DB, c),
     isOrganizer ? env.DB.prepare("SELECT trigger FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id).first<{ trigger: string }>() : null,
   ]);
-  const showOrganizer =
-    organizer &&
-    (organizer.visibility === "public" || (organizer.visibility === "selective" && organizer.show_campaigns)) &&
-    organizer.moderation_status !== "blocked" &&
-    organizer.handle;
   const url = new URL(request.url);
   return {
     c: {
@@ -62,11 +56,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     count,
     letters,
     issue,
-    organizer: c.organization_name
-      ? { name: c.organization_name, href: c.organization_url }
-      : showOrganizer
-        ? { name: organizer!.display_name ?? organizer!.handle!, href: `/u/${organizer!.handle}` }
-        : null,
+    organizer,
     isOrganizer,
     joinable: isJoinable(c),
     appealed: lastReview?.trigger === "appeal",
@@ -75,20 +65,31 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   };
 }
 
-export function meta({ loaderData: d }: Route.MetaArgs) {
+export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Campaign not found · Democracy.io" }];
   const description = d.c.summary ?? `Write to your legislators: ${d.c.title}`;
   const url = `${SITE_URL}/c/${d.c.slug}`;
   const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
+  // A draft has no public image (routes/og.ts draws only what anyone can see): its organizer gets the campaigns card.
+  const image =
+    d.c.status === "draft" || d.c.status === "disabled" || d.c.moderation === "blocked"
+      ? undefined
+      : campaignImagePath({
+          slug: d.c.slug,
+          title: d.c.title,
+          summary: d.c.summary,
+          topic: d.issue?.name ?? null,
+          organizer: d.organizer?.name ?? null,
+          people: d.count.people,
+          goal: d.c.goal,
+        });
   return [
     { title: `${d.c.title} · Democracy.io` },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: url },
-    { property: "og:type", content: "website" },
-    { property: "og:title", content: d.c.title },
-    { property: "og:description", content: description },
-    { property: "og:url", content: url },
-    { name: "twitter:card", content: "summary" },
+    ...(image
+      ? socialMeta({ origin: siteOrigin(matches), path: `/c/${d.c.slug}`, title: d.c.title, description, image, imageAlt: `Campaign: ${d.c.title}. Write to your legislators on Democracy.io.` })
+      : siteSocialMeta("campaigns", { origin: siteOrigin(matches), path: `/c/${d.c.slug}`, title: d.c.title, description })),
     ...(noindex ? [{ name: "robots", content: "noindex" }] : []),
   ];
 }

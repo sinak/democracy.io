@@ -29,9 +29,15 @@ import { honorific } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
 import { legislatorPath } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
-  return [{ title: "Write your message · Democracy.io" }, { name: "robots", content: "noindex" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Write your message · Democracy.io" },
+    { name: "robots", content: "noindex" },
+    // These URLs can carry signed state: previews point at the home page instead.
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/", title: "Write to Congress in two minutes", description: "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information." }),
+  ];
 }
 
 

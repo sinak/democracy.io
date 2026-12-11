@@ -45,6 +45,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
   const values = actionData?.values;
   return (
     <Page>
+      <main>
       <section id="start" className="relative border-b border-line bg-sand">
         {/* Only the decoration is clipped, so the address suggestions can hang below the hero. */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -218,6 +219,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
         </section>
       )}
 
+      </main>
     </Page>
   );
 }

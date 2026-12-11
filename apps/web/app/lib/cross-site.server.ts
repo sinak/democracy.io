@@ -9,6 +9,8 @@ export function crossSiteBlocked(request: Request): boolean {
   if (!UNSAFE.has(request.method)) return false;
   const url = new URL(request.url);
   if (url.pathname === "/mcp") return false;
+  // Browsers send CSP reports themselves; a forged one can only add a row to the error list.
+  if (url.pathname === "/api/csp-report") return false;
   const site = request.headers.get("Sec-Fetch-Site");
   if (site === "cross-site" || site === "same-site") return true;
   const origin = request.headers.get("Origin");

@@ -1,0 +1,56 @@
+// "Email me a copy of my message" (routes/write.tsx).
+// Signed in: the copy goes to the account's email, which the sign-in link already proved.
+// Guests: the email address is only typed, so anyone could type someone else's. Their email
+// holds no text they wrote, only a link to view the copy (/copy), so the box can't be used to
+// send strangers arbitrary words from hello@democracy.io.
+import { env, siteUrl } from "./config.server";
+import { signValue, verifyValue } from "./crypto.server";
+import { escapeHtml, sendEmail, simpleHtml } from "./email.server";
+import { fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
+import { sessionSecret } from "./flow.server";
+
+/** How long a guest's copy link works. */
+export const COPY_LINK_TTL = 30 * 24 * 3600;
+
+export async function sendCopy(i: CopyRequest & { user: { email: string } | null; typedEmail: string; submissionIds: string[] }) {
+  let to = i.typedEmail;
+  let mail = fullCopyEmail(i);
+  if (i.user) {
+    to = i.user.email;
+  } else {
+    const token = await signValue(sessionSecret(), { ids: i.submissionIds }, COPY_LINK_TTL);
+    mail = linkCopyEmail(i, `${siteUrl()}/copy?t=${encodeURIComponent(token)}`);
+  }
+  let html = simpleHtml(mail.paragraphs, mail.button);
+  if (mail.footnote) html = html.replace("</body>", `<p style="font-size:14px;color:#5A5F6B">${escapeHtml(mail.footnote)}</p></body>`);
+  await sendEmail({ to, subject: mail.subject, text: mail.text, html });
+}
+
+export interface MessageCopy {
+  subject: string;
+  body: string;
+  recipients: string[];
+  sentAt: string;
+}
+
+/** The message behind a copy link, or null when the link is bad, expired, or the record is gone. */
+export async function readCopy(token: string | null): Promise<MessageCopy | null> {
+  const v = await verifyValue<{ ids?: unknown }>(sessionSecret(), token);
+  const ids = Array.isArray(v?.ids) ? v.ids.filter((x): x is string => typeof x === "string").slice(0, 10) : [];
+  if (!ids.length) return null;
+  const rows = (
+    await env.DB.prepare(
+      `SELECT recipient_name, subject, message_body, submitted_at FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
+    )
+      .bind(...ids)
+      .all<{ recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string }>()
+  ).results;
+  const first = rows.find((r) => r.message_body);
+  if (!first) return null;
+  return {
+    subject: first.subject ?? "",
+    body: first.message_body!,
+    recipients: rows.map((r) => r.recipient_name).filter((n): n is string => Boolean(n)),
+    sentAt: first.submitted_at,
+  };
+}

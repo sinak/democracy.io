@@ -10,6 +10,9 @@ import { captureException } from "@sentry/cloudflare";
 import { env } from "~/lib/config.server";
 import { isNoise, recordError, scrub } from "~/lib/feedback.server";
 import { routeTemplate } from "~/lib/route-template";
+import { contentSecurityPolicy, makeNonce } from "~/lib/csp";
+import { frameable } from "~/lib/embed";
+import { NonceContext } from "~/components/nonce";
 
 export const streamTimeout = 5_000;
 
@@ -46,7 +49,17 @@ export default async function handleRequest(
   let shellRendered = false;
   const userAgent = request.headers.get("user-agent");
 
-  const body = await renderToReadableStream(<ServerRouter context={routerContext} url={request.url} />, {
+  // A fresh nonce per response lets our own inline scripts run under the CSP (lib/csp.ts).
+  const nonce = makeNonce();
+  responseHeaders.set("Content-Security-Policy", contentSecurityPolicy({ nonce, frameable: frameable(new URL(request.url)) }));
+
+  const app = (
+    <NonceContext.Provider value={nonce}>
+      <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+    </NonceContext.Provider>
+  );
+  const body = await renderToReadableStream(app, {
+    nonce,
     signal: AbortSignal.timeout(streamTimeout + 1000),
     onError(error: unknown) {
       responseStatusCode = 500;

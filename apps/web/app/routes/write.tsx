@@ -19,12 +19,12 @@ import {
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
-import { MAX_MESSAGE } from "~/lib/constants";
+import { MAX_MESSAGE, ORGANIZER_UPDATES } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
-import { sendEmail, simpleHtml } from "~/lib/email.server";
+import { sendCopy } from "~/lib/message-copy.server";
 import { honorific } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
 import { legislatorPath } from "@dio/core";
@@ -217,12 +217,7 @@ export async function action({ request }: Route.ActionArgs) {
 
   const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").map((o) => o.recipientName);
   if (form.get("copy") === "on" && delivered.length) {
-    await sendEmail({
-      to: sender.email,
-      subject: `Your message to Congress: ${subject}`,
-      text: `Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.\n\nSubject: ${subject}\n\n${message}\n\n— Democracy.io`,
-      html: simpleHtml([`Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.`, `Subject: ${subject}`, ...message.split(/\n{2,}/)]),
-    }).catch(() => {});
+    await sendCopy({ user, typedEmail: sender.email, subject, message, delivered, submissionIds: outcomes.filter((o) => o.status === "success" || o.status === "queued").map((o) => o.submissionId) }).catch(() => {});
   }
 
   const result = await signValue(
@@ -766,7 +761,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   )}
                   <Check name="copy">Email me a copy of my message</Check>
                   {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
-                  {d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
+                  {ORGANIZER_UPDATES && d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
                 </div>
               </section>
 
@@ -826,9 +821,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
       </div>
   );
   return embed ? (
-    <EmbedFrame options={embed}>{content}</EmbedFrame>
+    <EmbedFrame options={embed}>
+      <main>{content}</main>
+    </EmbedFrame>
   ) : (
-    <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>{content}</Page>
+    <Page header={<SiteHeader minimal><Steps current={2} /></SiteHeader>}>
+      <main>{content}</main>
+    </Page>
   );
 }
 

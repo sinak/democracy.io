@@ -8,7 +8,8 @@
   --color-body: #47474d;
   --color-muted: #5f5f66;
   --color-line: #e3e3e6;
-  --color-field: #c4c4ca;
+  /* Input borders: 3:1 against paper, paper-2 and sand (WCAG 1.4.11). */
+  --color-field: #8a8a92;
   --color-placeholder: #707078;
   --color-sand: #f6f6f7;
   --color-sand-2: #ececef;

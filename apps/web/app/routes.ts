@@ -6,6 +6,7 @@ export default [
   // Send flow
   route("write", "routes/write.tsx"),
   route("sent", "routes/sent.tsx"),
+  route("copy", "routes/copy.tsx"),
   route("api/topics", "routes/api.topics.ts"),
   route("api/words", "routes/api.words.ts"),
   route("api/address-suggest", "routes/api.address-suggest.ts"),
@@ -41,6 +42,7 @@ export default [
   route("api/feedback", "routes/api.feedback.ts"),
   route("api/errors", "routes/api.errors.ts"),
   route("api/diag", "routes/api.diag.ts"),
+  route("api/csp-report", "routes/api.csp-report.ts"),
   route("terms", "routes/terms.tsx"),
   // SEO pages
   route("legislators", "routes/legislators-index.tsx"),

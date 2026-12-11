@@ -121,3 +121,30 @@ export function legacyRedirect(url: URL, method = "GET"): string | null {
   to.hash = "";
   return to.toString();
 }
+
+/**
+ * Browsers that visited the old site can still hold its index.html in their HTTP cache
+ * (it was served without Cache-Control, so they reuse it for days). That page loads
+ * /assets/index-<hash>.js, which no longer exists, and shows a blank page. Static assets
+ * that exist are answered before the Worker runs, so any /assets/*.js that reaches the
+ * Worker is stale: answer it with a script that refreshes the cached page and reloads.
+ * The same rescues a tab left open across a deploy whose route chunk is gone.
+ * Clear-Site-Data empties this site's HTTP cache where browsers support it; the fetch
+ * with cache "reload" covers the rest. A 30-second guard stops a reload loop.
+ */
+export const STALE_ASSET_SCRIPT = `(function(){try{var k="dio-stale-reload",t=+sessionStorage.getItem(k)||0;if(Date.now()-t<30000)return;sessionStorage.setItem(k,String(Date.now()))}catch(e){}var l=window.location,u=l.pathname+l.search;try{fetch(u,{cache:"reload",credentials:"same-origin"}).then(function(){l.reload()},function(){l.reload()})}catch(e){l.reload()}})();`;
+
+/** A response for a JS file under /assets/ that the static assets didn't have, or null. */
+export function staleAssetResponse(url: URL, method = "GET"): Response | null {
+  if (method !== "GET" && method !== "HEAD") return null;
+  if (!/^\/assets\/[^/]+\.m?js$/i.test(url.pathname)) return null;
+  return new Response(method === "HEAD" ? null : STALE_ASSET_SCRIPT, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/javascript; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Clear-Site-Data": '"cache"',
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}

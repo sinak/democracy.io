@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_HASH_SCRIPT, isLegacyHash, legacyRedirect, legacyRedirectHeaders } from "../app/lib/legacy-urls";
+import { LEGACY_HASH_SCRIPT, STALE_ASSET_SCRIPT, isLegacyHash, legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
 
 /** Runs the exact inline <head> script against a pretend browser and returns the address bar after it. */
 function runHashScript(href: string): string {
@@ -217,5 +217,55 @@ describe("legacyRedirect (Worker)", () => {
   it("survives malformed percent-encoding", () => {
     expect(redirect("https://democracy.io/%E0%A4%A")).toBe("https://democracy.io/");
     expect(redirect("https://democracy.io/%")).toBe("https://democracy.io/");
+  });
+});
+
+describe("stale /assets scripts", () => {
+  it("answers a missing script with a reload script that clears the cache", async () => {
+    const res = staleAssetResponse(new URL("https://democracy.io/assets/index-a41_498Y.js"));
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get("Content-Type")).toMatch(/javascript/);
+    expect(res?.headers.get("Clear-Site-Data")).toBe('"cache"');
+    expect(res?.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res?.text()).toBe(STALE_ASSET_SCRIPT);
+  });
+
+  it("leaves other paths and methods alone", () => {
+    expect(staleAssetResponse(new URL("https://democracy.io/assets/index-B7S4eHfT.css"))).toBeNull();
+    expect(staleAssetResponse(new URL("https://democracy.io/assets/x.js"), "POST")).toBeNull();
+    expect(staleAssetResponse(new URL("https://democracy.io/"))).toBeNull();
+    expect(staleAssetResponse(new URL("https://democracy.io/api/x.js"))).toBeNull();
+  });
+
+  function run(storage: Record<string, string>, fetchOk = true) {
+    const calls: string[] = [];
+    const sessionStorage = {
+      getItem: (k: string) => storage[k] ?? null,
+      setItem: (k: string, v: string) => void (storage[k] = v),
+    };
+    const window = { location: { pathname: "/", search: "?a=1", reload: () => calls.push("reload") } };
+    const fetch = (u: string, init: RequestInit) => {
+      calls.push(`fetch ${u} ${init.cache}`);
+      return fetchOk ? Promise.resolve() : Promise.reject(new Error("x"));
+    };
+    new Function("window", "sessionStorage", "fetch", STALE_ASSET_SCRIPT)(window, sessionStorage, fetch);
+    return calls;
+  }
+
+  it("refreshes the cached page, then reloads once", async () => {
+    const storage: Record<string, string> = {};
+    const calls = run(storage);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(["fetch /?a=1 reload", "reload"]);
+    // A second stale script right after the reload does nothing (no loop).
+    const again = run(storage);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(again).toEqual([]);
+  });
+
+  it("still reloads when the refresh fails", async () => {
+    const calls = run({}, false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(["fetch /?a=1 reload", "reload"]);
   });
 });

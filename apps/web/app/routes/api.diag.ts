@@ -20,11 +20,11 @@ export async function action({ request }: Route.ActionArgs) {
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
   const tooMany = new Response(null, { status: 429, headers: { "Retry-After": "3600" } });
   if (!(await hit(env.DB, ip ? `diag:${ip}` : "diag:no-ip", { limit: ip ? PER_IP_PER_HOUR : 200, windowSeconds: 3600 })).ok) return tooMany;
-  if (!(await hit(env.DB, "diag:all", { limit: SITE_PER_HOUR, windowSeconds: 3600 })).ok) return tooMany;
   // Counted as it's read: a body without Content-Length can't get past the limit either.
   const body = await readLimited(request.body, MAX_ENVELOPE_BYTES).catch(() => null);
   if (!body) return new Response(null, { status: 413 });
-  const res = await forwardEnvelope(body, config);
+  // The site-wide limit counts only real error events, so junk posts can't use it up for everyone.
+  const res = await forwardEnvelope(body, config, fetch, async () => (await hit(env.DB, "diag:all", { limit: SITE_PER_HOUR, windowSeconds: 3600 })).ok);
   return new Response(null, { status: res.status, headers: res.headers });
 }
 

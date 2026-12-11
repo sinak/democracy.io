@@ -49,12 +49,19 @@ let installed = false;
 
 /**
  * An inline script in <head> (root.tsx), so errors from before any of our modules
- * run (a script that fails while the page's code loads) are held until this
- * module takes over. Keeps at most 5.
+ * run are held until this module takes over: uncaught errors (not noise) and our
+ * own scripts that fail to load (seen in the capture phase, since those events
+ * don't bubble). Keeps at most 5. If this module never loads (a failed chunk can
+ * stop the whole app), it sends what it held to /api/errors itself, 5 seconds
+ * after the page loads.
  */
-export const EARLY_ERROR_SCRIPT =
-  "window.__dioEarly=[];window.__dioEarlyFn=function(e){var q=window.__dioEarly;if(q&&q.length<5)q.push('reason' in e?e.reason:(e.error||e.message))};" +
-  "addEventListener('error',window.__dioEarlyFn);addEventListener('unhandledrejection',window.__dioEarlyFn);";
+export const EARLY_ERROR_SCRIPT = `(function(){var q=window.__dioEarly=[],n=/ResizeObserver|Script error|extension:\\/\\/|Failed to fetch|Load failed|NetworkError/i;
+function p(v){if(window.__dioEarly&&q.length<5)q.push(v)}
+function f(e){var t=e.target;if(t&&t!==window&&t.tagName){var s=t.src||t.href||"",o=location.origin+"/assets/";
+if((t.tagName==="SCRIPT"||t.rel==="modulepreload")&&s.indexOf(o)===0){var x=new Error("Failed to load "+s.slice(location.origin.length).split("?")[0]);x.name="ChunkLoadError";p(x)}return}
+var v="reason" in e?e.reason:(e.error||e.message),m=String(v&&v.message||v);if(!n.test(m)&&!n.test(String(v&&v.stack||"")))p(v)}
+window.__dioEarlyFn=f;addEventListener("error",f,true);addEventListener("unhandledrejection",f);
+addEventListener("load",function(){setTimeout(function(){if(!window.__dioEarly)return;window.__dioEarly=null;q.forEach(function(v){try{navigator.sendBeacon("/api/errors",JSON.stringify({name:String(v&&v.name||"Error"),message:String(v&&v.message||v).slice(0,1000),stack:String(v&&v.stack||"").slice(0,4000),route:location.pathname}))}catch(_){}})},5000)})})();`;
 
 /**
  * Listens for uncaught errors and rejections, once. Runs as soon as this module
@@ -68,7 +75,7 @@ export function installErrorReporter(): () => void {
     installed = true;
     const w = window as unknown as { __dioEarly?: unknown[] | null; __dioEarlyFn?: EventListener };
     if (w.__dioEarlyFn) {
-      window.removeEventListener("error", w.__dioEarlyFn);
+      window.removeEventListener("error", w.__dioEarlyFn, true);
       window.removeEventListener("unhandledrejection", w.__dioEarlyFn);
     }
     const held = w.__dioEarly ?? [];

@@ -126,7 +126,11 @@ export function parseEnvelope(bytes: Uint8Array, ourDsn: string | undefined): Pa
     return { ok: false, status: 400 };
   }
   if (!clean.exception?.values?.length && !clean.message && !clean.logentry) return { ok: false, status: 400 };
-  const sdk = isObj(header.sdk) ? { name: String(header.sdk.name ?? "").slice(0, 100), version: String(header.sdk.version ?? "").slice(0, 40) } : undefined;
+  // Only our own SDK's name and a plain version number; anything else in the header is dropped.
+  const sdk =
+    isObj(header.sdk) && header.sdk.name === "sentry.javascript.browser" && typeof header.sdk.version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(header.sdk.version)
+      ? { name: header.sdk.name, version: header.sdk.version }
+      : undefined;
   const eventId = typeof header.event_id === "string" && /^[0-9a-f]{32}$/i.test(header.event_id) ? header.event_id : clean.event_id;
   return { ok: true, event: clean, eventId, sdk };
 }
@@ -153,7 +157,13 @@ export interface Forwarded {
  * to answer the browser. Environment and release come from our own settings,
  * so nobody can post events as another release.
  */
-export async function forwardEnvelope(bytes: Uint8Array, config: SentryBrowserConfig, fetchFn: typeof fetch = fetch): Promise<Forwarded> {
+export async function forwardEnvelope(
+  bytes: Uint8Array,
+  config: SentryBrowserConfig,
+  fetchFn: typeof fetch = fetch,
+  /** Asked only once a valid error event has been built: false answers 429 (the site-wide limit). */
+  allow: () => Promise<boolean> = async () => true,
+): Promise<Forwarded> {
   if (bytes.byteLength > MAX_ENVELOPE_BYTES) return { status: 413, headers: {} };
   const ourDsn = config.dsn;
   let parsed: Parsed;
@@ -164,6 +174,7 @@ export async function forwardEnvelope(bytes: Uint8Array, config: SentryBrowserCo
     return { status: 400, headers: {} };
   }
   if (!parsed.ok) return { status: parsed.status, headers: {} };
+  if (!(await allow())) return { status: 429, headers: { "Retry-After": "3600" } };
   const ours = parseDsn(ourDsn)!;
   delete parsed.event.environment;
   delete parsed.event.release;

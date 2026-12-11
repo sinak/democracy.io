@@ -68,7 +68,11 @@ export function isClientNoise(message: string, stack?: string | null): boolean {
   return (stack ? /extension:\/\//.test(stack) : false) || CLIENT_NOISE.some((re) => re.test(message));
 }
 
-const OWN_HOST = /(?:^|\.)democracy\.io$|\.workers\.dev$|^localhost$|^127\.0\.0\.1$/i;
+// This site's own hosts, exactly: democracy.io and its subdomains, the production and staging
+// Workers (with their preview prefixes) and local development.
+const OWN_HOST = /^(?:[a-z0-9-]+\.)?democracy\.io$|^(?:(?:pr-\d{1,5}|[0-9a-f]{8})-)?democracy-io(?:-staging)?\.waveform\.workers\.dev$|^localhost$|^127\.0\.0\.1$/i;
+// Services our code calls. Any other host becomes [external]: a host name can name a person.
+const KNOWN_EXTERNAL = /(?:^|\.)(?:smarty\.com|hereapi\.com|openrouter\.ai|github\.com|githubusercontent\.com|theunitedstates\.io|sentry\.io|cloudflare\.com|cloudflareinsights\.com|googleapis\.com|gstatic\.com)$/i;
 
 // Files our build makes, by the path they're served from (browser) or the module name the Worker
 // reports (index.js and its chunks). Kept as they are, so Sentry can match them to their source maps.
@@ -76,8 +80,8 @@ const BUILD_FILE = /^\/?(?:index\.js|embed\.js|voice-worklet\.js|assets\/[\w.-]{
 
 /**
  * A URL with no query string or fragment. Pages on this site become route
- * templates (/u/[handle]); other sites keep only their host, and only when no
- * part of it has a digit (a host can carry an IP or an encoded value). Other
+ * templates (/u/[handle]); services we call keep only their host; any other
+ * site is [external] (a host name can name a person or carry an IP). Other
  * schemes keep just the scheme. Anything that isn't a URL or a path: [other].
  */
 export function cleanUrl(raw: unknown): string | undefined {
@@ -89,8 +93,9 @@ export function cleanUrl(raw: unknown): string | undefined {
     const u = new URL(raw, "https://democracy.io");
     if (u.protocol !== "http:" && u.protocol !== "https:") return `${u.protocol}[other]`;
     if (relative) return routeTemplate(u.pathname);
+    if (u.hostname.startsWith("[") || u.port) return "[external]";
     if (OWN_HOST.test(u.hostname)) return `${u.origin}${routeTemplate(u.pathname)}`;
-    return /\d/.test(u.hostname) || u.port ? "[external]" : u.origin;
+    return KNOWN_EXTERNAL.test(u.hostname) ? u.origin : "[external]";
   } catch {
     return "[other]";
   }
@@ -121,66 +126,124 @@ export function cleanFrameUrl(raw: unknown): string | undefined {
   return scheme ? `${scheme.toLowerCase()}:[other]` : "[other]";
 }
 
-// Capitalised words that are code or ordinary error wording, not names. Any other capitalised
-// word (a name, a place, a street) becomes <name>.
-const CODE_WORDS = new Set(
+// Words that make up error messages (engines', React's, the platform's and our own). Any other
+// word is replaced with "…": a message can quote what someone typed, and lowercase letter text
+// can't be told apart from error wording any other way. Placeholders, numbers and code-like
+// tokens (x.foo, useEffect, TypeError, 'map') are kept too.
+const VOCAB = new Set(
   (
-    "React Response Request Promise Element Node Document Window Object Array Function Symbol Map Set Date Error Errors Worker Chrome Safari Firefox Android " +
-    "Type Range Reference Syntax Network Abort Aborted Timeout Invalid Failed Failure Cannot Unexpected Uncaught Unhandled Minified Hydration Hydrating Script Not No Missing Could " +
-    "Can Unable Too Expected Received Value Property Undefined Null True False Maximum Internal Server Client Invariant Warning Text Content Rendered Render Rendering Route " +
-    "Loader Action Fetch Fetching Load Loading Queue Cron Relay Smarty Cloudflare Sentry Email Delivery Database Table Column Constraint Unique Foreign Key Unknown " +
-    "Bad Gateway Service Unavailable Forbidden Unauthorized Found Method Allowed Many Requests The This That An In On At For With Of To By From Is Was " +
-    "Must Should Only Already Validation Parse Required Duplicate Header Body Stream Reader Writer Buffer Blob File Url Event Target Storage Local Session Cache " +
-    "Something Went Wrong Try Again Later Please Our Your We You It Its Has Have Had Been Are Be Did Does Do Will Would If When While After Before Because But And Or " +
-    "Use Using Get Post Put Delete Patch Head Options Access Denied Permission Permissions Connection Refused Reset Closed Open Out Memory Quota Exceeded Limit Rate " +
-    "Retry Attempt Large Empty Ready Done Exception Status Code Message Name Result Data Form Field Input Output Button Link Page Path Query Token Cookie Sign User " +
-    "Admin Campaign Topic Letter Send Sent Member Legislator Senate House Congress Representative Senator Address Zip Phone Voice Audio Recording Media Device " +
-    "Operation Illegal Invocation Assignment Constant Variable Stack Call Size Visit Full Matching Param Count Suspense Boundary Component Hook State Effect Context " +
-    "Provider Mismatch Attribute Child Children Parent Root Module Import Imported Export Default Chunk Dynamic Dynamically Time Timed Number String Boolean Integer " +
-    "Security Origin Cross Frame Navigation History Location Navigator Clipboard Notification Speech Recognition Microphone Transaction Version Upgrade Id Ids Js Css Html Json"
-  ).split(" "),
+    "a an the of to in on at by for with from into onto as is are was were be been being has have had do does did not no nor can cannot could would should must may might will " +
+    "can't couldn't won't wouldn't shouldn't isn't aren't wasn't weren't doesn't don't didn't hasn't haven't it's its it this that these those which what when where while " +
+    "after before because but and or if then else than so only also already still yet just more less most any all each every some none other another same such own new old " +
+    "first last next previous here there out over under up down off via per without within between through during until once again later now never always too very " +
+    "error errors exception failed failure fail fails cannot unexpected uncaught unhandled invalid missing required unknown undefined null true false nan infinity " +
+    "read reading write writing set setting get getting properties property value values object objects array arrays function functions method methods class instance " +
+    "constructor callable iterable defined declared initialization initialize initialized assign assignment constant variable reference type range syntax token tokens " +
+    "end input output json parse parsing position line column character string number boolean bigint symbol integer length size maximum minimum call stack exceeded " +
+    "limit limits rate quota memory storage key keys found match matches mismatch matching expected received got returned return returns empty null-ish ready done " +
+    "network fetch fetching load loading loaded request requests response responses status code message name result results data body header headers stream " +
+    "timeout timed time aborted abort operation signal reason user permission permissions denied allowed access forbidden unauthorized bad gateway service unavailable " +
+    "internal server client offline online connection refused reset closed open failed-to-fetch blocked cors origin cross security policy content insecure mixed " +
+    "module modules script scripts import imported importing dynamically dynamic chunk mime resize observer loop completed undelivered notifications illegal invocation " +
+    "minified react visit full use non-minified dev environment helpful warnings hydration hydrating hydrate rendered render rendering re-renders renders prevent infinite " +
+    "initial ui does what text component components hook hooks effect state context provider suspense boundary root switched fall back fails due attributes attribute " +
+    "html element elements node nodes document window event events target listener handler child children parent removechild insertbefore " +
+    "route routes loader action actions navigation navigate redirect page pages link form field fields button submit submitted send sent sending queue queued cron " +
+    "relay delivery deliver database table column constraint unique foreign duplicate row rows query sql d1 worker workers isolate cpu exceeded subrequest subrequests " +
+    "smarty here openrouter github sentry cloudflare congress senate house member members legislator legislators office offices campaign campaigns topic topics letter letters " +
+    "address addresses zip phone email voice audio microphone mic recording media device devices speech recognition transcribe transcription upload uploaded file files blob " +
+    "session sessions cookie cookies sign signed signin sign-in csrf auth verify verification expired admin account feedback report retry retrying attempt attempts " +
+    "too large small long short many few slow fast step steps validation validate validated duplicate cache cached storage local localstorage indexeddb transaction version " +
+    "upgrade blocked quotaexceedederror something went wrong try please again later our your we you i me my something's success ok okay warning info debug fatal " +
+    "unable able parse parsed abort aborterror typeerror rangeerror referenceerror syntaxerror securityerror notallowederror notfounderror networkerror domexception " +
+    "chrome safari firefox edge android ios mac windows linux browser extension extensions resizeobserver promise rejection rejected resolve resolved thrown non-error"
+  ).split(/\s+/),
 );
 
-const QUOTES: Array<[string, string]> = [['"', '"'], ["'", "'"], ["`", "`"], ["“", "”"], ["‘", "’"]];
+const PLACEHOLDER = /^(?:\[(?:email|phone|address|zip|number|ip|other|external|link)\]|<name>|…|["'`“‘]…["'`”’])$/;
+const LEAD = /^[("'`“‘[{<]+/;
+const TRAIL = /[)"'`”’\]}>,.;:!?]+$/;
+// One straight or curly quote mark on each side.
+const QUOTED = /^["'`“‘][^"'`“”‘’]*["'`”’]$/;
+
+/** Whether one word of an error message is safe to keep (see VOCAB). */
+function keepWord(token: string): boolean {
+  if (PLACEHOLDER.test(token.replace(/^[("'`“‘{]+/, "").replace(/[)"'`”’},.;:!?]+$/, ""))) return true;
+  const core = token.replace(LEAD, "").replace(TRAIL, "");
+  if (!core || core.includes("\u0001")) return true;
+  if (/^#?\d{1,6}$|^0x[0-9a-f]{1,16}$|^\d{1,6}(?:[:.-]\d{1,6}){1,3}$/i.test(core)) return true;
+  if (VOCAB.has(core.toLowerCase())) return true;
+  // Code: dotted names (x.foo, a.b()), camelCase or snake_case, PascalCase with two humps (TypeError), CONSTANTS, calls.
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$#][\w$]*)+(?:\(\))?$/.test(core)) return true;
+  if (/^[a-z_$][a-z0-9_$]*(?:[A-Z_][a-z0-9_$]*)+$/.test(core) && /[A-Z_]/.test(core)) return true;
+  if (/^[A-Z][A-Za-z0-9]*[a-z0-9][A-Z][A-Za-z0-9]*$/.test(core)) return true;
+  if (/^[A-Z][A-Z0-9_]{1,30}$/.test(core)) return true;
+  if (/^[A-Za-z_$][\w$]{0,40}\(\)$/.test(core)) return true;
+  // An identifier in quotes, as engines print them ('map', "user_id"): not a capitalised word, which reads like a name.
+  const bare = token.replace(/^[(\[{]+/, "").replace(/[)\]},.;:!?]+$/, "");
+  if (QUOTED.test(bare) && /^[a-z_$][\w$]{0,40}$/.test(core)) return true;
+  return false;
+}
 
 // An IPv6 address, full or shortened (fe80::1, ::1, 2601:647:4100::1234), maybe ending in IPv4.
-const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4})?(?![\w:.])/gi;
+const IPV6_CANDIDATE = /(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{1,4})?(?![\w:]|\.\d)/gi;
 
 /**
  * Error text for Sentry. Links and our own paths lose query strings and names
- * (route templates); emails, phones, addresses, ZIP codes and IP addresses are
- * replaced; quoted values are kept only when they look like code ('map',
- * 'user.id'); and capitalised words, which read like names or places, become
- * <name> unless they're common error wording. Lowercase free text can't be told
- * apart from code wording, so messages are also kept short.
+ * (route templates; other sites become [external]); emails, phones, addresses,
+ * ZIP codes and IP addresses are replaced; then every word that isn't common
+ * error wording, a number or code-like becomes "…". So a message that quotes
+ * a letter or a name keeps its shape ("Invalid value … for …") and nothing else.
  */
 export function scrubErrorText(text: string): string {
-  let out = String(text).slice(0, 4000);
+  const kept: string[] = [];
+  const hold = (v: string) => `\u0001${kept.push(v) - 1}\u0001`;
+  let out = String(text).slice(0, 2000).replace(/\u0001/g, "");
   out = out
-    .replace(/\bhttps?:\/\/[^\s"'`<>)\]]+/gi, (u) => cleanFrameUrl(u) ?? "[link]")
-    .replace(/\b(?:file|blob|data|chrome-extension|moz-extension|webkit-masked-url):[^\s"'`<>)\]]*/gi, (u) => `${u.split(":")[0].toLowerCase()}:[other]`)
-    .replace(/(^|[\s(=:,])(\/(?!\/)[^\s"'`<>)\],]*)/g, (_, pre: string, path: string) => pre + (BUILD_FILE.test(path.split(/[?#:]/)[0]) ? path.split(/[?#]/)[0] : routeTemplate(path)));
-  out = out.replace(IPV6_CANDIDATE, (m) => (m.includes("::") && /[0-9a-f]/i.test(m)) || (m.match(/:/g) ?? []).length >= 5 ? "[ip]" : m);
-  out = scrub(out).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]");
-  for (const [open, close] of QUOTES) {
-    out = out.replace(new RegExp(`${open}([^${open}${close}]{0,2000})${close}`, "g"), (all, inner: string) =>
-      /^[A-Za-z_$][\w$]{0,40}(?:\.[A-Za-z_$][\w$]{0,40}){0,4}(?:\(\))?$/.test(inner) && !/^[A-Z][a-z]+$/.test(inner) ? all : `${open}…${close}`,
+    .replace(/\bhttps?:\/\/[^\s"'`<>)]+/gi, (u) => {
+      // Trailing punctuation, or a "]" that closes something around the link, isn't part of it.
+      let end = u.length;
+      while (end > 0 && /[.,;:!?\]]/.test(u[end - 1]) && (u[end - 1] !== "]" || u.slice(0, end).split("[").length < u.slice(0, end).split("]").length)) end--;
+      return hold(cleanFrameUrl(u.slice(0, end)) ?? "[link]") + u.slice(end);
+    })
+    .replace(/\b(?:file|blob|data|chrome-extension|moz-extension|webkit-masked-url):[^\s"'`<>)\]]*/gi, (u) => hold(`${u.split(":")[0].toLowerCase()}:[other]`))
+    .replace(/(^|[\s(=:,[])(\/(?!\/)[^\s"'`<>)\],]*)/g, (_, pre: string, path: string) =>
+      pre + hold(BUILD_FILE.test(path.split(/[?#:]/)[0]) ? path.split(/[?#]/)[0] : routeTemplate(path)),
     );
-  }
-  // Runs of capitalised words ("Jane Doe", "New York") go as one, wherever they are.
-  out = out.replace(/\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)*\b/g, (w) => (w.split(/[ -]/).every((p) => CODE_WORDS.has(p)) ? w : "<name>"));
+  out = out.replace(IPV6_CANDIDATE, (m) => ((m.includes("::") && /[0-9a-f]/i.test(m)) || (m.match(/:/g) ?? []).length >= 5 ? "[ip]" : m));
+  out = scrub(out).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]");
+  // Quoted text of more than one word is what someone typed: gone whole. A quote mark between two
+  // letters is an apostrophe (can't, O'Brien), not the start or end of a quote.
+  out = out
+    .replace(/"[^"]*\s[^"]*"/g, '"…"')
+    .replace(/“[^”]*\s[^”]*”/g, "“…”")
+    .replace(/`[^`]*\s[^`]*`/g, "`…`")
+    .replace(/(?<![A-Za-z])'((?:[^']|'(?=[A-Za-z]))*?\s(?:[^']|'(?=[A-Za-z]))*?)'(?![A-Za-z])/g, "'…'")
+    .replace(/(?<![A-Za-z])‘((?:[^’]|’(?=[A-Za-z]))*?\s(?:[^’]|’(?=[A-Za-z]))*?)’(?![A-Za-z])/g, "‘…’");
+  out = out
+    .split(/(\s+)/)
+    .map((t) => (/^\s*$/.test(t) || keepWord(t) ? t : "…"))
+    .join("")
+    .replace(/…(?:\s+…)+/g, "…");
+  out = out.replace(/\u0001(\d+)\u0001/g, (_, i: string) => kept[Number(i)] ?? "");
   return out.slice(0, 1000);
 }
 
-/** A click's CSS selector as element names and safe ids only (no classes, attributes, or ids with numbers). */
+/**
+ * A click's CSS selector (Sentry writes tag#id.class[attr="…"] segments) as
+ * element names and plain ids only: no classes or attributes (an aria-label can
+ * hold someone's text), and ids only if lowercase words (not generated or typed).
+ */
 function cleanSelector(text: string): string {
   return text
-    .split(/\s*>\s*/)
+    .slice(-1024)
+    .split(">")
     .slice(-4)
     .map((seg) => {
-      const tag = /^[a-zA-Z][\w-]{0,20}/.exec(seg)?.[0] ?? "?";
-      const id = /#([A-Za-z][\w-]{0,40})/.exec(seg)?.[1];
-      return id && !/\d/.test(id) ? `${tag}#${id}` : tag;
+      const head = seg.trim().split("[")[0];
+      const m = /^([a-zA-Z][\w-]{0,20})(?:#([a-z][a-z-]{0,30})(?=$|\.))?/.exec(head);
+      if (!m) return "?";
+      return m[2] ? `${m[1]}#${m[2]}` : m[1];
     })
     .join(" > ");
 }
@@ -223,7 +286,7 @@ export function sanitizeBreadcrumb(b: Breadcrumb | unknown): Breadcrumb | null {
     out.data = compact({ from: cleanUrl(data.from), to: cleanUrl(data.to) });
     return out;
   }
-  if (typeof b.message === "string" && b.message) out.message = category.startsWith("ui.") ? cleanSelector(b.message) : scrubErrorText(b.message);
+  if (typeof b.message === "string" && b.message) out.message = category.startsWith("ui.") ? cleanSelector(b.message) : scrubErrorText(b.message.slice(0, 2000));
   return out;
 }
 
@@ -263,13 +326,15 @@ export function userAgentContexts(ua: string): { browser?: Obj; os?: Obj } {
   return out;
 }
 
-const SAFE_TEXT = /^[\w .()+-]+$/;
+const VERSION = /^\d{1,4}(?:\.\d{1,6}){0,3}$/;
+const BROWSERS = /^(?:Chrome|Chrome Mobile|Chrome Mobile iOS|Firefox|Firefox Mobile|Firefox iOS|Safari|Mobile Safari|Edge|Opera|Samsung Internet|Brave|Vivaldi|Yandex Browser|UC Browser|DuckDuckGo|Chrome Mobile WebView|WebKit)$/;
+const OSES = /^(?:Windows|iOS|iPadOS|Android|Chrome OS|ChromeOS|Mac OS X|macOS|Linux|Ubuntu|Fedora)$/;
 const KEEP_CONTEXTS: Record<string, Record<string, RegExp>> = {
   trace: { trace_id: /^[0-9a-f]{32}$/, span_id: /^[0-9a-f]{16}$/ },
-  runtime: { name: SAFE_TEXT, version: SAFE_TEXT },
-  cloud_resource: { "cloud.provider": SAFE_TEXT },
-  os: { name: SAFE_TEXT, version: SAFE_TEXT },
-  browser: { name: SAFE_TEXT, version: SAFE_TEXT },
+  runtime: { name: /^(?:cloudflare|workerd|node|v8|browser)$/i, version: VERSION },
+  cloud_resource: { "cloud.provider": /^cloudflare$/ },
+  os: { name: OSES, version: VERSION },
+  browser: { name: BROWSERS, version: VERSION },
 };
 const KEEP_TAGS = new Set(["source", "route", "page", "step", "cron"]);
 
@@ -278,7 +343,8 @@ function cleanFrame(f: unknown): Obj | null {
   return compact({
     filename: cleanFrameUrl(f.filename),
     abs_path: cleanFrameUrl(f.abs_path),
-    function: pick(f.function, /^[\w$.<>[\]\s/:#@-]+$/, 200),
+    // Code names only (source maps recover the rest): Foo.bar, new Foo, async x, Object.<anonymous>.
+    function: pick(f.function, /^(?:(?:new|async) )?[A-Za-z_$][\w$]{0,80}(?:\.(?:[A-Za-z_$][\w$]{0,80}|<anonymous>)){0,5}$|^<anonymous>$/, 200),
     lineno: int(f.lineno),
     colno: int(f.colno),
     in_app: typeof f.in_app === "boolean" ? f.in_app : undefined,
@@ -324,7 +390,7 @@ export function sanitizeEvent<E extends Event>(input: E): E {
   out.level = level(e.level);
   out.environment = pick(e.environment, /^[\w.@+:/-]+$/);
   out.release = pick(e.release, /^[\w.@+:/-]+$/);
-  if (isObj(e.sdk)) out.sdk = compact({ name: pick(e.sdk.name, /^[\w.:/-]+$/), version: pick(e.sdk.version, /^[\w.+-]+$/, 40) });
+  if (isObj(e.sdk)) out.sdk = compact({ name: pick(e.sdk.name, /^sentry\.javascript\.(?:browser|cloudflare)$/), version: pick(e.sdk.version, /^\d{1,3}\.\d{1,3}\.\d{1,3}$/) });
   if (typeof e.transaction === "string") {
     const m = /^([A-Z]{3,7} )?(\/\S*|https?:\/\/\S+)$/.exec(e.transaction);
     out.transaction = m ? `${m[1] ?? ""}${cleanUrl(m[2]) ?? ""}` : scrubErrorText(e.transaction);
@@ -345,7 +411,7 @@ export function sanitizeEvent<E extends Event>(input: E): E {
   if (isObj(e.tags)) {
     const tags: Obj = {};
     for (const [k, v] of Object.entries(e.tags)) {
-      if (KEEP_TAGS.has(k) && typeof v === "string") tags[k] = k === "route" || k === "page" ? (cleanUrl(v) ?? "") : scrubErrorText(v).slice(0, 100);
+      if (KEEP_TAGS.has(k) && typeof v === "string") tags[k] = k === "route" || k === "page" ? (cleanUrl(v) ?? "") : scrubErrorText(v.slice(0, 200)).slice(0, 100);
     }
     if (Object.keys(tags).length) out.tags = tags;
   }

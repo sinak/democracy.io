@@ -32,9 +32,20 @@
 	// Workers AI: Whisper turns voice notes into text (app/lib/transcribe.server.ts).
 	"ai": { "binding": "AI" },
 	"triggers": { "crons": ["17 * * * *", "0 14 * * 1"] },
+	// democracy.io and www are Custom Domains of this Worker (docs/production.md). wrangler deploy
+	// keeps exactly this set attached and, when not run from a terminal, replaces any A/CNAME record
+	// that holds the name. workers.dev stays on so the Worker can still be reached directly.
+	"routes": [
+		{ "pattern": "democracy.io", "custom_domain": true },
+		{ "pattern": "www.democracy.io", "custom_domain": true }
+	],
+	"workers_dev": true,
 	"env": {
 		"staging": {
 			"name": "democracy-io-staging",
+			// routes are inherited from the top level unless set: staging must never take democracy.io.
+			"routes": [],
+			"workers_dev": true,
 			"d1_databases": [
 				{ "binding": "DB", "database_name": "democracy-io-staging", "database_id": "357743a5-4113-4b8a-b8c4-eb02f80a104f", "migrations_dir": "migrations" }
 			],

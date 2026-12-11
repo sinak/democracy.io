@@ -6,9 +6,10 @@ someone runs **Actions → Deploy production → Run workflow** (`.github/workfl
 default ref `revamp`). That job runs the typecheck and tests, creates the queues if they're
 missing, applies D1 migrations, builds and deploys.
 
-Deploying doesn't move democracy.io. Until the custom domain is attached, the Worker is only
-reachable at `https://democracy-io.<subdomain>.workers.dev`, and the legacy site keeps serving
-democracy.io from the droplet.
+democracy.io and www.democracy.io are Custom Domains of the Worker, listed under `routes` in
+`apps/web/wrangler.jsonc`, so every `wrangler deploy` keeps them attached. The Worker is also
+still reachable at `https://democracy-io.<subdomain>.workers.dev`. The staging environment sets
+`"routes": []` so it never inherits the production domains.
 
 ## Secrets
 
@@ -75,17 +76,28 @@ existing mail keeps working.
 
 ## Switching the domain
 
-1. DNS → note the current records for `democracy.io` and `www` (proxied A records to the droplet,
-   209.38.77.171), then delete them. A custom domain can't be added while another record holds the name.
-2. Workers → `democracy-io` → Settings → Domains & Routes → Add → Custom domain → `democracy.io`,
-   then the same for `www.democracy.io`.
+Done on 2026-12-11. For the record, and in case it ever has to be redone:
+
+1. Note the current records for `democracy.io` and `www` (they were proxied A records to the
+   droplet, 209.38.77.171).
+2. Deploy with the two Custom Domains in `wrangler.jsonc`. When wrangler isn't run from a
+   terminal (CI, or a script), it tells Cloudflare to replace any A/AAAA/CNAME record that
+   holds the name; from a terminal it asks first. Other records on the names (MX, TXT) stay.
+3. Re-run the legacy import (`apps/web/scripts/import-legacy.ts`) to pick up the last sends made
+   on the old site. It skips rows it already has.
+
 Leave the droplet running: the relay lives there, and it's the rollback.
+
+The deploy token (`CLOUDFLARE_API_TOKEN`) needs **Workers Routes: Edit** and **DNS: Edit** on the
+democracy.io zone, or the Custom Domain step of **Deploy production** fails.
 
 ## Rollback
 
 - **Bad release:** `npx wrangler rollback` in `apps/web` (with `CLOUDFLARE_ENV` unset), or run
   **Deploy production** with an older commit as `ref`.
-- **Back to the legacy site:** remove the custom domain from the Worker and restore the proxied
-  A records for `democracy.io` and `www` to 209.38.77.171. Takes effect within minutes.
+- **Back to the legacy site:** Workers → `democracy-io` → Settings → Domains & Routes → remove
+  both Custom Domains, then add proxied A records for `democracy.io` and `www` pointing to
+  209.38.77.171. Takes effect within a minute or two. Also take the two entries out of `routes`
+  in `wrangler.jsonc`, or the next deploy attaches them again.
 - **Database:** D1 Time Travel restores to any minute in the last 30 days:
   `npx wrangler d1 time-travel restore democracy-io --timestamp <ISO time>`.

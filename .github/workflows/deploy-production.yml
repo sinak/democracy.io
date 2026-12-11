@@ -3,8 +3,9 @@ name: Deploy production
 # Deploys the revamp to the PRODUCTION Worker (democracy-io), production D1 and the
 # production delivery queue. Manual only: Actions tab → "Deploy production" → Run workflow.
 #
-# Deploying does not move democracy.io: until the custom domain is attached to the
-# Worker, it is only reachable at its workers.dev address. See docs/production.md.
+# democracy.io and www.democracy.io are Custom Domains listed in apps/web/wrangler.jsonc, so
+# every deploy keeps them attached. The API token needs Workers Routes edit and DNS edit on
+# the democracy.io zone for that step. See docs/production.md.
 #
 # Manually started workflows only run from the default branch (master), so this file
 # lives there too and checks out the app from the `ref` input (revamp until cutover).

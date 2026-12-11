@@ -1,14 +1,16 @@
 /**
- * Share images for link previews: /og/<kind>/<key>.png (lib/og/meta.ts makes the URLs).
- * Only real things get an image (a fixed page card, a published campaign, a sitting
- * legislator, an active topic, a state), so nobody can make us draw text of their choosing.
- * Each image is drawn once per version and kept in Cloudflare's cache; the ?v= on the
- * URL only tells other sites' caches that the picture changed.
+ * Share images for link previews: /og/<kind>/<key>.png (lib/og/meta.ts makes the URLs,
+ * docs/link-previews.md explains them).
+ *
+ * Only real, public things get an image (a fixed page card, an approved campaign, a sitting
+ * legislator, an active topic, a state), and only under their exact key, so nobody can make
+ * us draw text of their choosing or force a fresh render by spelling a URL differently.
+ * Each image is drawn once per version and kept in Cloudflare's cache.
  */
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { waitUntil } from "cloudflare:workers";
 import { captureException } from "@sentry/cloudflare";
-import { stateBySlug, legislatorPhotoUrl, legislatorPhotoFallbackUrl } from "@dio/core";
+import { stateBySlug } from "@dio/core";
 import type { Route } from "./+types/og";
 import { env, siteUrl } from "~/lib/config.server";
 import { getCampaignBySlug, campaignCount, publicOrganizer } from "~/lib/campaigns.server";
@@ -17,7 +19,10 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { legislatorCardText } from "~/lib/legislator-page";
 import {
   SITE_CARDS,
+  campaignHasImage,
   campaignImageFields,
+  campaignImageVersion,
+  ogImagePath,
   ogVersion,
   roundedCount,
   siteImageVersion,
@@ -26,41 +31,54 @@ import {
 } from "~/lib/og/meta";
 import { CampaignCard, LegislatorCard, SiteCard, StateCard, TopicCard } from "~/lib/og/cards";
 
-const HEADERS = {
-  "Content-Type": "image/png",
-  // A day in browsers, a week at the edge; a changed picture gets a new URL anyway.
-  "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800",
-  "Access-Control-Allow-Origin": "*",
+// A day in browsers, a week at the edge; a changed picture gets a new URL anyway.
+const LONG = "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800";
+// Campaigns can be taken down, and a missing portrait may only be a slow host: keep those briefly.
+const SHORT = "public, max-age=3600, s-maxage=3600";
+
+type Drawn = { card: ReactElement; keep?: boolean };
+type Card = {
+  /** The key exactly as our own pages spell it: any other spelling is a 404. */
+  key: string;
+  version: string;
+  cacheControl: string;
+  draw: () => Promise<Drawn>;
 };
+type Found = Card | { redirect: string } | null;
 
-type Card = { version: string; draw: () => Promise<React.ReactElement> };
+const KEY = /^[A-Za-z0-9-]{1,100}$/;
 
-async function findCard(kind: string, key: string): Promise<Card | null> {
+async function findCard(kind: string, key: string): Promise<Found> {
   switch (kind) {
     case "site": {
       if (!Object.hasOwn(SITE_CARDS, key)) return null;
       const c = SITE_CARDS[key as SiteCardKey];
-      return { version: siteImageVersion(key as SiteCardKey), draw: async () => createElement(SiteCard, c) };
+      return { key, version: siteImageVersion(key as SiteCardKey), cacheControl: LONG, draw: async () => ({ card: createElement(SiteCard, c) }) };
     }
     case "campaign": {
       const c = await getCampaignBySlug(env.DB, key);
-      // Exactly the campaigns whose page anyone can see (routes/campaign.tsx): not drafts, not taken down.
-      if (!c || c.status === "draft" || c.status === "disabled" || c.moderation_status === "blocked") return null;
+      if (!c || !campaignHasImage({ status: c.status, moderation: c.moderation_status })) return null;
       const [count, issue, organizer] = await Promise.all([
         campaignCount(env.DB, c.id),
         c.issue_id ? getIssue(env.DB, c.issue_id) : Promise.resolve(null),
         publicOrganizer(env.DB, c),
       ]);
-      const f = campaignImageFields({
+      const image = {
         slug: c.slug,
         title: c.title,
         summary: c.summary,
         topic: issue?.name ?? null,
-        organizer: organizer?.name ?? null,
+        organizer: organizer?.reviewed ? organizer.name : null,
         people: count.people,
         goal: c.goal,
-      });
-      return { version: ogVersion(f.title, f.summary, f.topic, f.organizer, f.people, f.goal), draw: async () => createElement(CampaignCard, f) };
+        status: c.status,
+      };
+      return {
+        key: c.slug,
+        version: campaignImageVersion(image),
+        cacheControl: SHORT,
+        draw: async () => ({ card: createElement(CampaignCard, campaignImageFields(image)) }),
+      };
     }
     case "legislator": {
       const { index } = await getLegislatorData();
@@ -68,15 +86,23 @@ async function findCard(kind: string, key: string): Promise<Card | null> {
       if (!l) return null;
       const t = legislatorCardText(l);
       return {
+        key: l.bioguideId,
         version: ogVersion(l.bioguideId, t.name, t.role, t.detail, t.cta),
+        cacheControl: LONG,
         draw: async () => {
-          const photo = await fetchPhoto([legislatorPhotoUrl(l.bioguideId), legislatorPhotoFallbackUrl(l.bioguideId)]);
-          return createElement(LegislatorCard, { ...t, photo });
+          const { fetchPhoto } = await import("~/lib/og/render.server");
+          const photo = await fetchPhoto(l.bioguideId);
+          // Without a portrait (a slow host, or a brand-new member), don't keep the card for long.
+          return { card: createElement(LegislatorCard, { ...t, photo }), keep: Boolean(photo) };
         },
       };
     }
     case "topic": {
       const issue = await getIssueBySlug(env.DB, key);
+      if (issue?.status === "merged" && issue.merged_into) {
+        const target = await getIssue(env.DB, issue.merged_into);
+        return target?.status === "active" ? { redirect: `/og/topic/${target.slug}.png` } : null;
+      }
       if (!issue || issue.status !== "active") return null;
       const [stats, area] = await Promise.all([
         topicStats(env.DB, issue),
@@ -84,47 +110,73 @@ async function findCard(kind: string, key: string): Promise<Card | null> {
       ]);
       const people = roundedCount(stats.month);
       const areaName = area?.name ?? null;
-      return { version: ogVersion(issue.name, areaName, people), draw: async () => createElement(TopicCard, { name: issue.name, area: areaName, people }) };
+      return {
+        key: issue.slug,
+        version: ogVersion(issue.name, areaName, people),
+        cacheControl: LONG,
+        draw: async () => ({ card: createElement(TopicCard, { name: issue.name, area: areaName, people }) }),
+      };
     }
     case "state": {
       const s = stateBySlug(key);
       if (!s) return null;
       const { index } = await getLegislatorData();
-      const house = index.inState(s.code).filter((m) => m.chamber === "house").length;
-      const line = stateImageLine(s, house);
-      return { version: ogVersion(s.name, line), draw: async () => createElement(StateCard, { name: s.name, line }) };
+      const members = index.inState(s.code);
+      const line = stateImageLine(s, members.filter((m) => m.chamber === "senate").length, members.filter((m) => m.chamber === "house").length);
+      return { key: s.slug, version: ogVersion(s.name, line), cacheControl: LONG, draw: async () => ({ card: createElement(StateCard, { name: s.name, line }) }) };
     }
   }
   return null;
 }
 
-export async function loader({ params, request }: Route.LoaderArgs) {
-  const m = /^(.{1,120})\.png$/.exec(params.file ?? "");
-  const card = m ? await findCard(params.kind ?? "", decodeURIComponent(m[1])) : null;
-  if (!card) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain", "Cache-Control": "public, max-age=300" } });
+const notFound = () => new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain", "Cache-Control": "public, max-age=300" } });
 
-  // One cache entry per picture: the version, not whatever ?v= the caller sent.
-  const cacheKey = new Request(`${siteUrl()}/og/${params.kind}/${encodeURIComponent(m![1])}.png?v=${card.version}`);
-  const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
-  const hit = await cache?.match(cacheKey).catch(() => undefined);
-  if (hit) return new Response(request.method === "HEAD" ? null : hit.body, { headers: HEADERS });
+/** Where a drawn image is kept: our own address, the canonical key and the version, nothing else the caller chose. */
+const cacheKeyFor = (kind: string, key: string, version: string) => new Request(`${siteUrl()}/og/${kind}/${key}.png?v=${version}`);
 
-  const { renderPng } = await import("~/lib/og/render.server");
-  let png: Uint8Array<ArrayBuffer>;
-  try {
-    png = await renderPng(await card.draw());
-  } catch (err) {
-    // A preview with the plain site image beats one with none. The error still reaches Sentry.
-    captureException(err, { tags: { source: "server", route: "/og/:kind/:file" } });
-    console.error(`og image failed: ${params.kind} ${(err as Error)?.message ?? err}`.slice(0, 300));
-    return new Response(null, { status: 302, headers: { Location: "/og-default.png", "Cache-Control": "no-store" } });
-  }
-  const res = new Response(png, { headers: HEADERS });
-  if (cache) waitUntil(cache.put(cacheKey, res.clone()).catch(() => undefined));
-  return request.method === "HEAD" ? new Response(null, { headers: HEADERS }) : res;
+function pngResponse(body: ArrayBuffer | Uint8Array<ArrayBuffer>, cacheControl: string, head: boolean): Response {
+  return new Response(head ? null : body, {
+    headers: { "Content-Type": "image/png", "Content-Length": String(body.byteLength), "Cache-Control": cacheControl, "Access-Control-Allow-Origin": "*" },
+  });
 }
 
-async function fetchPhoto(urls: string[]) {
-  const { fetchPhoto } = await import("~/lib/og/render.server");
-  return fetchPhoto(urls);
+export async function loader({ params, request }: Route.LoaderArgs) {
+  // React Router has already decoded the path: the key is used exactly as it arrives.
+  const kind = params.kind ?? "";
+  const m = /^(.+)\.png$/.exec(params.file ?? "");
+  if (!m || !KEY.test(m[1])) return notFound();
+  const head = request.method === "HEAD";
+  const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+
+  try {
+    // Images that can't be taken down (everything but campaigns): a stored copy for the ?v asked
+    // for answers without a database lookup. Only versions we drew ourselves are ever stored.
+    const v = new URL(request.url).searchParams.get("v");
+    if (cache && v && /^[a-z0-9]{1,10}$/.test(v) && kind !== "campaign") {
+      const hit = await cache.match(cacheKeyFor(kind, m[1], v)).catch(() => undefined);
+      if (hit) return pngResponse(await hit.arrayBuffer(), hit.headers.get("Cache-Control") ?? LONG, head);
+    }
+
+    const card = await findCard(kind, m[1]);
+    if (!card) return notFound();
+    if ("redirect" in card) return new Response(null, { status: 301, headers: { Location: card.redirect } });
+    if (card.key !== m[1]) return notFound();
+
+    const cacheKey = cacheKeyFor(kind, card.key, card.version);
+    const hit = await cache?.match(cacheKey).catch(() => undefined);
+    if (hit) return pngResponse(await hit.arrayBuffer(), hit.headers.get("Cache-Control") ?? card.cacheControl, head);
+
+    const { renderPng } = await import("~/lib/og/render.server");
+    const drawn = await card.draw();
+    const png = await renderPng(drawn.card);
+    const cacheControl = drawn.keep === false ? SHORT : card.cacheControl;
+    if (cache) waitUntil(cache.put(cacheKey, pngResponse(png, cacheControl, false)).catch(() => undefined));
+    return pngResponse(png, cacheControl, head);
+  } catch (err) {
+    // A preview with the plain site image beats one with none. The error still reaches Sentry,
+    // and the log gets no message: it could quote a campaign's text.
+    captureException(err, { tags: { source: "server", route: "/og/[kind]/[image]" } });
+    console.error(`og image failed: ${kind} ${(err as Error)?.name ?? "Error"}`);
+    return new Response(null, { status: 302, headers: { Location: "/og-default.png", "Cache-Control": "no-store" } });
+  }
 }

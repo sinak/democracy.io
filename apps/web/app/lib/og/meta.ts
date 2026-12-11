@@ -42,12 +42,13 @@ export function ogVersion(...parts: Array<string | number | null | undefined>): 
 }
 
 /**
- * Counts on share images are rounded down to two significant figures ("1,200+"), so the image
- * (and its URL) changes only now and then, and never shows more than the page does. Under 10: none.
+ * Counts on share images are rounded down ("50+", "1,200+": tens below 100, then two significant
+ * figures), so the image (and its URL) changes only now and then, and never shows more than the
+ * page does. Under 10: none.
  */
 export function roundedCount(n: number): number {
   if (!Number.isFinite(n) || n < 10) return 0;
-  const step = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1);
+  const step = 10 ** Math.max(1, Math.floor(Math.log10(n)) - 1);
   return Math.floor(n / step) * step;
 }
 
@@ -115,29 +116,56 @@ export interface CampaignImage {
   title: string;
   summary: string | null;
   topic: string | null;
+  /** Only a name that has been reviewed: the organization's, or an approved profile's. */
   organizer: string | null;
   /** The raw count: rounded here. */
   people: number;
   goal: number | null;
+  status: string;
+}
+
+/**
+ * Only campaigns whose text the review has approved get their own image (pages of others use
+ * the fixed campaigns card), so nothing unreviewed is drawn under our name.
+ */
+export function campaignHasImage(c: { status: string; moderation: string }): boolean {
+  return (c.status === "published" || c.status === "archived") && c.moderation === "approved";
 }
 
 export function campaignImageFields(f: CampaignImage) {
-  return { title: f.title, summary: f.summary, topic: f.topic, organizer: f.organizer, people: roundedCount(f.people), goal: f.goal };
+  const people = roundedCount(f.people);
+  // The bar moves in steps of 5%, from the real count, and only shows beside a count.
+  const progress = f.goal && people ? Math.floor(((f.people / f.goal) * 100) / 5) * 5 : null;
+  return { title: f.title, summary: f.summary, topic: f.topic, organizer: f.organizer, people, progress, ended: f.status === "archived" };
+}
+
+export function campaignImageVersion(f: CampaignImage): string {
+  const c = campaignImageFields(f);
+  return ogVersion(c.title, c.summary, c.topic, c.organizer, c.people, c.progress, c.ended ? 1 : 0);
 }
 
 export function campaignImagePath(f: CampaignImage): string {
-  const c = campaignImageFields(f);
-  return ogImagePath("campaign", f.slug, ogVersion(c.title, c.summary, c.topic, c.organizer, c.people, c.goal));
+  return ogImagePath("campaign", f.slug, campaignImageVersion(f));
 }
 
 export function topicImagePath(t: { slug: string; name: string; area: string | null; month: number }): string {
   return ogImagePath("topic", t.slug, ogVersion(t.name, t.area, roundedCount(t.month)));
 }
 
-export function stateImageLine(s: { delegateOnly?: boolean }, house: number): string {
-  return s.delegateOnly ? "Your delegate to Congress, with phone numbers, offices and a contact form." : `2 senators and ${house} ${house === 1 ? "representative" : "representatives"}, with phone numbers, offices and a contact form.`;
+/** "Hawaii's", but "Northern Mariana Islands'". */
+export function possessive(name: string, apostrophe = "'"): string {
+  return name.endsWith("s") ? `${name}${apostrophe}` : `${name}${apostrophe}s`;
 }
 
-export function stateImagePath(s: { slug: string; name: string; delegateOnly?: boolean }, house: number): string {
-  return ogImagePath("state", s.slug, ogVersion(s.name, stateImageLine(s, house)));
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The line under a state's headline, from who holds its seats now (vacancies included). */
+export function stateImageLine(s: { delegateOnly?: boolean }, senators: number, house: number): string {
+  if (s.delegateOnly) return "Your delegate to Congress, with phone numbers, offices and a contact form.";
+  const who = [senators ? plural(senators, "senator", "senators") : "", house ? plural(house, "representative", "representatives") : ""].filter(Boolean).join(" and ");
+  return who ? `${who}, with phone numbers, offices and a contact form.` : "Phone numbers, offices and a contact form for every member.";
+}
+
+export function stateImagePath(s: { slug: string; name: string; delegateOnly?: boolean }, senators: number, house: number): string {
+  return ogImagePath("state", s.slug, ogVersion(s.name, stateImageLine(s, senators, house)));
 }

@@ -15,7 +15,7 @@ import { readAddressForm } from "~/lib/address-form.server";
 import { hit } from "~/lib/rate-limit.server";
 import { campaignCount, campaignModerationTextFor, currentVersion, getCampaignBySlug, isJoinable, publicLetters, publicOrganizer, versions } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
-import { campaignImagePath, siteOrigin, siteSocialMeta, socialMeta } from "~/lib/og/meta";
+import { campaignHasImage, campaignImagePath, siteOrigin, siteSocialMeta, socialMeta } from "~/lib/og/meta";
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const c = await getCampaignBySlug(env.DB, params.slug);
@@ -67,29 +67,36 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
 export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Campaign not found · Democracy.io" }];
-  const description = d.c.summary ?? `Write to your legislators: ${d.c.title}`;
+  const description = d.c.summary ?? "Join this campaign on Democracy.io: add why it matters to you and send it to your own members of Congress.";
   const url = `${SITE_URL}/c/${d.c.slug}`;
   const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
-  // A draft has no public image (routes/og.ts draws only what anyone can see): its organizer gets the campaigns card.
-  const image =
-    d.c.status === "draft" || d.c.status === "disabled" || d.c.moderation === "blocked"
-      ? undefined
-      : campaignImagePath({
+  const origin = siteOrigin(matches);
+  const path = `/c/${d.c.slug}`;
+  // Only approved campaigns get their own image (routes/og.ts); others show the campaigns card.
+  const social = campaignHasImage(d.c)
+    ? socialMeta({
+        origin,
+        path,
+        title: d.c.title,
+        description,
+        image: campaignImagePath({
           slug: d.c.slug,
           title: d.c.title,
           summary: d.c.summary,
           topic: d.issue?.name ?? null,
-          organizer: d.organizer?.name ?? null,
+          organizer: d.organizer?.reviewed ? d.organizer.name : null,
           people: d.count.people,
           goal: d.c.goal,
-        });
+          status: d.c.status,
+        }),
+        imageAlt: `Campaign: ${d.c.title}. Write to your members of Congress on Democracy.io.`,
+      })
+    : siteSocialMeta("campaigns", { origin, path, title: d.c.title, description });
   return [
     { title: `${d.c.title} · Democracy.io` },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: url },
-    ...(image
-      ? socialMeta({ origin: siteOrigin(matches), path: `/c/${d.c.slug}`, title: d.c.title, description, image, imageAlt: `Campaign: ${d.c.title}. Write to your legislators on Democracy.io.` })
-      : siteSocialMeta("campaigns", { origin: siteOrigin(matches), path: `/c/${d.c.slug}`, title: d.c.title, description })),
+    ...social,
     ...(noindex ? [{ name: "robots", content: "noindex" }] : []),
   ];
 }

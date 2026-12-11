@@ -5,7 +5,7 @@ import type { Route } from "./+types/legislators-state";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { displayName, honorific, seatLabel } from "~/lib/legislator-page";
-import { siteOrigin, socialMeta, stateImagePath } from "~/lib/og/meta";
+import { possessive, siteOrigin, socialMeta, stateImagePath } from "~/lib/og/meta";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const raw = params.state;
@@ -40,10 +40,10 @@ export function meta({ loaderData: data, matches }: Route.MetaArgs) {
     ...socialMeta({
       origin: siteOrigin(matches),
       path: `/legislators/${state.slug}`,
-      title: `Contact ${state.name}'s members of Congress`,
+      title: `Contact ${possessive(state.name)} members of Congress`,
       description,
-      image: stateImagePath(state, data.house.length),
-      imageAlt: `Contact ${state.name}'s members of Congress on Democracy.io`,
+      image: stateImagePath(state, data.senators.length, data.house.length),
+      imageAlt: `Contact ${possessive(state.name)} members of Congress on Democracy.io`,
     }),
   ];
 }

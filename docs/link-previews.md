@@ -19,33 +19,44 @@ title, a description and a 1200×630 image.
 
 | Page | Image |
 | --- | --- |
-| `/`, `/terms`, `/write`, `/sent`, `/embed` | `/og/site/home.png` |
+| `/`, `/terms`, `/write`, `/sent`, `/embed`, `/feedback`, `/sign-in` | `/og/site/home.png` |
 | `/campaigns`, `/topics`, `/legislators`, `/about`, `/embed-code`, `/assistants`, `/privacy` | `/og/site/<key>.png` |
-| `/c/<slug>` | `/og/campaign/<slug>.png`: title, summary, topic, organizer, count, goal |
+| `/c/<slug>` | `/og/campaign/<slug>.png`: title, summary, topic, organizer, count, goal. Only once the review has approved it; until then the campaigns card |
 | `/senator/…`, `/representative/…` | `/og/legislator/<bioguide>.png`: portrait, name, seat, party |
 | `/topics/<slug>` | `/og/topic/<slug>.png`: name, people in the last 30 days |
 | `/legislators/<state>` | `/og/state/<slug>.png` |
-| `/u/<handle>` | `/og/site/campaigns.png` |
+| `/u/<handle>`, `/campaigns/new` | `/og/site/campaigns.png` |
 
 `/write`, `/sent` and `/embed` point `og:url` at `/`: their own URLs can carry signed state.
 
 ## Rules
 
-- `/og/*` draws only things anyone can already see: a fixed `SITE_CARDS` key, a campaign
-  whose page is public (not a draft, not disabled, not blocked), a sitting legislator, an
-  active topic, a state. Nobody can make it draw text of their choosing.
-- Counts on images are rounded down to two significant figures ("1,200+") and hidden
-  under 10 (`roundedCount`), so they never show more than the page does.
-- Each image URL carries `?v=<hash of what it shows>`. The Worker ignores `?v`, works out
-  the current version itself, and keeps one rendered copy per version in Cloudflare's
-  cache. The `?v` only tells Facebook, Slack and others that the picture changed. Bump
-  `OG_DESIGN` in `meta.ts` after a design change to give every image a new URL.
-- If drawing fails, `/og/*` reports to Sentry and redirects to `/og-default.png` (a copy
-  of the home card in `public/`).
+- `/og/*` draws only things anyone can already see, and only text that has been reviewed:
+  a fixed `SITE_CARDS` key, a published or closed campaign the review approved (its
+  organizer only when that's the organization's name or an approved profile), a sitting
+  legislator, an active topic, a state. Nobody can make it draw text of their choosing.
+- Keys must be spelled exactly as our pages spell them (other spellings are 404s), so
+  nobody can force fresh renders with variants of one URL.
+- Counts on images are rounded down (tens under 100, then two significant figures:
+  "50+", "1,200+") and hidden under 10 (`roundedCount`). The goal bar moves in 5% steps.
+- Each image URL carries `?v=<hash of what it shows>`, and one rendered copy per version
+  is kept in Cloudflare's cache under the canonical key. For everything but campaigns, a
+  stored copy for the `?v` asked for is served without a database lookup. Campaigns are
+  always looked up (one taken down stops showing at once) and are cached for an hour.
+  Bump `OG_DESIGN` in `meta.ts` after a design change to give every image a new URL.
+- A legislator card without a portrait (slow host, new member) is cached for an hour only.
+- If anything fails, `/og/*` reports to Sentry (no message in the log) and redirects to
+  `/og-default.png` (a copy of the home card in `public/`).
+- `caches.default` stores nothing on `*.workers.dev`, so staging and PR previews draw
+  every image afresh.
 - Images are always light, whatever the device's theme.
 - Fonts are the site's own (OFL), as WOFF files renamed `.woff.bin` so the Cloudflare
-  Vite plugin imports them as bytes. Text in other scripts and emoji are fetched when
-  needed (Google Fonts, Twemoji).
+  Vite plugin imports them as bytes. Satori uses one font per name and weight, so the
+  latin-ext files are registered as "Public Sans Ext" and "Source Serif 4 Ext" and listed
+  second in each font stack. The fonts have no "→", so the button arrow is an SVG.
+- Nothing is sent to Google Fonts: other scripts fall back to the bundled Noto Sans
+  (`lib/og/assets.ts`). Up to 12 emoji per image come from Twemoji with a 3-second limit;
+  one that fails is left blank instead of failing the image.
 - Tags use the address the page was served from, so a PR preview's images come from
   the preview. `<link rel="canonical">` stays on https://democracy.io.
 

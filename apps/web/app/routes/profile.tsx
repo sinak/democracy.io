@@ -58,7 +58,7 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
       type: "profile",
       title: `${d.name} on Democracy.io`,
       // A bio only once the review has approved the profile, as with search indexing.
-      description: !d.limited && d.bio ? d.bio.slice(0, 200) : `Campaigns and letters to Congress from ${d.name} on Democracy.io.`,
+      description: !d.limited && d.bio ? d.bio.replace(/\s+/g, " ").trim().slice(0, 200) : `Campaigns and letters to Congress from ${d.name} on Democracy.io.`,
     }),
     // Profiles aren't search-indexed until the AI review approves them.
     ...(d.limited ? [{ name: "robots", content: "noindex" }] : []),

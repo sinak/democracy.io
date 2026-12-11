@@ -17,9 +17,13 @@ import {
   validateCampaign,
 } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
-  return [{ title: "Start a campaign · Democracy.io" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Start a campaign · Democracy.io" },
+    ...siteSocialMeta("campaigns", { origin: siteOrigin(matches), path: "/campaigns/new", title: "Start a campaign on Democracy.io", description: "Write a letter others can send to their own members of Congress, with your story or theirs." }),
+  ];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

@@ -3,8 +3,11 @@ import {
   SITE_CARDS,
   campaignImagePath,
   ogVersion,
+  campaignHasImage,
+  possessive,
   roundedCount,
   siteImagePath,
+  stateImageLine,
   socialMeta,
   siteOrigin,
 } from "../app/lib/og/meta";
@@ -39,17 +42,36 @@ describe("link preview tags", () => {
   });
 
   it("changes an image's URL only when what it shows changes", () => {
-    const c = { slug: "bees", title: "Save the bees", summary: null, topic: "Agriculture", organizer: null, people: 1234, goal: null };
+    const c = { slug: "bees", title: "Save the bees", summary: null, topic: "Agriculture", organizer: null, people: 1234, goal: null, status: "published" };
     expect(campaignImagePath(c)).toBe(campaignImagePath({ ...c, people: 1299 }));
     expect(campaignImagePath(c)).not.toBe(campaignImagePath({ ...c, people: 1300 }));
     expect(campaignImagePath(c)).not.toBe(campaignImagePath({ ...c, title: "Save the wasps" }));
+    expect(campaignImagePath(c)).not.toBe(campaignImagePath({ ...c, status: "archived" }));
+    // A goal only matters once a count (and so the bar) shows.
+    expect(campaignImagePath({ ...c, people: 5 })).toBe(campaignImagePath({ ...c, people: 5, goal: 100 }));
     expect(ogVersion("a", "bc")).not.toBe(ogVersion("ab", "c"));
     expect(siteImagePath("home")).toMatch(/^\/og\/site\/home\.png\?v=/);
     expect(Object.keys(SITE_CARDS)).toContain("campaigns");
   });
 
   it("rounds counts down and hides small ones", () => {
-    expect([0, 4, 9, 10, 57, 99, 100, 1234, 98765].map(roundedCount)).toEqual([0, 0, 0, 10, 57, 99, 100, 1200, 98000]);
+    expect([0, 4, 9, 10, 57, 99, 100, 1234, 98765].map(roundedCount)).toEqual([0, 0, 0, 10, 50, 90, 100, 1200, 98000]);
+  });
+
+  it("gives only approved, public campaigns their own image", () => {
+    expect(campaignHasImage({ status: "published", moderation: "approved" })).toBe(true);
+    expect(campaignHasImage({ status: "archived", moderation: "approved" })).toBe(true);
+    expect(campaignHasImage({ status: "published", moderation: "pending" })).toBe(false);
+    expect(campaignHasImage({ status: "published", moderation: "limited" })).toBe(false);
+    expect(campaignHasImage({ status: "draft", moderation: "approved" })).toBe(false);
+  });
+
+  it("describes a state's seats as they are now", () => {
+    expect(stateImageLine({}, 2, 52)).toBe("2 senators and 52 representatives, with phone numbers, offices and a contact form.");
+    expect(stateImageLine({}, 1, 1)).toBe("1 senator and 1 representative, with phone numbers, offices and a contact form.");
+    expect(stateImageLine({}, 2, 0)).toBe("2 senators, with phone numbers, offices and a contact form.");
+    expect(possessive("Northern Mariana Islands")).toBe("Northern Mariana Islands'");
+    expect(possessive("Ohio")).toBe("Ohio's");
   });
 
   it("writes the legislator card text", () => {
@@ -81,6 +103,7 @@ describe("campaign organizer credit", () => {
     expect(await publicOrganizer(db, { organization_name: "Bee Friends", organization_url: "https://bees.example", organizer_user_id: "nobody" })).toEqual({
       name: "Bee Friends",
       href: "https://bees.example",
+      reviewed: true,
     });
     await db.prepare("INSERT INTO users (id, email) VALUES ('og-u1', 'og1@example.com'), ('og-u2', 'og2@example.com')").run();
     await db
@@ -88,7 +111,7 @@ describe("campaign organizer credit", () => {
         "INSERT INTO profiles (user_id, handle, display_name, visibility, show_campaigns, moderation_status) VALUES ('og-u1', 'pat', 'Pat', 'public', 0, 'approved'), ('og-u2', 'sam', 'Sam', 'private', 1, 'approved')",
       )
       .run();
-    expect(await publicOrganizer(db, { organization_name: null, organization_url: null, organizer_user_id: "og-u1" })).toEqual({ name: "Pat", href: "/u/pat" });
+    expect(await publicOrganizer(db, { organization_name: null, organization_url: null, organizer_user_id: "og-u1" })).toEqual({ name: "Pat", href: "/u/pat", reviewed: true });
     expect(await publicOrganizer(db, { organization_name: null, organization_url: null, organizer_user_id: "og-u2" })).toBeNull();
   });
 });

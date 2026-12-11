@@ -174,19 +174,21 @@ export async function getCampaignBySlug(db: D1Database, slug: string): Promise<C
 
 /**
  * Who a campaign page credits: the organization it names, else the organizer's profile when
- * that profile shows its campaigns publicly; null otherwise. Also on the campaign's share image.
+ * that profile shows its campaigns publicly; null otherwise. `reviewed`: whether the name has
+ * passed review, which the campaign's share image requires (lib/og/meta.ts).
  */
 export async function publicOrganizer(
   db: D1Database,
   c: Pick<CampaignRow, "organization_name" | "organization_url" | "organizer_user_id">,
-): Promise<{ name: string; href: string | null } | null> {
-  if (c.organization_name) return { name: c.organization_name, href: c.organization_url };
+): Promise<{ name: string; href: string | null; reviewed: boolean } | null> {
+  // An organization's name is part of the campaign, so the campaign's review covers it.
+  if (c.organization_name) return { name: c.organization_name, href: c.organization_url, reviewed: true };
   const p = await db
     .prepare("SELECT handle, display_name, visibility, show_campaigns, moderation_status FROM profiles WHERE user_id = ?")
     .bind(c.organizer_user_id)
     .first<{ handle: string | null; display_name: string | null; visibility: string | null; show_campaigns: number; moderation_status: string }>();
   const shown = p && (p.visibility === "public" || (p.visibility === "selective" && p.show_campaigns)) && p.moderation_status !== "blocked" && p.handle;
-  return shown ? { name: p.display_name ?? p.handle!, href: `/u/${p.handle}` } : null;
+  return shown ? { name: p.display_name ?? p.handle!, href: `/u/${p.handle}`, reviewed: p.moderation_status === "approved" } : null;
 }
 
 export async function getCampaignById(db: D1Database, id: string): Promise<CampaignRow | null> {

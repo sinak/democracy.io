@@ -77,7 +77,8 @@ export function meta({ loaderData: data, matches }: Route.MetaArgs) {
       path: legislatorPath(l),
       type: "profile",
       title: `Contact ${honorific(l)} ${displayName(l)}`,
-      description: metaDescription(l),
+      // Shorter than the meta description: previews cut off around 200 characters.
+      description: `Write to ${honorific(l)} ${displayName(l)} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan.`,
       image: ogImagePath("legislator", l.bioguideId, ogVersion(l.bioguideId, t.name, t.role, t.detail, t.cta)),
       imageAlt: `${honorific(l)} ${displayName(l)}, ${seatLabel(l)}. ${t.cta} on Democracy.io.`,
     }),

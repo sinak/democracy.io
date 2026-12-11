@@ -51,10 +51,13 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     for (const [k, v] of Object.entries(frameHeaders(new URL(request.url)))) out.headers.set(k, v);
     // The header shows whether you're signed in, so pages rendered for a
     // signed-in visitor must never be stored by a shared cache.
-    if (/(?:^|;\s*)dio_session=/.test(request.headers.get("Cookie") ?? "")) {
-      out.headers.set("Cache-Control", "private, no-store");
+    // Share images (/og/*) are the same for everyone, so they skip both.
+    if (!new URL(request.url).pathname.startsWith("/og/")) {
+      if (/(?:^|;\s*)dio_session=/.test(request.headers.get("Cookie") ?? "")) {
+        out.headers.set("Cache-Control", "private, no-store");
+      }
+      out.headers.append("Vary", "Cookie");
     }
-    out.headers.append("Vary", "Cookie");
     return out;
   },
 

@@ -164,6 +164,7 @@ const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: s
     links: [
       { label: "About Democracy.io", to: "/about" },
       { label: "Send feedback", to: "/feedback", feedback: true },
+      { label: "Contact us", to: "mailto:contact@democracy.io" },
       { label: "Privacy", to: "/privacy" },
       { label: "Terms", to: "/terms" },
     ],
@@ -194,7 +195,7 @@ export function SiteFooter() {
               <ul>
                 {group.links.map((link) => (
                   <li key={link.to}>
-                    {link.to.startsWith("http") ? (
+                    {/^(https?|mailto):/.test(link.to) ? (
                       <a href={link.to} className={footerLink}>
                         {link.label}
                       </a>

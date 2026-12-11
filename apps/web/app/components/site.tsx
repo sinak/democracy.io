@@ -127,13 +127,17 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
 }
 
 const footerLink =
-  "inline-flex min-h-[40px] items-center leading-snug text-body no-underline hover:text-ink hover:underline md:min-h-[32px]";
+  "inline-flex min-h-[44px] scroll-mb-20 items-center rounded-[4px] py-1.5 leading-snug text-body no-underline hover:text-ink hover:underline focus-visible:text-ink focus-visible:underline pointer-fine:min-h-[32px]";
 
-/** Footer links, grouped. Each group is a short column, so nothing wraps onto a line of its own. */
-const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: string; feedback?: boolean; external?: boolean }> }> = [
+/**
+ * Footer links, grouped into short columns. Touch screens keep 44px targets; mouse users get compact rows.
+ * scroll-mb-20 keeps a focused link clear of the floating Feedback button.
+ */
+const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: string; feedback?: boolean }> }> = [
   {
     heading: "Take action",
     links: [
+      { label: "Write to Congress", to: "/" },
       { label: "Find your legislators", to: "/legislators" },
       { label: "Campaigns", to: "/campaigns" },
       { label: "Topics", to: "/topics" },
@@ -145,7 +149,7 @@ const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: s
     links: [
       { label: "Use with your AI assistant", to: "/assistants" },
       { label: "Embed on your site", to: "/embed-code" },
-      { label: "Code on GitHub", to: "https://github.com/sinak/democracy.io", external: true },
+      { label: "Code on GitHub", to: "https://github.com/sinak/democracy.io" },
     ],
   },
   {
@@ -163,25 +167,27 @@ export function SiteFooter() {
   return (
     <footer className="border-t border-line bg-sand">
       {/* Extra room at the bottom, so the floating Feedback button never covers a footer link. */}
-      <div className="mx-auto grid max-w-[1140px] gap-x-8 gap-y-8 px-5 pt-10 pb-20 text-sm sm:px-6 md:pt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-x-12">
+      <div className="mx-auto grid max-w-[1140px] gap-y-8 px-5 pt-10 pb-20 sm:px-6 md:pt-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-x-12">
         <div className="flex flex-col gap-3">
-          <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-muted uppercase">DEMOCRACY.IO</p>
+          <p className="font-sans text-[13px] font-bold tracking-[0.2em] text-ink uppercase">DEMOCRACY.IO</p>
           <p className="max-w-[420px] text-[15px] leading-relaxed text-body">
             We never sell your information or add you to a mailing list. Your legislator's office may reply, or add you to its own
             newsletter.
           </p>
           <p className="text-[15px] text-body">
-            Built and run by <Link to="/about" className="underline">Sina Khanifar</Link>.
+            Built and run by <Link to="/about" className="scroll-mb-20 text-body underline decoration-field hover:text-ink hover:decoration-ink">
+              Sina Khanifar
+            </Link>.
           </p>
         </div>
-        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-6 text-[15px] sm:grid-cols-3">
+        <nav aria-label="Footer" className="grid grid-cols-2 gap-x-6 gap-y-8 text-[15px] sm:grid-cols-3 sm:gap-y-6">
           {footerGroups.map((group) => (
             <div key={group.heading}>
               <h2 className="mb-1 text-[12px] font-bold tracking-[0.14em] text-muted uppercase md:mb-2">{group.heading}</h2>
               <ul>
                 {group.links.map((link) => (
                   <li key={link.to}>
-                    {link.external ? (
+                    {link.to.startsWith("http") ? (
                       <a href={link.to} className={footerLink}>
                         {link.label}
                       </a>
@@ -189,11 +195,13 @@ export function SiteFooter() {
                       <Link
                         to={link.to}
                         className={footerLink}
+                        data-feedback-ui={link.feedback ? "" : undefined}
+                        aria-haspopup={link.feedback ? "dialog" : undefined}
                         onClick={
                           link.feedback
                             ? (e) => {
                                 // With JavaScript running, the Feedback panel opens in place; without it, the full page.
-                                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                                if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                                 if (openFeedback()) e.preventDefault();
                               }
                             : undefined

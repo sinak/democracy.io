@@ -20,11 +20,12 @@ interface Dsn {
 }
 
 export function parseDsn(dsn: string | undefined): Dsn | null {
-  if (!dsn) return null;
+  // The DSN in an envelope comes from whoever posted it: short, and parsed without backtracking.
+  if (!dsn || dsn.length > 500) return null;
   try {
     const u = new URL(dsn);
-    const projectId = u.pathname.replace(/^\/+|\/+$/g, "");
-    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId)) return null;
+    const projectId = /^\/(\d{1,20})\/?$/.exec(u.pathname)?.[1];
+    if (u.protocol !== "https:" || !u.username || !projectId) return null;
     return { host: u.host, projectId, publicKey: u.username };
   } catch {
     return null;

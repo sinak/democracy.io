@@ -33,6 +33,16 @@ describe("safeErrorMessage", () => {
       expect(safeErrorMessage(text)).toBe("[message withheld]");
     }
   });
+  it("replaces capitalised code names, which could be a typed name used as a key", () => {
+    expect(safeErrorMessage("Cannot read properties of undefined (reading 'Alice')")).toBe("Cannot read properties of undefined (reading '[name]')");
+    expect(safeErrorMessage("Cannot set properties of null (setting 'JaneDoe')")).toBe("Cannot set properties of null (setting '[name]')");
+    expect(safeErrorMessage("undefined is not an object (evaluating 'Alice')")).toBe("undefined is not an object (evaluating '[name]')");
+    expect(safeErrorMessage("Alice is not defined")).toBe("[name] is not defined");
+    expect(safeErrorMessage("Jane.Doe is not a function")).toBe("[name].[name] is not a function");
+    expect(safeErrorMessage("x.foo is not a function")).toBe("x.foo is not a function");
+    // Cleaning twice (browser, then tunnel) keeps it.
+    expect(safeErrorMessage(safeErrorMessage("Alice is not defined"))).toBe("[name] is not defined");
+  });
   it("withholds names in the code-name slot that aren't code-like", () => {
     expect(safeErrorMessage("Jane Doe is not defined")).toBe("[message withheld]");
     expect(safeErrorMessage("Cannot read properties of undefined (reading 'my street')")).toBe("[message withheld]");
@@ -93,6 +103,11 @@ describe("sanitizeBreadcrumb", () => {
   it("keeps only method, cleaned URL and status for failed requests", () => {
     const b = sanitizeBreadcrumb({ category: "fetch", type: "http", data: { method: "GET", url: "https://us-street.api.smarty.com/street-address?street=1+Elm+St", status_code: 502, request_body: "x" } });
     expect(b?.data).toEqual({ method: "GET", url: "https://us-street.api.smarty.com", status_code: 502 });
+  });
+  it("doesn't show pages behind sign-in in the steps", () => {
+    expect(sanitizeBreadcrumb({ category: "fetch", data: { method: "POST", url: "https://democracy.io/account.data", status_code: 400 } })).toBeNull();
+    expect(sanitizeBreadcrumb({ category: "navigation", data: { from: "/account", to: "/admin/feedback" } })?.data).toEqual({ from: "[signed-in]", to: "[signed-in]" });
+    expect(sanitizeBreadcrumb(sanitizeBreadcrumb({ category: "navigation", data: { from: "/c/x/edit", to: "/" } }))?.data).toEqual({ from: "[signed-in]", to: "/" });
   });
   it("turns page changes into route templates", () => {
     expect(sanitizeBreadcrumb({ category: "navigation", data: { from: "/u/jane", to: "/write?topic=x" } })?.data).toEqual({ from: "/u/[handle]", to: "/write" });
@@ -213,6 +228,12 @@ describe("Sentry tunnel", () => {
   const envelope = (dsn: string, ...items: string[]) => enc([JSON.stringify({ event_id: "0123456789abcdef0123456789abcdef", dsn, sdk: { name: "sentry.javascript.browser", version: "11.26.0" }, trace: { transaction: "/u/jane" } }), ...items].join("\n"));
   const eventItem = (e: object) => `${JSON.stringify({ type: "event" })}\n${JSON.stringify(e)}`;
 
+  it("refuses long or odd DSNs quickly", () => {
+    const start = Date.now();
+    expect(parseDsn(`https://k@example.invalid/1${"/".repeat(250_000)}x`)).toBeNull();
+    expect(parseEnvelope(enc(`${JSON.stringify({ dsn: `https://k@example.invalid/1${"/".repeat(250_000)}x` })}\n{}`), DSN)).toEqual({ ok: false, status: 400 });
+    expect(Date.now() - start).toBeLessThan(100);
+  });
   it("parses DSNs", () => {
     expect(parseDsn(DSN)).toEqual({ host: "o9731.ingest.us.sentry.io", projectId: "4512581983207424", publicKey: "abc123" });
     expect(parseDsn("http://abc@x.io/1")).toBeNull();

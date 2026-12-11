@@ -74,7 +74,7 @@ const BUILD_FILE = /^\/?(?:index\.js|embed\.js|voice-worklet\.js|assets\/[\w.-]{
  */
 export function cleanUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string" || !raw) return undefined;
-  if (raw === "[other]" || raw === "[external]") return raw;
+  if (raw === "[other]" || raw === "[external]" || raw === "[signed-in]") return raw;
   const relative = raw.startsWith("/") && !raw.startsWith("//");
   if (!relative && !/^[a-z][a-z0-9+.-]{0,20}:/i.test(raw)) return "[other]";
   try {
@@ -122,14 +122,14 @@ export function cleanFrameUrl(raw: unknown): string | undefined {
 // Any other message is withheld: messages can quote what someone typed, and no word list can tell
 // letter text apart from error wording. Our own error_groups table (admin/feedback) keeps a
 // scrubbed copy of every message, so nothing is lost for debugging.
-const IDENT = String.raw`[A-Za-z_$][\w$]{0,40}(?:\??\.[A-Za-z_$][\w$]{0,40}){0,4}`;
+const IDENT = String.raw`(?:[A-Za-z_$][\w$]{0,40}|\[name\])(?:\??\.(?:[A-Za-z_$][\w$]{0,40}|\[name\])){0,4}`;
 const TEMPLATES: Array<[RegExp, (m: RegExpExecArray) => string]> = [
-  [new RegExp(String.raw`^Cannot (read|set) propert(?:y|ies) of (undefined|null) \((reading|setting) '(${IDENT})'\)`), (m) => `Cannot ${m[1]} properties of ${m[2]} (${m[3]} '${m[4]}')`],
-  [new RegExp(String.raw`^Cannot read property '(${IDENT})' of (undefined|null)`), (m) => `Cannot read property '${m[1]}' of ${m[2]}`],
-  [new RegExp(String.raw`^(undefined|null) is not an object \(evaluating '(${IDENT})'\)`), (m) => `${m[1]} is not an object (evaluating '${m[2]}')`],
-  [new RegExp(String.raw`^(${IDENT}) is not (a function|defined|iterable|a constructor|an object)\b`), (m) => `${m[1]} is not ${m[2]}`],
-  [new RegExp(String.raw`^(${IDENT}) (is undefined|is null|has no properties)$`), (m) => `${m[1]} ${m[2]}`],
-  [new RegExp(String.raw`^Can't find variable: (${IDENT})$`), (m) => `Can't find variable: ${m[1]}`],
+  [new RegExp(String.raw`^Cannot (read|set) propert(?:y|ies) of (undefined|null) \((reading|setting) '(${IDENT})'\)`), (m) => `Cannot ${m[1]} properties of ${m[2]} (${m[3]} '${codeName(m[4])}')`],
+  [new RegExp(String.raw`^Cannot read property '(${IDENT})' of (undefined|null)`), (m) => `Cannot read property '${codeName(m[1])}' of ${m[2]}`],
+  [new RegExp(String.raw`^(undefined|null) is not an object \(evaluating '(${IDENT})'\)`), (m) => `${m[1]} is not an object (evaluating '${codeName(m[2])}')`],
+  [new RegExp(String.raw`^(${IDENT}) is not (a function|defined|iterable|a constructor|an object)\b`), (m) => `${codeName(m[1])} is not ${m[2]}`],
+  [new RegExp(String.raw`^(${IDENT}) (is undefined|is null|has no properties)$`), (m) => `${codeName(m[1])} ${m[2]}`],
+  [new RegExp(String.raw`^Can't find variable: (${IDENT})$`), (m) => `Can't find variable: ${codeName(m[1])}`],
   [/^Minified React error #(\d{1,4})\b/, (m) => `Minified React error #${m[1]}`],
   [/^Sentry test from \/admin\/feedback \((Worker|browser), ([0-9a-f]{6})\)$/, (m) => m[0]],
 ];
@@ -151,6 +151,11 @@ const FIXED_PREFIXES = [
  * An error message as Sentry may see it: one of the known messages above in
  * its fixed wording, or "[message withheld]". Also used for logentries.
  */
+/** A code name from a message, with any capitalised part (which could be a name someone typed, used as a key) replaced. */
+function codeName(name: string): string {
+  return name.replace(/(^|\.|\?\.)([A-Z][\w$]*)/g, (_, dot: string) => `${dot}[name]`);
+}
+
 export function safeErrorMessage(text: unknown): string {
   if (typeof text !== "string" || !text) return "[message withheld]";
   const t = text.slice(0, 500).trim();
@@ -180,9 +185,14 @@ function compact<T extends Obj>(o: T): T {
 /**
  * One breadcrumb (a step before the error), or null to drop it. Only two kinds
  * are kept: requests that failed (method, cleaned URL and status) and page
- * changes (route templates). Console output, clicks and typing (a button's
+ * changes (route templates), neither showing pages behind sign-in. Console output, clicks and typing (a button's
  * label can hold someone's text) and anything else are dropped.
  */
+// Pages only a signed-in person (or an admin) sees. Steps there would show what someone did in
+// their account, so requests to them are dropped and page changes say only "[signed-in]".
+const SIGNED_IN = /^(?:https?:\/\/[^/]+)?\/(?:account|admin|welcome|campaigns\/new|c\/\[campaign\]\/edit|auth)(?:[/.]|$)/;
+const signedIn = (url: string | undefined) => (url && SIGNED_IN.test(url) ? "[signed-in]" : url);
+
 export function sanitizeBreadcrumb(b: Breadcrumb | unknown): Breadcrumb | null {
   if (!isObj(b)) return null;
   const category = pick(b.category, NAME, 40) ?? "";
@@ -191,12 +201,12 @@ export function sanitizeBreadcrumb(b: Breadcrumb | unknown): Breadcrumb | null {
   if (category === "fetch" || category === "xhr" || category === "http") {
     const url = cleanUrl(data.url);
     const status = int(data.status_code, 999);
-    if ((url && url.endsWith(SENTRY_TUNNEL_PATH)) || (status !== undefined && status < 400)) return null;
+    if ((url && url.endsWith(SENTRY_TUNNEL_PATH)) || (status !== undefined && status < 400) || signedIn(url) !== url) return null;
     out.data = compact({ method: pick(data.method, /^[A-Z]{3,7}$/), url, status_code: status });
     return out;
   }
   if (category === "navigation") {
-    out.data = compact({ from: cleanUrl(data.from), to: cleanUrl(data.to) });
+    out.data = compact({ from: signedIn(cleanUrl(data.from)), to: signedIn(cleanUrl(data.to)) });
     return out;
   }
   return null;

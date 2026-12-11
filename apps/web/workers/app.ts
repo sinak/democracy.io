@@ -73,10 +73,14 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
 
   // Awaited, not handed to waitUntil: withSentry sends its events when this returns.
   async scheduled(controller, env: WorkerEnv) {
-    await Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]).catch((err: Error) => {
+    // allSettled: one failing job mustn't end the handler while the other is still running.
+    const results = await Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
+    for (const r of results) {
+      if (r.status === "fulfilled") continue;
+      const err = (r.reason instanceof Error ? r.reason : new Error(String(r.reason))) as Error;
       Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
-      return recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack });
-    });
+      await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+    }
   },
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);
 

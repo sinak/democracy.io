@@ -19,7 +19,8 @@ import publicSansLatin from "./fonts/public-sans-normal-latin.woff2?url";
 import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
-import { installErrorReporter, reportError } from "~/lib/report-error";
+import { EARLY_ERROR_SCRIPT, installErrorReporter, reportError } from "~/lib/report-error";
+import { startSentry } from "~/lib/diag-client";
 import type { SentryBrowserConfig } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
 import { FeedbackButton } from "~/components/feedback-button";
@@ -57,6 +58,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {/* Old links like /#!/compose: drop the hash before the page hydrates (lib/legacy-urls.ts). */}
         <script dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
+        {/* Holds errors from before our code runs, for lib/report-error.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
         {embed ? (
           <meta name="theme-color" content="#ffffff" />
         ) : (
@@ -87,6 +90,8 @@ function useReporting() {
     // Already listening since report-error.ts loaded (and so is Sentry, lib/diag-client.ts); this is a no-op kept for clarity.
     const stopErrors = installErrorReporter();
     const stopContext = installFeedbackContext();
+    // Sentry's SDK loads once the browser is idle after hydration (or at once on an error).
+    startSentry();
     return () => {
       stopErrors();
       stopContext();

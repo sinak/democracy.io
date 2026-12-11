@@ -2,10 +2,12 @@
 // on, so Sentry sees a Cloudflare address instead of the visitor's and content
 // blockers don't drop them. The DSN is public, so anyone could post here: the
 // envelope is taken apart, only one error event for our own project is kept,
-// it is cleaned again with sanitizeEvent, and a fresh envelope is sent. Nothing
-// from the visitor's request but that event goes along.
+// it is rebuilt field by field with sanitizeEvent, its environment and release
+// are set from our own settings, and a fresh envelope is sent. Nothing from the
+// visitor's request but that event goes along.
 import type { Event } from "@sentry/browser";
 import { sanitizeEvent } from "./error-privacy";
+import type { SentryBrowserConfig } from "./diag-client";
 
 export const MAX_ENVELOPE_BYTES = 256 * 1024;
 const MAX_ITEMS = 10;
@@ -81,6 +83,7 @@ export function parseEnvelope(bytes: Uint8Array, ourDsn: string | undefined): Pa
   } catch {
     return { ok: false, status: 400 };
   }
+  if (!isObj(header)) return { ok: false, status: 400 };
   const theirs = parseDsn(typeof header?.dsn === "string" ? header.dsn : undefined);
   if (!theirs || theirs.host !== ours.host || theirs.projectId !== ours.projectId || theirs.publicKey !== ours.publicKey) return { ok: false, status: 400 };
   let event: Event | null = null;
@@ -95,6 +98,7 @@ export function parseEnvelope(bytes: Uint8Array, ourDsn: string | undefined): Pa
     } catch {
       return { ok: false, status: 400 };
     }
+    if (!isObj(item)) return { ok: false, status: 400 };
     let payload: Uint8Array;
     if (typeof item.length === "number" && Number.isInteger(item.length) && item.length >= 0) {
       payload = bytes.subarray(pos, pos + item.length);
@@ -106,16 +110,37 @@ export function parseEnvelope(bytes: Uint8Array, ourDsn: string | undefined): Pa
     }
     // Only error events. Sessions, client reports, attachments, replays and traces are dropped.
     if (item.type !== "event" || event) continue;
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(decoder.decode(payload)) as Event;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) event = parsed;
+      parsed = JSON.parse(decoder.decode(payload));
     } catch {
       return { ok: false, status: 400 };
     }
+    if (isErrorEvent(parsed)) event = parsed as Event;
   }
   if (!event) return { ok: false, status: 200 };
-  const sdk = header.sdk && typeof header.sdk === "object" ? { name: String(header.sdk.name ?? "").slice(0, 100), version: String(header.sdk.version ?? "").slice(0, 40) } : undefined;
-  return { ok: true, event: sanitizeEvent(event), eventId: typeof header.event_id === "string" ? header.event_id.slice(0, 64) : undefined, sdk };
+  let clean: Event;
+  try {
+    clean = sanitizeEvent(event);
+  } catch {
+    return { ok: false, status: 400 };
+  }
+  if (!clean.exception?.values?.length && !clean.message && !clean.logentry) return { ok: false, status: 400 };
+  const sdk = isObj(header.sdk) ? { name: String(header.sdk.name ?? "").slice(0, 100), version: String(header.sdk.version ?? "").slice(0, 40) } : undefined;
+  const eventId = typeof header.event_id === "string" && /^[0-9a-f]{32}$/i.test(header.event_id) ? header.event_id : clean.event_id;
+  return { ok: true, event: clean, eventId, sdk };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * An error event, not a transaction, replay, feedback or anything else dressed
+ * up with an "event" item header: no payload type, and an exception or message.
+ */
+function isErrorEvent(v: unknown): boolean {
+  if (!isObj(v) || v.type !== undefined) return false;
+  const values = isObj(v.exception) ? v.exception.values : undefined;
+  return (Array.isArray(values) && values.length > 0) || typeof v.message === "string" || isObj(v.logentry);
 }
 
 export interface Forwarded {
@@ -123,12 +148,27 @@ export interface Forwarded {
   headers: Record<string, string>;
 }
 
-/** Cleans an envelope's event and sends a fresh envelope to Sentry; returns what to answer the browser. */
-export async function forwardEnvelope(bytes: Uint8Array, ourDsn: string | undefined, fetchFn: typeof fetch = fetch): Promise<Forwarded> {
+/**
+ * Cleans an envelope's event and sends a fresh envelope to Sentry; returns what
+ * to answer the browser. Environment and release come from our own settings,
+ * so nobody can post events as another release.
+ */
+export async function forwardEnvelope(bytes: Uint8Array, config: SentryBrowserConfig, fetchFn: typeof fetch = fetch): Promise<Forwarded> {
   if (bytes.byteLength > MAX_ENVELOPE_BYTES) return { status: 413, headers: {} };
-  const parsed = parseEnvelope(bytes, ourDsn);
+  const ourDsn = config.dsn;
+  let parsed: Parsed;
+  try {
+    parsed = parseEnvelope(bytes, ourDsn);
+  } catch {
+    // Malformed input is the sender's problem: a 400, never an error report of our own.
+    return { status: 400, headers: {} };
+  }
   if (!parsed.ok) return { status: parsed.status, headers: {} };
   const ours = parseDsn(ourDsn)!;
+  delete parsed.event.environment;
+  delete parsed.event.release;
+  if (config.environment) parsed.event.environment = config.environment;
+  if (config.release) parsed.event.release = config.release;
   const body = [
     JSON.stringify({ event_id: parsed.eventId ?? parsed.event.event_id, sent_at: new Date().toISOString(), dsn: ourDsn, ...(parsed.sdk ? { sdk: parsed.sdk } : {}) }),
     JSON.stringify({ type: "event" }),

@@ -1,8 +1,9 @@
 // Sentry in the browser (docs/feedback-loop.md, "Sentry"). Named "diag" so
 // content blockers that match "sentry" can't block this file, which the main
 // bundle imports. The SDK itself (diag-sdk.ts) is a separate chunk, loaded when
-// the browser is idle, or at once when an error happens first, so it never slows
-// the first paint or hydration; if a blocker stops it, nothing else breaks.
+// the browser is idle after the page has hydrated (startSentry, called from
+// root.tsx), or at once when an error happens first, so it never slows the
+// first paint or hydration; if a blocker stops it, nothing else breaks.
 // Errors reach it through report-error.ts, which starts listening as soon as
 // this code loads; ones from before the SDK arrives are held (up to 5) with the
 // page they happened on. Reports go through our own /api/diag, so Sentry never
@@ -22,7 +23,7 @@ type DiagSdk = typeof import("./diag-sdk");
 let sdk: DiagSdk | null = null;
 let state: "idle" | "waiting" | "loading" | "failed" = "idle";
 let cancelIdle: (() => void) | null = null;
-const early: Array<{ error: unknown; page: string }> = [];
+const early: Array<{ error: unknown; page: string; unhandled: boolean }> = [];
 const MAX_EARLY = 5;
 
 function readConfig(): SentryBrowserConfig | null {
@@ -48,7 +49,7 @@ function load() {
     .then((S) => {
       S.start(config);
       sdk = S;
-      for (const { error, page } of early.splice(0)) S.capture(error, page);
+      for (const { error, page, unhandled } of early.splice(0)) S.capture(error, page, unhandled);
     })
     .catch(() => {
       // Blocked or offline: our own /api/errors report still went out.
@@ -75,11 +76,11 @@ export function startSentry(): void {
 }
 
 /** Sends an error to Sentry, or holds it (up to 5) and loads Sentry now. */
-export function captureInSentry(error: unknown): void {
+export function captureInSentry(error: unknown, { unhandled = false }: { unhandled?: boolean } = {}): void {
   if (typeof window === "undefined" || state === "failed") return;
   const page = routeTemplate(window.location.pathname);
-  if (sdk) return sdk.capture(error, page);
-  if (early.length < MAX_EARLY) early.push({ error, page });
+  if (sdk) return sdk.capture(error, page, unhandled);
+  if (early.length < MAX_EARLY) early.push({ error, page, unhandled });
   load();
 }
 
@@ -87,6 +88,3 @@ export function captureInSentry(error: unknown): void {
 export function clearDiagSteps(): void {
   sdk?.clearSteps();
 }
-
-// As soon as this code runs (before React hydrates), so the earliest errors are kept.
-startSentry();

@@ -207,7 +207,7 @@ export function installFeedbackContext(): () => void {
     const u = sameSite(url);
     const path = u ? routeTemplate(u.pathname) : "";
     // The error and feedback reports themselves would only add noise.
-    const quiet = !u || path === "/api/errors" || path.startsWith("/feedback");
+    const quiet = !u || path === "/api/errors" || path === "/api/diag" || path.startsWith("/feedback");
     return realFetch.call(window, input, init).then(
       (res) => {
         if (!quiet && res.status >= 400) note("request", `${method} ${path} ${res.status}`);

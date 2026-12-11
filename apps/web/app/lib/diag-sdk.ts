@@ -5,6 +5,7 @@
 import {
   init,
   captureException,
+  withScope,
   getCurrentScope,
   getIsolationScope,
   eventFiltersIntegration,
@@ -38,6 +39,8 @@ export function start(config: SentryBrowserConfig): void {
       httpContextIntegration(),
     ],
     ignoreErrors: CLIENT_NOISE,
+    // Reports of dropped events would be more requests to /api/diag, counted against the visitor's limit.
+    sendClientReports: false,
     denyUrls: [/extension:\/\//i, /^(?:chrome|moz-extension|safari-(?:web-)?extension):/i],
     maxBreadcrumbs: 30,
     beforeBreadcrumb: (b) => sanitizeBreadcrumb(b),
@@ -45,9 +48,22 @@ export function start(config: SentryBrowserConfig): void {
   });
 }
 
-/** Reports an error, tagged with the page (as a route template) it happened on. */
-export function capture(error: unknown, page: string): void {
-  captureException(error, { tags: { page } });
+/**
+ * Reports an error, tagged with the page (as a route template) it happened on.
+ * Uncaught ones are marked unhandled, as Sentry's own global handlers would.
+ */
+export function capture(error: unknown, page: string, unhandled = false): void {
+  withScope((scope) => {
+    scope.setTag("page", page);
+    if (unhandled) {
+      scope.addEventProcessor((event) => {
+        const top = event.exception?.values?.at(-1);
+        if (top) top.mechanism = { ...top.mechanism, type: "onerror", handled: false };
+        return event;
+      });
+    }
+    captureException(error);
+  });
 }
 
 export function clearSteps(): void {

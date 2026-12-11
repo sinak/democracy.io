@@ -80,7 +80,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
   if (intent === "sentry-test") {
     // Straight to Sentry, not through our own error_groups, so no triage issue is filed for it.
-    captureException(new Error("Sentry test from /admin/feedback (Worker)"), { tags: { source: "admin-test" } });
+    captureException(new Error(`Sentry test from /admin/feedback (Worker, ${crypto.randomUUID().slice(0, 6)})`), { tags: { source: "admin-test" } });
     return { ok: "Sent a test error from the Worker and one from this browser. They show up in Sentry within a minute.", sentryTest: true };
   }
   return data({ error: "Unknown action." }, { status: 400 });
@@ -107,7 +107,7 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
   const nav = useNavigation();
   const sentryTest = Boolean(actionData && "sentryTest" in actionData && actionData.sentryTest);
   useEffect(() => {
-    if (sentryTest) captureInSentry(new Error("Sentry test from /admin/feedback (browser)"));
+    if (sentryTest) captureInSentry(new Error(`Sentry test from /admin/feedback (browser, ${crypto.randomUUID().slice(0, 6)})`));
   }, [sentryTest, actionData]);
   // Only the item being changed is disabled while it saves.
   const busy = nav.state !== "idle" ? String(nav.formData?.get("id") ?? "") : null;

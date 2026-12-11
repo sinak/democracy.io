@@ -42,8 +42,9 @@ export function sentryOptions(e: SentryEnv): CloudflareOptions {
     // No trace headers on our requests to Smarty, HERE, OpenRouter or GitHub.
     tracePropagationTargets: [],
     maxBreadcrumbs: 30,
-    // Console output can print anything; sanitizeBreadcrumb drops it too.
-    integrations: (defaults) => defaults.filter((i) => i.name !== "Console"),
+    // Console output can print anything; sanitizeBreadcrumb drops it too. No dedupe: one client
+    // serves many requests in an isolate, so it would drop the same error from different visitors.
+    integrations: (defaults) => defaults.filter((i) => i.name !== "Console" && i.name !== "Dedupe"),
     beforeBreadcrumb: (b) => sanitizeBreadcrumb(b),
   };
   if (off(e)) return { ...common, dsn: "", enabled: false, beforeSend: () => null };

@@ -91,6 +91,9 @@ jobs:
 
       - if: steps.gate.outputs.enabled == 'true'
         run: npm run build --workspace apps/web
+        env:
+          # Uploads source maps to Sentry (vite.config.ts). Unset: the build just skips the upload.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       - name: Upload preview version
         id: upload
@@ -225,6 +228,9 @@ jobs:
 
       - if: steps.gate.outputs.enabled == 'true'
         run: npm run build --workspace apps/web
+        env:
+          # Uploads source maps to Sentry (vite.config.ts). Unset: the build just skips the upload.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       - name: Prepare Worker secrets
         if: steps.gate.outputs.enabled == 'true'

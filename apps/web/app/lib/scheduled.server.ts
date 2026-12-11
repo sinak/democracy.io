@@ -1,6 +1,7 @@
 // Cron jobs: hourly cleanup, moderation of pending public letters, tagging
 // messages with specific issues, and
 // the weekly moderation digest (Mondays 14:00 UTC).
+import { captureException } from "@sentry/cloudflare";
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
 import { tagSpecificIssues } from "./issues.server";
 import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
@@ -113,6 +114,7 @@ export async function runTriage(env: CronEnv) {
     try {
       await run();
     } catch (err) {
+      captureException(err, { tags: { source: "cron", step: name } });
       await recordError(env.DB, { source: "cron", name: (err as Error).name, message: `${name}: ${(err as Error).message}`, stack: (err as Error).stack });
     }
   }

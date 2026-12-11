@@ -17,6 +17,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `ADMIN_EMAIL` | Comma-separated emails that can open `/admin/issues` and `/admin/feedback` and receive the weekly digest. Not secret, but kept out of the public repo. |
 | `TRIAGE_GITHUB_TOKEN` | Optional. Fine-grained GitHub token with Issues read/write on the private triage repo only. Feedback, errors and failing forms are filed there. See docs/feedback-loop.md. |
 | `TRIAGE_REPO` | Optional. `owner/name` of the private triage repo. |
+| `SENTRY_AUTH_TOKEN` | Build time only, not a Worker secret. Sentry organization token (scope `org:ci`) that uploads source maps when `apps/web` is built. A GitHub Actions secret for CI, and in the gitignored `apps/web/.dev.vars` for builds on Sina's Mac (`vite.config.ts` reads it from there). Without it, builds skip the upload. See docs/feedback-loop.md, "Sentry". |
 
 ## Variables (wrangler.jsonc)
 
@@ -32,6 +33,9 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `ADDRESS_SUGGEST_MONTHLY_LIMIT` | `100000` | Address suggestion lookups per calendar month (UTC), site-wide. Once reached, the street field is plain text until the 1st. Bounds a traffic spike's HERE bill (about $58 at the default). |
 | `TRANSCRIBE_MONTHLY_SECONDS` | `3600000` | Seconds of voice-note audio per calendar month (UTC), site-wide. Once reached, voice notes pause until the 1st. Whisper costs about $0.0005 a minute, so the default (1,000 hours) bounds the bill at about $31. |
 | `TRANSCRIBE_DEV_URL` | unset | Local dev only: the transcription stand-in in `dev-fixtures/mock-services.mjs` (`http://localhost:8799/transcribe`). Used instead of the `AI` binding when set. |
+| `SENTRY_DSN` | the democracy-io project's DSN | Where errors go in Sentry. Public by design (it's in every page). Remove it to turn Sentry off; errors still reach `error_groups`. |
+| `SENTRY_ENVIRONMENT` | `production` / `staging` | Sentry's environment. PR previews run on the staging Worker, so they report as `staging`. |
+| `SENTRY_DEV` | unset | `npm run dev` never reports to Sentry unless this is `1` (then as `development`). |
 | `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
 | `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
 
@@ -47,4 +51,5 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 
 - `/mcp`: the remote MCP server (no auth). Rate limits: 300 requests per IP per hour; message preparation 20 per IP per hour, 3 per email per hour and 10 per email per day. Every prepared message needs the person's click on an emailed link.
 - `/admin/issues`: review AI-suggested issues. Only `ADMIN_EMAIL` accounts; everyone else gets a 404.
-- `/admin/feedback`: feedback, grouped errors and offices with failing forms (same access rule).
+- `/admin/feedback`: feedback, grouped errors and offices with failing forms (same access rule). Its "Send a test error" button sends one error from the Worker and one from the browser straight to Sentry.
+- `/api/diag`: the browser's Sentry reports, passed on to Sentry without the visitor's IP address. Only envelopes for our own DSN, at most 256 KB, 60 per IP per hour.

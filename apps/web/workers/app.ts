@@ -1,4 +1,5 @@
 import { createRequestHandler } from "react-router";
+import * as Sentry from "@sentry/cloudflare";
 import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.server";
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
@@ -6,13 +7,14 @@ import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
 import { frameHeaders } from "../app/lib/embed";
 import { legacyRedirect, legacyRedirectHeaders } from "../app/lib/legacy-urls";
+import { sentryOptions, type SentryEnv } from "../app/lib/sentry.server";
 
 const requestHandler = createRequestHandler(
   () => import("virtual:react-router/server-build"),
   import.meta.env.MODE,
 );
 
-type WorkerEnv = Env & { RELAY_URL?: string; RELAY_SECRET?: string };
+type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -21,7 +23,18 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
 };
 
-export default {
+// Trace headers a caller sends would otherwise be copied into our Sentry events.
+const TRACE_HEADERS = ["sentry-trace", "baggage", "traceparent", "tracestate"];
+function withoutTraceHeaders<R extends Request>(request: R): R {
+  if (!TRACE_HEADERS.some((h) => request.headers.has(h))) return request;
+  const headers = new Headers(request.headers);
+  for (const h of TRACE_HEADERS) headers.delete(h);
+  // The copy keeps the request's cf properties (country, colo) for the app.
+  return new Request(request, { headers, cf: (request as { cf?: IncomingRequestCfProperties }).cf } as RequestInit) as R;
+}
+
+// withSentry reports errors from every handler below to Sentry when SENTRY_DSN is set (lib/sentry.server.ts).
+const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
   async fetch(request) {
     // Old democracy.io URLs (http, www, /privacy-policy, /%23!/…) move to where they live now.
     const moved = legacyRedirect(new URL(request.url), request.method);
@@ -51,17 +64,27 @@ export default {
         if (r === "retry") msg.retry({ delaySeconds: Math.min(60 * 2 ** msg.attempts, 3600) });
         else msg.ack();
       } catch (err) {
+        Sentry.captureException(err, { tags: { source: "queue" } });
         await recordError(env.DB, { source: "queue", name: (err as Error).name, message: (err as Error).message ?? String(err), stack: (err as Error).stack });
         msg.retry({ delaySeconds: 300 });
       }
     }
   },
 
-  async scheduled(controller, env: WorkerEnv, ctx) {
-    ctx.waitUntil(
-      Promise.all([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]).catch((err: Error) =>
-        recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }),
-      ),
-    );
+  // Awaited, not handed to waitUntil: withSentry sends its events when this returns.
+  async scheduled(controller, env: WorkerEnv) {
+    // allSettled: one failing job mustn't end the handler while the other is still running.
+    const results = await Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
+    for (const r of results) {
+      if (r.status === "fulfilled") continue;
+      const err = (r.reason instanceof Error ? r.reason : new Error(String(r.reason))) as Error;
+      Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
+      await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+    }
   },
+} satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);
+
+export default {
+  ...handler,
+  fetch: (request, env, ctx) => (handler.fetch as ExportedHandlerFetchHandler<WorkerEnv>)(withoutTraceHeaders(request), env, ctx),
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>;

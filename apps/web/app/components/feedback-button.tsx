@@ -11,6 +11,7 @@
 // The panel is a native modal <dialog>: the page behind it is inert, Escape
 // closes it, and focus returns to where it was. On phones it's a bottom sheet
 // that stays above the on-screen keyboard.
+import { clearDiagSteps } from "~/lib/diag-client";
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation, useRouteLoaderData } from "react-router";
 import { buttonPrimary } from "~/components/site";
@@ -108,6 +109,7 @@ export function FeedbackButton() {
       setDone(null);
       setServerErrors(null);
       resetFeedbackContext();
+      clearDiagSteps();
     }
     wasSignedIn.current = signedIn;
   }, [signedIn]);

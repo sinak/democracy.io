@@ -87,6 +87,9 @@ jobs:
         run: npx wrangler d1 migrations apply DB --remote
 
       - run: npm run build --workspace apps/web
+        env:
+          # Uploads source maps to Sentry (vite.config.ts). Unset: the build just skips the upload.
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       - name: Prepare Worker secrets
         working-directory: apps/web

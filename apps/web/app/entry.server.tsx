@@ -1,12 +1,15 @@
 // React Router's default Workers entry, plus handleError so loader, action and
-// render errors are recorded (personal details stripped) for triage.
+// render errors are recorded (personal details stripped) for triage, and sent
+// to Sentry (cleaned by lib/error-privacy.ts) when it's on.
 import type { EntryContext, HandleErrorFunction, RouterContextProvider } from "react-router";
 import { ServerRouter } from "react-router";
 import { isbot } from "isbot";
 import { renderToReadableStream } from "react-dom/server";
 import { waitUntil } from "cloudflare:workers";
+import { captureException } from "@sentry/cloudflare";
 import { env } from "~/lib/config.server";
 import { isNoise, recordError, scrub } from "~/lib/feedback.server";
+import { routeTemplate } from "~/lib/route-template";
 
 export const streamTimeout = 5_000;
 
@@ -15,6 +18,8 @@ export const handleError: HandleErrorFunction = (error, { request }) => {
   const e = error instanceof Error ? error : new Error(String(error));
   // Logs never get the raw error: it can quote what someone typed.
   console.error(scrub(`${e.name}: ${e.message}`).slice(0, 500));
+  // The original error: Sentry reads its stack and cause. No-op when Sentry is off.
+  captureException(error, { tags: { source: "server", route: routeTemplate(new URL(request.url).pathname) } });
   waitUntil(
     recordError(env.DB, {
       source: "server",
@@ -45,7 +50,11 @@ export default async function handleRequest(
     signal: AbortSignal.timeout(streamTimeout + 1000),
     onError(error: unknown) {
       responseStatusCode = 500;
-      if (shellRendered) console.error(scrub(String((error as Error)?.message ?? error)).slice(0, 500));
+      if (shellRendered) {
+        console.error(scrub(String((error as Error)?.message ?? error)).slice(0, 500));
+        // Errors while streaming after the shell never reach handleError.
+        if (!request.signal.aborted && !isNoise(error)) captureException(error, { tags: { source: "server-stream", route: routeTemplate(new URL(request.url).pathname) } });
+      }
     },
   });
   shellRendered = true;

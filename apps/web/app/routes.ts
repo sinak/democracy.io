@@ -40,6 +40,7 @@ export default [
   route("feedback", "routes/feedback.tsx"),
   route("api/feedback", "routes/api.feedback.ts"),
   route("api/errors", "routes/api.errors.ts"),
+  route("api/diag", "routes/api.diag.ts"),
   route("terms", "routes/terms.tsx"),
   // SEO pages
   route("legislators", "routes/legislators-index.tsx"),

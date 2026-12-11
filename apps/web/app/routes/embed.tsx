@@ -5,6 +5,7 @@ import { ErrorList, Steps, buttonOutline, buttonPrimary, inputClass, labelClass 
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env } from "~/lib/config.server";
+import { pagePath } from "~/lib/auth.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -35,7 +36,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   // A bare /embed link still gets the embedded layout (and may be framed).
   if (!readEmbed(url.searchParams)) {
     url.searchParams.set("embed", "1");
-    throw redirect(`/embed${url.search}`);
+    // pagePath: on a client-side navigation url is the data URL, whose ?_routes= mustn't carry over.
+    throw redirect(pagePath(`/embed${url.search}`));
   }
   const param = (k: string) => {
     const v = url.searchParams.get(k);

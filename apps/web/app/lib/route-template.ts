@@ -27,7 +27,8 @@ export function routeTemplate(path: string): string {
   // React Router matches routes in any case; data requests add ".data".
   const data = p.endsWith(".data") ? ".data" : "";
   if (data) p = p.slice(0, -5) || "/";
-  if (p === "/_root") return `/${data}`;
+  // The home page's data URL: /_.data (React Router 8), /_root.data (older).
+  if (p === "/_root" || p === "/_") return `/${data}`;
   const lower = p.toLowerCase();
   if (PUBLIC.test(p) || PUBLIC.test(lower)) return (PUBLIC.test(p) ? p : lower) + data;
   for (const [re, to] of DYNAMIC) if (re.test(lower)) return to + data;

@@ -40,6 +40,8 @@ const details = {
 describe("routeTemplate", () => {
   it("hides handles, campaign slugs, tokens and query strings", () => {
     expect(routeTemplate("/u/jane-doe")).toBe("/u/[handle]");
+    expect(routeTemplate("/_.data")).toBe("/.data");
+    expect(routeTemplate("/_root.data")).toBe("/.data");
     expect(routeTemplate("/c/save-the-bees/edit?x=1")).toBe("/c/[campaign]/edit");
     expect(routeTemplate("/U/Jane-Doe")).toBe("/u/[handle]");
     expect(routeTemplate("//c//my-draft/")).toBe("/c/[campaign]");

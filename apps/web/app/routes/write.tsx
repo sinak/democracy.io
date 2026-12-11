@@ -27,6 +27,7 @@ import { hit } from "~/lib/rate-limit.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { honorific } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
+import { legislatorPath } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 
 export function meta() {
@@ -44,8 +45,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const address = await readAddress(token);
   if (!address) {
     if (embed) throw redirect(embedStartHref(embed, start));
-    const c = url.searchParams.get("c");
-    throw redirect(c ? `/c/${encodeURIComponent(c)}#join` : "/");
+    throw redirect(await siteStartHref(start));
   }
 
   const joined = await loadCampaign(url.searchParams.get("c"));
@@ -118,6 +118,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       : null,
     mode: url.searchParams.get("mode") === "own" ? "own" : "as-written",
     start,
+    // Where "Change address" and "Back" go outside an embed.
+    startHref: await siteStartHref(start),
   };
 }
 
@@ -262,7 +264,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const d = loaderData;
   const embed = useEmbed();
   // "Change address" and "Back" return to where the person started (campaign, legislator or topic page), not the home page.
-  const startHref = embed ? embedStartHref(embed, d.start) : siteStartHref(d.campaign?.slug ?? null, d.start);
+  const startHref = embed ? embedStartHref(embed, d.start) : d.startHref;
   // In an embed the error box can be screens above the Send button, and only the host page can scroll.
   const errorsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -815,17 +817,22 @@ function Check({ name, children, defaultChecked }: { name: string; children: Rea
 }
 
 const START_SLUG = /^[\w-]{1,80}$/;
-/** Where "Change address" and "Back" go outside an embed: the address form the person filled in. */
-function siteStartHref(campaignSlug: string | null, start: { c: string | null; to: string | null; topic: string | null }): string {
-  if (campaignSlug) return `/c/${campaignSlug}#join`;
-  if (start.to && START_SLUG.test(start.to)) return `/l/${start.to}#write-h`;
+/**
+ * Where "Change address" and "Back" go outside an embed: the address form the person filled in.
+ * Links straight to the legislator's page (not /l/:id, whose redirect would drop the #write-h anchor).
+ */
+async function siteStartHref(start: { c: string | null; to: string | null; topic: string | null }): Promise<string> {
+  if (start.c && START_SLUG.test(start.c)) return `/c/${start.c}#join`;
+  if (start.to && START_SLUG.test(start.to)) {
+    const l = (await getLegislatorData()).index.byBioguideId(start.to.toUpperCase());
+    if (l) return `${legislatorPath(l)}#write-h`;
+  }
   if (start.topic && START_SLUG.test(start.topic)) return `/?topic=${start.topic}#start`;
   return "/#start";
 }
 
 /** The greeting we add, named for the offices actually ticked, so the person doesn't write their own. */
 function greetingHelp(offices: { greeting: string }[]): string {
-  if (offices.length === 1) return `We start it with "${offices[0].greeting}", so begin with what you want to say.`;
-  if (offices.length > 1) return `We add a greeting for each office, like "${offices[0].greeting}", so begin with what you want to say.`;
-  return "We add a greeting for each office, so begin with what you want to say.";
+  if (offices.length === 1) return `Start with your message. We'll add "${offices[0].greeting}" for you.`;
+  return "Start with your message. We'll add each office's greeting for you.";
 }

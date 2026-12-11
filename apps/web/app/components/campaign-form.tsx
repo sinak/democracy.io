@@ -88,7 +88,7 @@ export function CampaignForm({
           <label className="flex flex-[1_1_240px] flex-col gap-1.5 text-[15px] font-semibold">
             Who it goes to
             <select name="recipients" value={recipients} onChange={(e) => setRecipients(e.target.value as CampaignFormValues["recipients"])} className={inputClass}>
-              <option value="all">Their representative and both senators</option>
+              <option value="all">Each supporter's representative and both senators</option>
               <option value="senate">Senators only</option>
               <option value="house">House representative only</option>
             </select>
@@ -208,6 +208,6 @@ function Check({ name, children, defaultChecked }: { name: string; children: Rea
 
 function greetingHint(recipients: CampaignFormValues["recipients"]): string {
   if (recipients === "senate") return 'We add "Dear Senator …," for each office.';
-  if (recipients === "house") return 'We add "Dear Representative …," for each office.';
-  return 'We add a greeting for each office, like "Dear Senator …," or "Dear Representative …,".';
+  if (recipients === "house") return "We add a greeting with the House member's title and last name.";
+  return "We add a greeting with each office's title and last name.";
 }

@@ -145,7 +145,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </div>
         )}
         <div>
-          <h1 className={`font-display leading-tight font-bold ${embed?.compact ? "text-[24px]" : "text-[clamp(2rem,5vw,2.75rem)]"}`}>
+          <h1 className={`font-display leading-tight font-bold text-balance ${embed?.compact ? "text-[24px]" : "text-[clamp(2rem,5vw,2.75rem)]"}`}>
             {allDone
               ? delivered === 0
                 ? "Your message didn't go through."
@@ -159,7 +159,11 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
               ? delivered === 0
                 ? "Some offices' forms are temporarily broken. You can use their official contact form instead."
                 : failed.length > 0
-                  ? `${failed.length === 1 ? "One office's form" : `${failed.length} offices' forms`} didn't accept it. You can reach ${failed.length === 1 ? "that office" : "them"} through the official links below. Thank you for speaking up.`
+                  ? `${failed.length === 1 ? "One office's form" : `${failed.length} offices' forms`} didn't accept it. ${
+                      failed.some((id) => loaderData.offices[id]?.contactUrl || loaderData.offices[id]?.phone)
+                        ? `You can still reach ${failed.length === 1 ? "that office" : "them"} directly: see below.`
+                        : "See each office's status below."
+                    } Thank you for speaking up.`
                   : "Offices log every constituent message by topic. Thank you for speaking up."
               : captchas.length === 1
                 ? "One office asks you to prove you're a person before it accepts your message."

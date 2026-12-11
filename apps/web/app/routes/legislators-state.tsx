@@ -1,5 +1,5 @@
 import { data, Link, redirect } from "react-router";
-import { legislatorPath, stateByCode, stateBySlug, type Legislator } from "@dio/core";
+import { legislatorPath, slugify, stateByCode, stateBySlug, type Legislator } from "@dio/core";
 import { LegislatorPhoto } from "~/components/legislator-photo";
 import type { Route } from "./+types/legislators-state";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
@@ -7,13 +7,11 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { displayName, honorific, seatLabel } from "~/lib/legislator-page";
 
 export async function loader({ params }: Route.LoaderArgs) {
-  const state = stateBySlug(params.state);
-  if (!state) {
-    // /legislators/IA or /legislators/New-York: send people to the real page.
-    const other = params.state.length === 2 ? stateByCode(params.state) : stateBySlug(params.state.replace(/[\s_]+|%20/g, "-"));
-    if (other) throw redirect(`/legislators/${other.slug}`, 301);
-    throw data(null, { status: 404 });
-  }
+  const raw = params.state;
+  // /legislators/IA, /legislators/New-York or /legislators/new york: send people to the real page.
+  const state = raw.length === 2 ? stateByCode(raw) : stateBySlug(slugify(raw));
+  if (!state) throw data(null, { status: 404 });
+  if (raw !== state.slug) throw redirect(`/legislators/${state.slug}`, 301);
   const { index } = await getLegislatorData();
   const members = index.inState(state.code);
   const senators = members.filter((m) => m.chamber === "senate").sort((a, b) => a.lastName.localeCompare(b.lastName));

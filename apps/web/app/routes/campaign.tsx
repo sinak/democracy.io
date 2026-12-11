@@ -1,4 +1,5 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { campaignStatusLabel } from "~/lib/campaign-status";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
@@ -311,9 +312,9 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
     <div className="flex flex-col gap-3 rounded-xl border border-line bg-sand p-4 text-[15px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
-          You organize this campaign · <strong>{d.c.status}</strong>
+          You organize this campaign · <strong>{campaignStatusLabel(d.c.status)}</strong>
           {d.c.status === "published" && d.c.moderation === "pending" && " · content review pending"}
-          {d.c.moderation === "limited" && " · live, but kept out of Trending"}
+          {d.c.status === "published" && d.c.moderation === "limited" && " · live, but kept out of Trending"}
         </span>
         <span className="flex flex-wrap gap-2">
           {d.joinable && !d.justPublished && <a href="#embed" className={buttonOutline}>Embed on your site</a>}

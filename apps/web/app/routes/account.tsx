@@ -1,4 +1,7 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { messageHistory } from "~/lib/account.server";
+import { HANDLE_INPUT } from "~/lib/constants";
+import { campaignStatusLabel } from "~/lib/campaign-status";
 import type { Route } from "./+types/account";
 import { ErrorList, Page, buttonDark, buttonOutline, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
@@ -19,13 +22,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>(),
     env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
     env.DB.prepare("SELECT id, text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ id: string; text: string }>(),
-    env.DB.prepare(
-      `SELECT batch_id, max(submitted_at) AS at, subject, group_concat(recipient_name, ', ') AS recipients,
-              max(is_public) AS is_public, min(delivery_status) AS status
-       FROM message_submissions WHERE user_id = ? GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
-    )
-      .bind(user.id)
-      .all<{ batch_id: string; at: string; subject: string; recipients: string; is_public: number; status: string }>(),
+    messageHistory(env.DB, user.id),
     env.DB.prepare("SELECT slug, title, status, moderation_status FROM campaigns WHERE organizer_user_id = ? ORDER BY created_at DESC").bind(user.id).all<{
       slug: string; title: string; status: CampaignRow["status"]; moderation_status: CampaignRow["moderation_status"];
     }>(),
@@ -166,7 +163,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 <li key={c.slug} className="flex flex-wrap items-center justify-between gap-2 p-4">
                   <Link to={`/c/${c.slug}`} className="font-semibold">{c.title}</Link>
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-                    {c.status}
+                    {campaignStatusLabel(c.status)}
                     {c.moderation_status === "blocked" ? " · blocked" : ""}
                     {c.embeddable && (
                       <Link to={`/c/${c.slug}#embed`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Embed on your site: ${c.title}`}>
@@ -244,10 +241,10 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             </fieldset>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
               <label className={labelClass}>
-                Profile address
+                <span>Profile address <span className="font-normal text-muted">(letters, numbers or dashes)</span></span>
                 <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                   democracy.io/u/
-                  <input name="handle" defaultValue={d.profile.handle ?? ""} pattern="[a-z0-9-]{3,30}" className={inputClass} />
+                  <input name="handle" defaultValue={d.profile.handle ?? ""} {...HANDLE_INPUT} className={inputClass} />
                 </span>
               </label>
               <label className={labelClass}>Display name<input name="displayName" maxLength={60} defaultValue={d.profile.display_name ?? ""} className={inputClass} /></label>
@@ -286,7 +283,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             <Form method="post" className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-[15px] text-body">
-                This deletes your account, saved details, facts and profile, and archives your campaigns. Messages already delivered to Congress
+                This deletes your account, saved details, facts and profile, and ends your campaigns. Messages already delivered to Congress
                 can't be recalled; we keep them only as anonymous records with your name on them removed from public view.
               </p>
               {flash("delete")}

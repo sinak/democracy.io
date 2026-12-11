@@ -28,3 +28,12 @@ export function normalizeZip(raw: string): string | null {
   const m = /^(\d{5})(?:-?(\d{4}))?$/.exec(raw.trim());
   return m ? (m[2] ? `${m[1]}-${m[2]}` : m[1]) : null;
 }
+
+/** Props for a profile-handle input. The server lowercases, so capitals (phones capitalize the first letter) are fine here. */
+export const HANDLE_INPUT = {
+  pattern: "[A-Za-z0-9\\-]{3,30}",
+  maxLength: 30,
+  autoCapitalize: "none",
+  spellCheck: false,
+  title: "3 to 30 letters, numbers or dashes",
+} as const;

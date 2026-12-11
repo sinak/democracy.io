@@ -1,4 +1,5 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { campaignStatusLabel } from "~/lib/campaign-status";
 import type { Route } from "./+types/campaign-edit";
 import { Page, buttonOutline } from "~/components/site";
 import { CampaignForm } from "~/components/campaign-form";
@@ -83,7 +84,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           <div>
             <h1 className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">Edit campaign</h1>
             <p className="mt-2 text-[15px] text-muted">
-              Status: {d.status} · <Link to={`/c/${d.slug}`}>View page</Link>
+              Status: {campaignStatusLabel(d.status)} · <Link to={`/c/${d.slug}`}>View page</Link>
               {d.embeddable && (
                 <>
                   {" · "}

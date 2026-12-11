@@ -88,7 +88,7 @@ export function CampaignForm({
           <label className="flex flex-[1_1_240px] flex-col gap-1.5 text-[15px] font-semibold">
             Who it goes to
             <select name="recipients" value={recipients} onChange={(e) => setRecipients(e.target.value as CampaignFormValues["recipients"])} className={inputClass}>
-              <option value="all">Each supporter's representative and both senators</option>
+              <option value="all">Representative and both senators</option>
               <option value="senate">Senators only</option>
               <option value="house">House representative only</option>
             </select>

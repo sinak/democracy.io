@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { data, Form, Link, redirect, useFetcher, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useFetcher, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/write";
 import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { WritingHelp, type MessageNote } from "~/components/writing-help";
@@ -121,6 +121,12 @@ export async function loader({ request }: Route.LoaderArgs) {
     // Where "Change address" and "Back" go outside an embed.
     startHref: await siteStartHref(start),
   };
+}
+
+/** The writing-help and topic calls are fetchers to /api/*: reloading /write after each one would re-ask the relay for nothing. */
+export function shouldRevalidate({ formAction, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  if (formAction?.startsWith("/api/")) return false;
+  return defaultShouldRevalidate;
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -275,6 +281,19 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
+  // The boxes are uncontrolled so a tick or untick made before the page finished loading (slow phones)
+  // isn't silently undone by hydration. Read what the boxes say once React takes over, and again
+  // whenever the set of offices that can be ticked changes (boxes mount ticked by default).
+  const recipientsRef = useRef<HTMLFieldSetElement>(null);
+  const officesKey = d.offices.map((o) => `${o.bioguideId}:${o.supported ? 1 : 0}`).join(",");
+  useEffect(() => {
+    const boxes = recipientsRef.current?.querySelectorAll<HTMLInputElement>('input[name="to"]') ?? [];
+    const next: Record<string, boolean> = {};
+    boxes.forEach((b) => (next[b.value] = b.checked));
+    setChecked(next);
+  }, [officesKey]);
+  /** Ticked, and the office can take the message: the same rule the form's checkboxes send by. */
+  const isOn = (o: { bioguideId: string; supported: boolean }) => o.supported && Boolean(checked[o.bioguideId]);
   // What the person typed. In "Send as written" mode the campaign's own text is shown (and sent) instead.
   const [customSubject, setSubject] = useState(d.campaign?.subject ?? d.topicName ?? "");
   const [customMessage, setMessage] = useState(d.campaign?.letter ?? "");
@@ -355,7 +374,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const [suggested, setSuggested] = useState<Record<string, boolean>>({});
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const count = Object.values(checked).filter(Boolean).length;
+  const count = d.offices.filter(isOn).length;
   const editable = !d.campaign || mode === "own";
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
@@ -366,7 +385,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   // Each office has its own limit, and we add a greeting ("Dear Senator …,") to the text.
   const maxLength = Math.min(
     MAX_MESSAGE,
-    ...d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.maxLength - o.greetingLength),
+    ...d.offices.filter(isOn).map((o) => o.maxLength - o.greetingLength),
   );
   const over = message.length > maxLength;
 
@@ -403,7 +422,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topicFetcher.data]);
 
-  const recipientsForHelp = useMemo(() => d.offices.filter((o) => checked[o.bioguideId]).map((o) => o.honorific), [d.offices, checked]);
+  const recipientsForHelp = useMemo(() => d.offices.filter(isOn).map((o) => o.honorific), [d.offices, checked]);
 
   const content = (
       <div className={embed ? "" : "min-h-full bg-sand"}>
@@ -502,7 +521,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </p>
               )}
 
-              <fieldset className="flex flex-col gap-2.5">
+              <fieldset ref={recipientsRef} className="flex flex-col gap-2.5">
                 <legend className="mb-2 text-[15px] font-semibold text-ink">Recipients</legend>
                 <div className="flex flex-col divide-y divide-line overflow-hidden rounded-[6px] border border-line">
                   {d.offices.map((o) =>
@@ -515,7 +534,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                           type="checkbox"
                           name="to"
                           value={o.bioguideId}
-                          checked={checked[o.bioguideId]}
+                          defaultChecked={o.checked}
                           onChange={(e) => setChecked((c) => ({ ...c, [o.bioguideId]: e.target.checked }))}
                           className="size-4 accent-link"
                         />
@@ -578,7 +597,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   Message
                 </label>
                 <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
-                  {greetingHelp(d.offices.filter((o) => checked[o.bioguideId]))}
+                  {greetingHelp(d.offices.filter(isOn))}
                   {editable && (
                     <>
                       {" "}
@@ -646,7 +665,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </span>
               </div>
 
-              {d.offices.some((o) => o.topics.length && checked[o.bioguideId]) && (
+              {d.offices.some((o) => o.topics.length && isOn(o)) && (
                 <details className="capitol-faq group rounded-[6px] border border-line bg-paper-2 px-4 py-2.5">
                   <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 text-[15px] font-semibold text-ink">
                     <span>
@@ -667,7 +686,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   </p>
                   <div className="mt-3 flex flex-col gap-3">
                     {d.offices
-                      .filter((o) => checked[o.bioguideId])
+                      .filter(isOn)
                       .map((o) => (
                         <TopicPicker
                           key={o.bioguideId}

@@ -357,13 +357,15 @@ function FindYourWords({
     const next = fromDraft ? applyEdits(r.draft, r.edits).text : combine(applyEdits(r.draft.trim(), r.edits).text);
     // A short note gets a fuller version too (not on a campaign: there the story sits above a full letter).
     let fuller: string | null = null;
-    const wantFuller = Boolean(r.thin && !r.aiOff && !r.error && !campaignLetter);
+    // Not when there's already a message to add to: a full letter can't sit after another one.
+    const wantFuller = Boolean(r.thin && !r.aiOff && !r.error && !campaignLetter && !keep);
     if (wantFuller) {
       const f = await post<{ fuller: string | null }>({
         step: "fuller",
         ...body,
-        // Built on the tidied message; the server also reads the city and state from the address token.
-        draft: next.trim(),
+        // Built on their own words as they gave them, not on our edits; the server also reads the
+        // city and state from the address token.
+        draft: r.draft.trim(),
         recipients,
         maxLength,
         address: addressToken ?? null,

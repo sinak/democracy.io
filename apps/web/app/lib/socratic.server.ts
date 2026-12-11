@@ -160,7 +160,14 @@ const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|
 const IDENTITY =
   "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|driver|taxpayer|voter|union member|member";
 const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[a-z-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
-const FAMILY = /\bmy\s+(son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage)\b/gi;
+const FAMILY_WORDS =
+  "son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage|town|neighborhood";
+// "my son", "my young son", "our kids", and the writer's own "I have two kids".
+const FAMILY = new RegExp(`\\b(?:my|our)\\s+(?:[a-z-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
+const HAVE_FAMILY = new RegExp(`\\b(?:i|we)\\s+(?:have|had|own|rent)\\s+(?:an?\\s+|[a-z-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
+// Words that name the same relation.
+const SAME: Record<string, string> = { children: "kid", child: "kid", kids: "kid", kid: "kid", mom: "mother", dad: "father", grandkids: "grandchildren" };
+const relation = (w: string) => SAME[w] ?? w.replace(/s$/, "");
 const matchWords = (re: RegExp, text: string) => [...text.matchAll(re)].flatMap((m) => m.slice(1).filter(Boolean)).map((w) => w.toLowerCase());
 // The whole word, or its plural: "nurses" doesn't vouch for "nursery", nor "home" for "homeless".
 const hasWord = (w: string, text: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:e?s)?\\b`, "i").test(text);
@@ -172,15 +179,44 @@ const singular = (w: string) => w.replace(/(?:e?s)$/, "");
  */
 function numberOutOfContext(text: string, draft: string, sources: string): string | null {
   const draftNumbers = new Set(numbersIn(draft));
-  const around = (t: string) =>
-    [...t.matchAll(/(\S+)?\s?(\$?\d+(?:,\d{3})*(?:\.\d+)?%?)\s?([A-Za-z]+)?/g)].map((m) => ({ n: m[2].replace(/,/g, ""), before: (m[1] ?? "").toLowerCase(), after: (m[3] ?? "").toLowerCase() }));
-  const known = around(sources);
-  for (const x of around(text)) {
-    if (draftNumbers.has(x.n.replace(/%$/, "")) || draftNumbers.has(x.n)) continue;
-    const ok = known.some((k) => k.n === x.n && ((k.before && k.before === x.before) || (k.after && k.after === x.after)));
-    if (!ok) return x.n;
+  const known = new Set(numberContexts(sources).flatMap((x) => x.context.map((c) => `${x.n}|${c}`)));
+  for (const x of numberContexts(text)) {
+    if (draftNumbers.has(x.n) || draftNumbers.has(x.n.replace(/%$/, ""))) continue;
+    // A year is a date, not a statistic.
+    if (/^(19|20)\d\d$/.test(x.n)) continue;
+    if (!x.context.some((c) => known.has(`${x.n}|${c}`))) return x.n;
   }
   return null;
+}
+
+// Words that say nothing about what a number counts.
+const STOP = new Set(
+  "a an the to in of for by on at as with from about up down than over under nearly around some and or is are was were be been being would will could has have had our we my your their its this that these those it they there more less only just".split(" "),
+);
+const NUMBER_TOKEN = /^\$?\d[\d,]*(?:\.\d+)?%?$/;
+/** Each number (digits or "two".."hundred") with the nearest real word on each side, punctuation stripped. */
+function numberContexts(text: string): Array<{ n: string; context: string[] }> {
+  const tokens = text
+    .split(/\s+/)
+    .map((t) => t.toLowerCase().replace(/^[(\[{"'“‘]+|[)\]}"'”’.,;:!?]+$/g, ""))
+    .filter(Boolean);
+  const out: Array<{ n: string; context: string[] }> = [];
+  tokens.forEach((t, i) => {
+    let n: string | null = NUMBER_TOKEN.test(t) ? t.replace(/[$,]/g, "") : t in NUMBER_WORDS ? NUMBER_WORDS[t] : null;
+    if (!n) return;
+    if (tokens[i + 1] === "percent") n = n.replace(/%?$/, "%");
+    const near = (step: number) => {
+      for (let j = i + step, k = 0; j >= 0 && j < tokens.length && k < 3; j += step, k++) {
+        if (tokens[j] === "percent") continue;
+        if (!STOP.has(tokens[j])) return tokens[j];
+      }
+      return null;
+    };
+    const before = near(-1);
+    const after = near(1);
+    out.push({ n, context: [...(before ? [`<${before}`] : []), ...(after ? [`>${after}`] : [])] });
+  });
+  return out;
 }
 
 /**
@@ -206,10 +242,13 @@ export function fullerProblem(draft: string, text: string, maxLength: number, so
   if (misused) return `number ${misused} out of context`;
   const newQuantity = matchWords(QUANTITY_WORDS, text).find((w) => !hasWord(w, known));
   if (newQuantity) return `quantity "${newQuantity}"`;
-  // "As a nurse" or "my kids" only when the writer said so about themselves ("I'm a nurse", "my kid"):
-  // "I support nurses" vouches for nothing.
-  const claimed = new Set([...matchWords(SELF_CLAIM, draft), ...matchWords(FAMILY, draft)].map(singular));
-  const claim = [...matchWords(SELF_CLAIM, text), ...matchWords(FAMILY, text)].find((w) => !claimed.has(singular(w)));
+  // "As a nurse" or "my kids" only when the writer said so about themselves ("I'm a nurse", "I have
+  // two kids"), in the note or their answers: "I support nurses" or "my doctor says" vouch for nothing.
+  const own = [draft, ...sources].join("\n");
+  const identities = new Set(matchWords(SELF_CLAIM, own).map(singular));
+  const relations = new Set([...matchWords(FAMILY, own), ...matchWords(HAVE_FAMILY, own)].map(relation));
+  const claim =
+    matchWords(SELF_CLAIM, text).find((w) => !identities.has(singular(w))) ?? matchWords(FAMILY, text).find((w) => !relations.has(relation(w)));
   if (claim) return `personal detail "${claim}"`;
   return null;
 }
@@ -231,12 +270,13 @@ export function validFuller(draft: string, fuller: unknown, maxLength: number, s
 
 /** Shortest limit (characters) worth writing a fuller version for. */
 const MIN_FULLER_LIMIT = 600;
-const fullerMaxWords = (limit: number) => Math.min(230, Math.floor(limit / 7));
+const fullerMaxWords = (limit: number) => Math.min(230, Math.floor(limit / 7.5));
 
 /** A fuller version is offered for a short note, when the office's limit leaves room for one. */
 export function canOfferFuller(draft: string, maxLength: number): boolean {
   const limit = Math.min(maxLength, 2000);
-  return isThin(draft) && limit >= MIN_FULLER_LIMIT && fullerMaxWords(limit) >= wordCount(draft) + 25;
+  // Room for real background on top of everything they said.
+  return isThin(draft) && limit >= MIN_FULLER_LIMIT && fullerMaxWords(limit) >= wordCount(draft) + 50;
 }
 
 /**
@@ -268,7 +308,7 @@ export async function fullerDraft(
   // Always comfortably longer than the note (fullerProblem wants 15 more words), within the office's room.
   const minWords = Math.min(maxWords - 10, Math.max(wordCount(input.draft) + 25, Math.min(150, maxWords - 30)));
   // A tight office limit gets a compact letter.
-  const compact = maxWords < 165;
+  const compact = maxWords < 165 || maxWords - wordCount(input.draft) < 75;
   const system = [
     "A constituent wrote a short note to their members of Congress and asked for help turning it into a complete, substantial letter.",
     "Write that letter in the first person, in their voice: plain, warm and direct, like a thoughtful neighbor, never stiff or flowery.",
@@ -309,22 +349,28 @@ export async function fullerDraft(
     ...(input.news ? { news: input.news.summary } : {}),
   };
   const sources = [...answers.flatMap((a) => [a.question, a.answer]), input.news?.summary ?? ""];
-  const attempt = async (extra: string, more: Record<string, unknown>): Promise<string | null> => {
+  const attempt = async (extra: string, more: Record<string, unknown>): Promise<{ text: string; problem: string | null }> => {
     const out = await chatJson<{ message?: unknown }>(llm, system + extra, { ...user, ...more }, { maxTokens: 1400, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA });
     const text = typeof out.message === "string" ? cleanFuller(out.message) : "";
     const problem = fullerProblem(input.draft, text, limit, sources);
     if (problem) input.onReject?.(problem, text);
-    return problem ? null : text;
+    return { text, problem };
   };
   const first = await attempt("", {});
-  // Models tend to write short: one more go, from their own draft, when it falls well short.
-  const words = first ? wordCount(first) : 0;
-  if (!first || words >= minWords - 15) return first;
-  const longer = await attempt(
-    ` earlier holds your first draft, which was only ${words} words. Rewrite it as a fuller letter of ${minWords} to ${maxWords} words: add the general background and why it matters, following every rule above. Add nothing about the writer.`,
-    { earlier: first },
+  const words = wordCount(first.text);
+  // Models tend to write short, now and then long: one more go from their own draft, when the only
+  // trouble is length. A draft that failed any other check is never built on.
+  const short = first.problem === "too short" || (!first.problem && words < minWords - 15);
+  const long = first.problem === "too long";
+  if (!short && !long) return first.problem ? null : first.text;
+  const second = await attempt(
+    short
+      ? ` earlier holds your first draft, which was only ${words} words. Rewrite it as a fuller letter of ${minWords} to ${maxWords} words: add the general background and why it matters, following every rule above. Add nothing about the writer.`
+      : ` earlier holds your first draft, which was ${first.text.length} characters: too long. Rewrite it under ${limit} characters (about ${maxWords - 20} words), keeping everything the writer said and cutting background first, following every rule above.`,
+    { earlier: first.text },
   ).catch(() => null);
-  return longer && wordCount(longer) > words ? longer : first;
+  if (second && !second.problem && (long || first.problem || wordCount(second.text) > words)) return second.text;
+  return first.problem ? null : first.text;
 }
 
 export { promptForOwnAi } from "./own-ai-prompt";

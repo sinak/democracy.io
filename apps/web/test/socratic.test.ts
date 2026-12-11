@@ -98,13 +98,24 @@ describe("Find your words", () => {
     expect(fullerProblem("I support nurses.", "As a nurse, I support nurses and safe staffing in every hospital." + pad, 2000)).toMatch(/personal detail/);
     expect(fullerProblem("I'm a nurse and I support safe staffing.", "As a nurse, I support safe staffing in every hospital across the country." + pad, 2000)).toBeNull();
     expect(fullerProblem("I worry about homeless shelters.", "My home is near a shelter, and I worry about homeless shelters." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("My doctor supports the program.", "As a doctor, I support the program and want it funded." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("I have two kids and want safer schools.", "I have two kids, and my kids deserve safer schools across the country." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Protect the park.", "My neighborhood floods every winter, so please protect the park." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("Protect the park.", "Our young kids play there every day, so please protect the park." + pad, 2000)).toMatch(/personal detail/);
   });
 
   it("keeps numbers from the news brief in their context", () => {
     const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
     const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
-    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors here." + pad, 2000, news)).toBeNull();
+    expect(fullerProblem("Fund school counselors.", "The House has scheduled a markup of H.R. 4821. Please fund school counselors here." + pad, 2000, news)).toBeNull();
     expect(fullerProblem("Fund school counselors.", "Counselors serve 4821 residents, so please fund school counselors." + pad, 2000, news)).toMatch(/out of context/);
+    // Copied as the brief has it, punctuation and all.
+    const vote = ["The Senate voted 52 to 48 on the bill (H.R. 4821)."];
+    expect(fullerProblem("Fund school counselors.", "The Senate voted 52 to 48 on H.R. 4821. Please fund school counselors." + pad, 2000, vote)).toBeNull();
+    // Little words like "up to" don't make a number fit another use.
+    const grants = ["The program offers up to 50 grants a year."];
+    expect(fullerProblem("Fund the program.", "The program offers up to 50 grants a year. Please fund the program." + pad, 2000, grants)).toBeNull();
+    expect(fullerProblem("Fund the program.", "We serve up to 50 families here. Please fund the program." + pad, 2000, grants)).toMatch(/out of context/);
   });
 
   it("allows numbers from the news brief", async () => {

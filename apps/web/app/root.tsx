@@ -13,6 +13,9 @@ import {
 import type { Route } from "./+types/root";
 import { Page } from "~/components/site";
 import "./app.css";
+import "./fonts.css";
+import publicSansLatin from "./fonts/public-sans-normal-latin.woff2?url";
+import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
@@ -30,23 +33,17 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { user: user ? { signedIn: true } : null };
 }
 
-export const links: Route.LinksFunction = () => [
-  { rel: "preconnect", href: "https://fonts.googleapis.com" },
-  {
-    rel: "preconnect",
-    href: "https://fonts.gstatic.com",
-    crossOrigin: "anonymous",
-  },
-  {
-    rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Public+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap",
-  },
-];
-
 export function Layout({ children }: { children: React.ReactNode }) {
   // Embedded forms stay light whatever the device's setting: app.css keys dark mode off this attribute.
   const { pathname, search } = useLocation();
-  const embed = pathname === "/embed" || Boolean(readEmbed(search));
+  const embedOptions = readEmbed(search);
+  const embed = pathname === "/embed" || Boolean(embedOptions);
+  // Fonts are self-hosted (app/fonts.css). Preloading the two upright latin files lets them arrive
+  // with the page instead of after the CSS, so text rarely paints in a fallback first. Embeds that
+  // chose system or serif fonts use neither file, and "sans" skips the serif.
+  const font = embedOptions?.font ?? "site";
+  const preloadSans = font === "site" || font === "sans";
+  const preloadSerif = font === "site";
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
       <head>
@@ -62,6 +59,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17171a" />
           </>
         )}
+        {preloadSans && <link rel="preload" href={publicSansLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
+        {preloadSerif && <link rel="preload" href={sourceSerifLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
         <Meta />
         <Links />
       </head>

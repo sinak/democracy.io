@@ -33,7 +33,8 @@ export function start(config: SentryBrowserConfig): void {
     integrations: [
       eventFiltersIntegration(),
       functionToStringIntegration(),
-      breadcrumbsIntegration({ sentry: false }),
+      // No click or typing steps: a button's label can hold someone's text.
+      breadcrumbsIntegration({ sentry: false, dom: false }),
       linkedErrorsIntegration(),
       dedupeIntegration(),
       httpContextIntegration(),

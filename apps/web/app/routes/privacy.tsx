@@ -70,10 +70,11 @@ export default function Privacy() {
         <li>When a page breaks, your browser sends us the error message and the page address. We strip emails, phone numbers, addresses and anything after "?" in links before storing it.</li>
         <li>
           We also pass errors, from your browser and from our server, to Sentry, an error-tracking service, so we can see where in our code they
-          happened. Your browser's reports go through our server first, so Sentry never gets your IP address. Along with the error go the page
-          address, your browser and its version, and your last few steps on Democracy.io (pages opened, buttons clicked, requests that failed), but
-          never what you typed or what a page showed you. We strip the same personal details first, and pages that name a person or a draft are
-          sent without the name. Sentry's own <a href="https://sentry.io/privacy/">privacy policy</a> covers what it receives.
+          happened. Your browser's reports go through our server first, so Sentry never gets your IP address. Sentry gets the kind of error and
+          where in our code it happened, the error message only when it's one of a fixed list of common ones, the page address, your browser and
+          its version, and the pages you opened and requests that failed just before. Never what you typed, what you clicked or what a page showed
+          you, and pages that name a person or a draft are sent without the name. Sentry's own{" "}
+          <a href="https://sentry.io/privacy/">privacy policy</a> covers what it receives.
         </li>
       </ul>
 

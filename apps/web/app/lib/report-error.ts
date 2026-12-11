@@ -4,7 +4,7 @@
 // before them.
 import { noteError } from "./feedback-context";
 import { captureInSentry } from "./diag-client";
-import { isClientNoise } from "./error-privacy";
+import { isClientNoise } from "./client-noise";
 
 let sent = 0;
 const seen = new Set<string>();
@@ -49,19 +49,21 @@ let installed = false;
 
 /**
  * An inline script in <head> (root.tsx), so errors from before any of our modules
- * run are held until this module takes over: uncaught errors (not noise) and our
- * own scripts that fail to load (seen in the capture phase, since those events
- * don't bubble). Keeps at most 5. If this module never loads (a failed chunk can
- * stop the whole app), it sends what it held to /api/errors itself, 5 seconds
- * after the page loads.
+ * run are held until this module takes over: uncaught errors (not noise), at most
+ * 5. Our own scripts that fail to load (seen in the capture phase, since those
+ * events don't bubble) are reported to /api/errors at once, at most 2, since a
+ * failed chunk can stop the app, and this module with it. If this module still
+ * hasn't taken over 5 seconds after the page loads, or the page is closed first,
+ * the script sends what it held to /api/errors itself.
  */
-export const EARLY_ERROR_SCRIPT = `(function(){var q=window.__dioEarly=[],n=/ResizeObserver|Script error|extension:\\/\\/|Failed to fetch|Load failed|NetworkError/i;
-function p(v){if(window.__dioEarly&&q.length<5)q.push(v)}
+export const EARLY_ERROR_SCRIPT = `(function(){var q=window.__dioEarly=[],c=0,n=/ResizeObserver|Script error|extension:\\/\\/|Failed to fetch|Load failed|NetworkError/i;
+function b(v){try{navigator.sendBeacon("/api/errors",JSON.stringify({name:String(v&&v.name||"Error").slice(0,100),message:String(v&&v.message||v).slice(0,1000),stack:String(v&&v.stack||"").slice(0,4000),route:location.pathname}))}catch(_){}}
 function f(e){var t=e.target;if(t&&t!==window&&t.tagName){var s=t.src||t.href||"",o=location.origin+"/assets/";
-if((t.tagName==="SCRIPT"||t.rel==="modulepreload")&&s.indexOf(o)===0){var x=new Error("Failed to load "+s.slice(location.origin.length).split("?")[0]);x.name="ChunkLoadError";p(x)}return}
-var v="reason" in e?e.reason:(e.error||e.message),m=String(v&&v.message||v);if(!n.test(m)&&!n.test(String(v&&v.stack||"")))p(v)}
-window.__dioEarlyFn=f;addEventListener("error",f,true);addEventListener("unhandledrejection",f);
-addEventListener("load",function(){setTimeout(function(){if(!window.__dioEarly)return;window.__dioEarly=null;q.forEach(function(v){try{navigator.sendBeacon("/api/errors",JSON.stringify({name:String(v&&v.name||"Error"),message:String(v&&v.message||v).slice(0,1000),stack:String(v&&v.stack||"").slice(0,4000),route:location.pathname}))}catch(_){}})},5000)})})();`;
+if((t.tagName==="SCRIPT"||t.rel==="modulepreload")&&s.indexOf(o)===0&&c<2){c++;b({name:"ChunkLoadError",message:"Failed to load "+s.slice(location.origin.length).split("?")[0]})}return}
+var v="reason" in e?e.reason:(e.error||e.message),m=String(v&&v.message||v);if(window.__dioEarly&&q.length<5&&!n.test(m)&&!n.test(String(v&&v.stack||"")))q.push(v)}
+function l(){if(!window.__dioEarly)return;window.__dioEarly=null;q.forEach(b)}
+window.__dioEarlyFn=f;addEventListener("error",f,true);addEventListener("unhandledrejection",f);addEventListener("pagehide",l);
+addEventListener("load",function(){setTimeout(l,5000)})})();`;
 
 /**
  * Listens for uncaught errors and rejections, once. Runs as soon as this module

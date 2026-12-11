@@ -101,6 +101,8 @@ export function parseEnvelope(bytes: Uint8Array, ourDsn: string | undefined): Pa
     if (!isObj(item)) return { ok: false, status: 400 };
     let payload: Uint8Array;
     if (typeof item.length === "number" && Number.isInteger(item.length) && item.length >= 0) {
+      // A stated length past the end means a cut-off envelope.
+      if (pos + item.length > bytes.length) return { ok: false, status: 400 };
       payload = bytes.subarray(pos, pos + item.length);
       pos += item.length;
       if (bytes[pos] === 10) pos++;

@@ -1,57 +1,46 @@
 import { describe, expect, it } from "vitest";
 import type { Breadcrumb, ErrorEvent } from "@sentry/browser";
-import { cleanFrameUrl, cleanUrl, sanitizeBreadcrumb, sanitizeEvent, scrubErrorText, SENTRY_TUNNEL_PATH } from "../app/lib/error-privacy";
+import { cleanFrameUrl, cleanUrl, safeErrorMessage, sanitizeBreadcrumb, sanitizeEvent, SENTRY_TUNNEL_PATH } from "../app/lib/error-privacy";
 import { forwardEnvelope, MAX_ENVELOPE_BYTES, parseDsn, parseEnvelope, readLimited } from "../app/lib/sentry-tunnel.server";
 import { sentryOptions } from "../app/lib/sentry.server";
 
 const DSN = "https://abc123@o9731.ingest.us.sentry.io/4512581983207424";
 
-describe("scrubErrorText", () => {
-  it("keeps identifiers and error wording", () => {
-    expect(scrubErrorText("Cannot read properties of undefined (reading 'map')")).toBe("Cannot read properties of undefined (reading 'map')");
-    expect(scrubErrorText("TypeError: x.foo is not a function")).toBe("TypeError: x.foo is not a function");
-    expect(scrubErrorText("Minified React error #418; visit https://react.dev/errors/418?args[]=x for the full message")).toBe(
-      "Minified React error #418; visit https://react.dev/errors/418 for the full message".replace("https://react.dev/errors/418", "[external]"),
-    );
-    expect(scrubErrorText("useEffect must not return anything besides a function")).toBe("useEffect must not return … a function");
+describe("safeErrorMessage", () => {
+  it("keeps known messages, with the code name they mention", () => {
+    expect(safeErrorMessage("Cannot read properties of undefined (reading 'map')")).toBe("Cannot read properties of undefined (reading 'map')");
+    expect(safeErrorMessage("x.foo is not a function")).toBe("x.foo is not a function");
+    expect(safeErrorMessage("undefined is not an object (evaluating 'a.b.c')")).toBe("undefined is not an object (evaluating 'a.b.c')");
+    expect(safeErrorMessage("Minified React error #418; visit https://react.dev/errors/418?args[]=Jane for the full message")).toBe("Minified React error #418");
+    expect(safeErrorMessage("Failed to fetch")).toBe("Failed to fetch");
+    expect(safeErrorMessage("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON")).toBe("Unexpected token");
+    expect(safeErrorMessage("Sentry test from /admin/feedback (browser, 1a2b3c)")).toBe("Sentry test from /admin/feedback (browser, 1a2b3c)");
   });
-  it("removes personal details, typed text, names, IPs and private paths", () => {
-    const out = scrubErrorText(
-      "Bad input for jane@example.com at 123 Main St, 94110: \"please fix\nmy street\" 'Smith' Validation failed for Example Person at 192.0.2.1 on /u/jane-doe and https://democracy.io/auth/verify?token=abc",
-    );
-    expect(out).not.toMatch(/jane|Main St|94110|please fix|street|Smith|Example|Person|192\.0|token|abc/);
-    expect(out).toContain("Validation failed for … at [ip]");
-    expect(out).toContain("/u/[handle]");
-    expect(out).toContain("https://democracy.io/auth/verify");
+  it("withholds every other message, whatever it holds", () => {
+    for (const text of [
+      "Validation failed: MY NAME IS JANE DOE FROM OAKLAND AND I HAVE CANCER",
+      "Validation failed: the senate must end this now",
+      "Invalid input 123-45-6789 and 4111-1111-1111-1111 born 1985-04-15",
+      "bad name=Jane&token=abc123secret&next=/write",
+      'Parse failed: {"firstName":"Jane","lastName":"Smith"}',
+      "eyJ2Ijp7ImFkZHJlc3MiOiIxIEVsbSBTdCJ9fQ",
+      "Invalid handle JaneDoe",
+      '"jane" is not valid JSON',
+      "Invalid value 'my parents' last name is McDonald'",
+      "Unable to parse 2001:db8::42",
+      "Alice is offline",
+    ]) {
+      expect(safeErrorMessage(text)).toBe("[message withheld]");
+    }
   });
-  it("keeps only the shape of a message that quotes letter text", () => {
-    expect(scrubErrorText("validation failed: please vote against this bill")).toBe("validation failed: please … this …");
-    expect(scrubErrorText("TypeError: can't assign to property 'my secret letter text' on 'other secret'")).toBe("TypeError: can't assign to property '…' on '…'");
-    expect(scrubErrorText("Invalid value 'I don't support this bill because my family'")).toBe("Invalid value '…'");
-    expect(scrubErrorText("bad token=abc123secret")).toBe("bad …");
+  it("withholds names in the code-name slot that aren't code-like", () => {
+    expect(safeErrorMessage("Jane Doe is not defined")).toBe("[message withheld]");
+    expect(safeErrorMessage("Cannot read properties of undefined (reading 'my street')")).toBe("[message withheld]");
   });
-});
-
-describe("scrubErrorText, names and IPs", () => {
-  it("replaces names anywhere, including the first word and runs of them", () => {
-    expect(scrubErrorText("Alice is offline")).toBe("… is offline");
-    expect(scrubErrorText("Jane Doe failed")).toBe("… failed");
-    expect(scrubErrorText("lookup failed (Jane Doe)")).toBe("… failed …");
-    expect(scrubErrorText("name=Jane Doe")).toBe("…");
-    expect(scrubErrorText("O'Brien can't sign in")).toBe("… can't sign in");
-    expect(scrubErrorText("Something went wrong")).toBe("Something went wrong");
-    expect(scrubErrorText("TypeError: Failed to fetch")).toBe("TypeError: Failed to fetch");
-  });
-  it("replaces short-form IPv6 addresses but not times", () => {
-    expect(scrubErrorText("Unable to parse 2001:db8::42")).toBe("Unable to parse [ip]");
-    expect(scrubErrorText("from 2601:647:4100::1234 and fe80::1 and ::1")).toBe("from [ip] and [ip] and [ip]");
-    expect(scrubErrorText("Connection failed from 2601:647:4100::1234.")).toBe("Connection failed from [ip].");
-    expect(scrubErrorText("at ::ffff:192.0.2.1")).toBe("at [ip]");
-    expect(scrubErrorText("timed out at 12:30:45")).toBe("timed out at 12:30:45");
-  });
-  it("cleans bracketed paths and IPv6-host URLs", () => {
-    expect(scrubErrorText("at [/u/jane-doe] and [/c/my-private-draft]")).toBe("at [/u/[handle]] and [/c/[campaign]]");
-    expect(scrubErrorText("GET https://[2001:db8::42]/auth/verify/secretToken#frag failed")).toBe("GET [external] failed");
+  it("is fast on long, hostile input", () => {
+    const start = Date.now();
+    for (const text of [`a${"_".repeat(5000)}@`, " 'a".repeat(5000), `${"a.".repeat(5000)} is not a function`, " ".repeat(250_000)]) safeErrorMessage(text);
+    expect(Date.now() - start).toBeLessThan(100);
   });
 });
 
@@ -77,7 +66,8 @@ describe("cleanUrl and cleanFrameUrl", () => {
   it("keeps the Worker's and other built files' names, and only the scheme of local files", () => {
     expect(cleanFrameUrl("/index.js")).toBe("/index.js");
     expect(cleanFrameUrl("index.js")).toBe("index.js");
-    expect(cleanFrameUrl("/assets/server-build-Xy.js")).toBe("/assets/server-build-Xy.js");
+    expect(cleanFrameUrl("/assets/server-build-wBf5mV_0.js")).toBe("/assets/server-build-wBf5mV_0.js");
+    expect(cleanFrameUrl("https://democracy.io/assets/Jane-Doe.js")).toBe("https://democracy.io/[other]");
     expect(cleanFrameUrl("https://democracy.io/embed.js")).toBe("https://democracy.io/embed.js");
     expect(cleanFrameUrl("https://democracy.io/voice-worklet.js")).toBe("https://democracy.io/voice-worklet.js");
     expect(cleanFrameUrl("file:///Users/jane/Desktop/page.html")).toBe("file:[other]");
@@ -86,7 +76,7 @@ describe("cleanUrl and cleanFrameUrl", () => {
     expect(cleanFrameUrl("node:internal/process")).toBe("node:internal/process");
   });
   it("keeps our built files' names for source maps, but not page URLs of inline scripts", () => {
-    expect(cleanFrameUrl("https://democracy.io/assets/root-Ab12.js?v=1")).toBe("https://democracy.io/assets/root-Ab12.js");
+    expect(cleanFrameUrl("https://democracy.io/assets/root-Ab12Cd34.js?v=1")).toBe("https://democracy.io/assets/root-Ab12Cd34.js");
     expect(cleanFrameUrl("https://democracy.io/auth/verify?token=secret")).toBe("https://democracy.io/auth/verify");
     expect(cleanFrameUrl("https://democracy.io/u/jane")).toBe("https://democracy.io/u/[handle]");
     expect(cleanFrameUrl("<anonymous>")).toBe("<anonymous>");
@@ -107,25 +97,17 @@ describe("sanitizeBreadcrumb", () => {
   it("turns page changes into route templates", () => {
     expect(sanitizeBreadcrumb({ category: "navigation", data: { from: "/u/jane", to: "/write?topic=x" } })?.data).toEqual({ from: "/u/[handle]", to: "/write" });
   });
-  it("keeps only element names and ids without numbers for clicks", () => {
-    const b = sanitizeBreadcrumb({ category: "ui.click", message: 'body > main.flex > form#f > input#ans-1234[aria-label="a]b"] > button#send.btn[type="submit"][title="Send to Jane Doe"]' });
-    expect(b?.message).toBe("main > form#f > input > button#send");
-  });
-  it("never takes an id out of an attribute, and copes with huge selectors quickly", () => {
-    expect(sanitizeBreadcrumb({ category: "ui.click", message: 'li > button[aria-label="Remove #Jane"]' })?.message).toBe("li > button");
-    const start = Date.now();
-    sanitizeBreadcrumb({ category: "ui.click", message: `${" ".repeat(250_000)}x` });
-    expect(Date.now() - start).toBeLessThan(200);
+  it("drops clicks and typing: a button's label can hold someone's text", () => {
+    expect(sanitizeBreadcrumb({ category: "ui.click", message: 'li > button[aria-label="Remove: My contact > Jane-Doe"]' })).toBeNull();
+    expect(sanitizeBreadcrumb({ category: "ui.click", message: `${" ".repeat(250_000)}x` })).toBeNull();
   });
   it("survives malformed breadcrumbs", () => {
     expect(sanitizeBreadcrumb(null)).toBeNull();
     expect(sanitizeBreadcrumb(1)).toBeNull();
-    expect(sanitizeBreadcrumb({ category: { x: 1 }, data: 5, message: 7 })).toEqual({});
+    expect(sanitizeBreadcrumb({ category: { x: 1 }, data: 5, message: 7 })).toBeNull();
   });
   it("drops data it doesn't know", () => {
-    const b = sanitizeBreadcrumb({ category: "custom", message: "call 415-555-1234", data: { email: "a@b.co" } } as Breadcrumb);
-    expect(b?.data).toBeUndefined();
-    expect(b?.message).toBe("call [phone]");
+    expect(sanitizeBreadcrumb({ category: "custom", message: "call 415-555-1234", data: { email: "a@b.co" } } as Breadcrumb)).toBeNull();
   });
 });
 
@@ -146,7 +128,7 @@ describe("sanitizeEvent", () => {
             module: "/Users/jane/app",
             stacktrace: {
               frames: [
-                { filename: "https://democracy.io/assets/root-abc.js", vars: { street: "1 Elm St" }, context_line: "const street = '1 Elm St'" },
+                { filename: "https://democracy.io/assets/root-Ab12Cd34.js", function: "JaneDoe", vars: { street: "1 Elm St" }, context_line: "const street = '1 Elm St'" },
                 { filename: "https://democracy.io/auth/verify?token=secret", abs_path: "https://democracy.io/auth/verify?token=secret" },
               ],
             },
@@ -182,8 +164,8 @@ describe("sanitizeEvent", () => {
     expect(ex).toMatchObject({ type: "Error", mechanism: { type: "generic", handled: true } });
     expect(ex.mechanism!.data).toBeUndefined();
     expect(ex.module).toBeUndefined();
-    expect(ex.value).toBe("Bad address [address], [zip] for [email]");
-    expect(ex.stacktrace!.frames![0]).toEqual({ filename: "https://democracy.io/assets/root-abc.js" });
+    expect(ex.value).toBe("[message withheld]");
+    expect(ex.stacktrace!.frames![0]).toEqual({ filename: "https://democracy.io/assets/root-Ab12Cd34.js" });
     expect(ex.stacktrace!.frames![1]).toEqual({ filename: "https://democracy.io/auth/verify", abs_path: "https://democracy.io/auth/verify" });
     // A malformed debug id is dropped; the Worker's index.js keeps its name, so its source map matches.
     expect(event.debug_meta!.images).toEqual([{ type: "sourcemap", code_file: "/index.js", debug_id: "0f3c2a4e-1b2c-4d5e-8f90-1a2b3c4d5e6f" }]);
@@ -258,13 +240,15 @@ describe("Sentry tunnel", () => {
     expect(parseEnvelope(envelope(DSN, `null
 {}`), DSN)).toEqual({ ok: false, status: 400 });
     expect(() => parseEnvelope(envelope(DSN, eventItem({ message: "x", breadcrumbs: 1, exception: { values: [null] } })), DSN)).not.toThrow();
+    // A stated length past the end of the body: cut off, so refused.
+    expect(parseEnvelope(envelope(DSN, `${JSON.stringify({ type: "event", length: 100 })}\n${JSON.stringify({ message: "Failed to load" })}`), DSN)).toEqual({ ok: false, status: 400 });
   });
 
   it("keeps only the error event, cleaned, and drops other items", () => {
     const replay = `${JSON.stringify({ type: "replay_recording", length: 5 })}\nAB\nCD`;
     const attachment = `${JSON.stringify({ type: "attachment" })}\nsecret file`;
     const p = parseEnvelope(envelope(DSN, replay, attachment, eventItem({ message: "for jane@example.com", user: { email: "a@b.co" } })), DSN);
-    expect(p.ok && p.event).toEqual({ message: "for [email]" });
+    expect(p.ok && p.event).toEqual({ message: "[message withheld]" });
   });
 
   it("answers 200 and sends nothing when there's no event (sessions, client reports)", () => {
@@ -296,7 +280,7 @@ describe("Sentry tunnel", () => {
     expect(JSON.parse(h).trace).toBeUndefined();
     expect(JSON.parse(item)).toEqual({ type: "event" });
     // Environment and release are ours, not the sender's.
-    expect(JSON.parse(payload)).toEqual({ message: "…", environment: "staging", release: "abc123", request: { url: "https://democracy.io/u/[handle]" } });
+    expect(JSON.parse(payload)).toEqual({ message: "[message withheld]", environment: "staging", release: "abc123", request: { url: "https://democracy.io/u/[handle]" } });
   });
 
   it("counts against the site-wide limit only for real error events, and never forwards sender metadata", async () => {

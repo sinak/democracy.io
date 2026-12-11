@@ -33,17 +33,17 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { user: user ? { signedIn: true } : null };
 }
 
-// Fonts are self-hosted (app/fonts.css). Preloading the two upright latin files lets them
-// arrive with the page instead of after the CSS, so text rarely paints in a fallback first.
-export const links: Route.LinksFunction = () => [
-  { rel: "preload", href: publicSansLatin, as: "font", type: "font/woff2", crossOrigin: "anonymous" },
-  { rel: "preload", href: sourceSerifLatin, as: "font", type: "font/woff2", crossOrigin: "anonymous" },
-];
-
 export function Layout({ children }: { children: React.ReactNode }) {
   // Embedded forms stay light whatever the device's setting: app.css keys dark mode off this attribute.
   const { pathname, search } = useLocation();
-  const embed = pathname === "/embed" || Boolean(readEmbed(search));
+  const embedOptions = readEmbed(search);
+  const embed = pathname === "/embed" || Boolean(embedOptions);
+  // Fonts are self-hosted (app/fonts.css). Preloading the two upright latin files lets them arrive
+  // with the page instead of after the CSS, so text rarely paints in a fallback first. Embeds that
+  // chose system or serif fonts use neither file, and "sans" skips the serif.
+  const font = embedOptions?.font ?? "site";
+  const preloadSans = font === "site" || font === "sans";
+  const preloadSerif = font === "site";
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
       <head>
@@ -59,6 +59,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17171a" />
           </>
         )}
+        {preloadSans && <link rel="preload" href={publicSansLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
+        {preloadSerif && <link rel="preload" href={sourceSerifLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
         <Meta />
         <Links />
       </head>

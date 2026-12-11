@@ -93,8 +93,9 @@
   }
 }
 
-/* Headlines (h1, 32-54px) swap in fallbacks tuned for large sizes: see app/fonts.css. */
-h1 {
+/* Headlines (h1, 32-54px) swap in fallbacks tuned for large sizes: see app/fonts.css.
+   Not in embeds: their h1s are small, and the embed's font option sets --font-display itself. */
+:root:not([data-embed]) h1 {
   --font-display: "Source Serif 4", "Source Serif 4 Fallback Display", "Source Serif 4 Fallback Display Noto", Georgia, "Times New Roman", serif;
 }
 

@@ -118,9 +118,28 @@ describe("Find your words", () => {
     expect(fullerProblem("Fund the program.", "We serve up to 50 families here. Please fund the program." + pad, 2000, grants)).toMatch(/out of context/);
   });
 
+  it("checks the writer's own numbers, negations and bill positions", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    // The note's own amounts, "$" and all, and "one" as a pronoun.
+    expect(fullerProblem("Insulin costs me $35 a month and I'd accept one cap.", "Insulin costs me $35 a month, and I would accept a cap like that one or any other." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Cap insulin prices.", "No one should pay this much, so please cap insulin prices for everyone." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Cap insulin prices.", "Insulin costs $35 here, so please cap insulin prices for everyone." + pad, 2000)).toMatch(/number/);
+    // "I have no kids" vouches for no kids.
+    expect(fullerProblem("I have no kids but want safer schools.", "My kids deserve safer schools, and so do all the others here." + pad, 2000)).toMatch(/personal detail/);
+    // Role fragments and digit counts the writer gave.
+    expect(fullerProblem("Navy veteran. Fund the VA.", "As a veteran, I ask you to fund the VA and keep its clinics open." + pad, 2000)).toBeNull();
+    expect(fullerProblem("I have 2 kids and want safer schools.", "I have 2 kids, and my kids deserve safer schools across the country." + pad, 2000)).toBeNull();
+    // Hyphenated numbers are still numbers.
+    expect(fullerProblem("Fund school counselors.", "A 12-year-old should have a counselor, so please fund school counselors." + pad, 2000)).toMatch(/number 12/);
+    // A position on a bill only if the writer named it.
+    const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toMatch(/position on H\.R\. 4821/);
+    expect(fullerProblem("Please support H.R. 4821.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toBeNull();
+  });
+
   it("allows numbers from the news brief", async () => {
     const note = "Please support the counselor bill.";
-    const fuller = "I live in Oakland, CA and write as your constituent. Please support H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and the bill is up for a vote soon. Please tell me where you stand on it and what you plan to do.";
+    const fuller = "I live in Oakland, CA and write as your constituent. The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and I hope you will back them. Please tell me where you stand on it and what you plan to do.";
     const out = await fullerDraft(
       { apiKey: "k" },
       { draft: note, recipients: ["Senator Padilla"], place: "Oakland, CA", maxLength: 3000, news: { id: "edu", topic: "Counselors", summary: "The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act." } },

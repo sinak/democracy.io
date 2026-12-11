@@ -145,12 +145,13 @@ const NUMBER_WORDS: Record<string, string> = {
  * Numbers in a text, as digits ("three" and "3" are the same number), with a % or $ kept
  * on so "2 parks" doesn't vouch for "2%". "One" counts only as a digit: "one of", "no one".
  */
-function numbersIn(text: string): string[] {
+function numbersIn(text: string, countOne = true): string[] {
   const digits = [...text.matchAll(/(\$?)(\d+(?:,\d{3})*(?:\.\d+)?)(\s*%|\s*percent\b)?/gi)].map(
     (m) => `${m[1]}${m[2].replace(/,/g, "")}${m[3] ? "%" : ""}`,
   );
   const words = (text.toLowerCase().match(/\b[a-z]+\b/g) ?? []).filter((w) => w in NUMBER_WORDS).map((w) => NUMBER_WORDS[w]);
-  const ones = /\bone\b/i.test(text) ? ["1"] : [];
+  // In a letter "one" is nearly always a pronoun ("no one", "accept one"), so it only vouches, never needs vouching for.
+  const ones = countOne && /\bone\b/i.test(text) ? ["1"] : [];
   return [...digits, ...words, ...ones];
 }
 
@@ -158,13 +159,20 @@ function numbersIn(text: string): string[] {
 const QUANTITY_WORDS = /\b(percent|percentage|million|millions|billion|billions|trillion|thousand|thousands|hundreds|dozen|dozens|half|majority|most americans)\b/gi;
 // Personal details we must never add, like "As a nurse", "I'm a retired teacher" or "my son".
 const IDENTITY =
-  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|driver|taxpayer|voter|union member|member";
+  "parent|mother|father|mom|dad|grandparent|grandmother|grandfather|teacher|educator|nurse|doctor|physician|veteran|student|farmer|rancher|retiree|senior|worker|employee|owner|homeowner|renter|tenant|caregiver|immigrant|patient|survivor|scientist|engineer|lawyer|pastor|firefighter|officer|mechanic|taxpayer|voter|union member";
 const SELF_CLAIM = new RegExp(`\\b(?:as an?|i am an?|i'm an?|i’m an?|i work as an?)\\s+(?:[a-z-]+\\s+){0,3}?(${IDENTITY})\\b(?:\\s+and\\s+(?:an?\\s+)?(?:[a-z-]+\\s+)?(${IDENTITY})\\b)?`, "gi");
 const FAMILY_WORDS =
   "son|sons|daughter|daughters|kid|kids|child|children|husband|wife|partner|mother|father|mom|dad|parents|grandchildren|grandkids|family|job|business|employer|patients|students|school|doctor|home|house|rent|mortgage|town|neighborhood";
 // "my son", "my young son", "our kids", and the writer's own "I have two kids".
-const FAMILY = new RegExp(`\\b(?:my|our)\\s+(?:[a-z-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
-const HAVE_FAMILY = new RegExp(`\\b(?:i|we)\\s+(?:have|had|own|rent)\\s+(?:an?\\s+|[a-z-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
+const FAMILY = new RegExp(`\\b(?:my|our)\\s+(?:[\\w'-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
+const HAVE_FAMILY = new RegExp(`\\b(?:i|we)\\s+(?:have|had|own|rent|raise|raised)\\s+(?:[\\w'-]+\\s+){0,2}?(${FAMILY_WORDS})\\b`, "gi");
+// "I have no kids" is not "I have kids".
+const NEGATED = /\b(?:no|not|never|don't|don’t|without)\b/i;
+const claimsOf = (re: RegExp, text: string) => [...text.matchAll(re)].filter((m) => !NEGATED.test(m[0])).flatMap((m) => m.slice(1).filter(Boolean)).map((w) => w.toLowerCase());
+// A role written as a fragment, as the About-you facts and short answers are: "Navy veteran", "Parent of two".
+// "My doctor" or "the teacher" names someone else, so those words can't lead the fragment.
+const ROLE_FRAGMENT = new RegExp(`(?:^|[.\\n;])\\s*(?:(?!(?:my|our|your|his|her|their|the|this|that)\\b)[\\w'-]+\\s+){0,2}?(${IDENTITY})\\b`, "gi");
+const PARENT_OF = new Set(["kid", "son", "daughter", "grandchildren"]);
 // Words that name the same relation.
 const SAME: Record<string, string> = { children: "kid", child: "kid", kids: "kid", kid: "kid", mom: "mother", dad: "father", grandkids: "grandchildren" };
 const relation = (w: string) => SAME[w] ?? w.replace(/s$/, "");
@@ -182,8 +190,6 @@ function numberOutOfContext(text: string, draft: string, sources: string): strin
   const known = new Set(numberContexts(sources).flatMap((x) => x.context.map((c) => `${x.n}|${c}`)));
   for (const x of numberContexts(text)) {
     if (draftNumbers.has(x.n) || draftNumbers.has(x.n.replace(/%$/, ""))) continue;
-    // A year is a date, not a statistic.
-    if (/^(19|20)\d\d$/.test(x.n)) continue;
     if (!x.context.some((c) => known.has(`${x.n}|${c}`))) return x.n;
   }
   return null;
@@ -197,12 +203,12 @@ const NUMBER_TOKEN = /^\$?\d[\d,]*(?:\.\d+)?%?$/;
 /** Each number (digits or "two".."hundred") with the nearest real word on each side, punctuation stripped. */
 function numberContexts(text: string): Array<{ n: string; context: string[] }> {
   const tokens = text
-    .split(/\s+/)
+    .split(/[\s\u2013\u2014]+|(?<=\d)-|-(?=\d)/)
     .map((t) => t.toLowerCase().replace(/^[(\[{"'“‘]+|[)\]}"'”’.,;:!?]+$/g, ""))
     .filter(Boolean);
   const out: Array<{ n: string; context: string[] }> = [];
   tokens.forEach((t, i) => {
-    let n: string | null = NUMBER_TOKEN.test(t) ? t.replace(/[$,]/g, "") : t in NUMBER_WORDS ? NUMBER_WORDS[t] : null;
+    let n: string | null = NUMBER_TOKEN.test(t) ? t.replace(/,/g, "") : t in NUMBER_WORDS ? NUMBER_WORDS[t] : null;
     if (!n) return;
     if (tokens[i + 1] === "percent") n = n.replace(/%?$/, "%");
     const near = (step: number) => {
@@ -226,7 +232,7 @@ function numberContexts(text: string): Array<{ n: string; context: string[] }> {
  * detail that isn't in the note (or, for numbers, the news brief). A cheap guard against
  * made-up statistics and personal facts, on top of the prompt.
  */
-export function fullerProblem(draft: string, text: string, maxLength: number, sources: string[] = []): string | null {
+export function fullerProblem(draft: string, text: string, maxLength: number, sources: string[] = [], answers: string[] = []): string | null {
   if (!text) return "empty";
   if (text.length > maxLength) return "too long";
   if (wordCount(text) < wordCount(draft) + 15) return "too short";
@@ -236,7 +242,7 @@ export function fullerProblem(draft: string, text: string, maxLength: number, so
   if (/\[[^\]]{1,40}\]/.test(text)) return "placeholder";
   const known = [draft, ...sources].join("\n");
   const knownNumbers = new Set(numbersIn(known));
-  const newNumber = numbersIn(text).find((n) => !knownNumbers.has(n));
+  const newNumber = numbersIn(text, false).find((n) => !knownNumbers.has(n));
   if (newNumber) return `number ${newNumber}`;
   const misused = numberOutOfContext(text, draft, sources.join("\n"));
   if (misused) return `number ${misused} out of context`;
@@ -244,12 +250,18 @@ export function fullerProblem(draft: string, text: string, maxLength: number, so
   if (newQuantity) return `quantity "${newQuantity}"`;
   // "As a nurse" or "my kids" only when the writer said so about themselves ("I'm a nurse", "I have
   // two kids"), in the note or their answers: "I support nurses" or "my doctor says" vouch for nothing.
-  const own = [draft, ...sources].join("\n");
-  const identities = new Set(matchWords(SELF_CLAIM, own).map(singular));
-  const relations = new Set([...matchWords(FAMILY, own), ...matchWords(HAVE_FAMILY, own)].map(relation));
+  // Only their own words count: never our questions or the news brief.
+  const own = [draft, ...answers].join("\n");
+  const relations = new Set([...claimsOf(FAMILY, own), ...claimsOf(HAVE_FAMILY, own)].map(relation));
+  const identities = new Set([...claimsOf(SELF_CLAIM, own), ...claimsOf(ROLE_FRAGMENT, own)].map(singular));
+  if ([...relations].some((r) => PARENT_OF.has(r))) ["parent", "mother", "father", "mom", "dad"].forEach((w) => identities.add(w));
   const claim =
-    matchWords(SELF_CLAIM, text).find((w) => !identities.has(singular(w))) ?? matchWords(FAMILY, text).find((w) => !relations.has(relation(w)));
+    claimsOf(SELF_CLAIM, text).find((w) => !identities.has(singular(w))) ??
+    [...claimsOf(FAMILY, text), ...claimsOf(HAVE_FAMILY, text)].find((w) => !relations.has(relation(w)));
   if (claim) return `personal detail "${claim}"`;
+  // A position on a specific bill only if the writer named it: the brief naming it isn't an endorsement.
+  const bill = text.match(/\b(?:support|oppose|vote\s+(?:for|against|yes on|no on)|pass|block|cosponsor)\s+(?:the\s+)?((?:H\.\s?R\.|S\.|H\.\s?Res\.|S\.\s?Res\.)\s?\d+)/i);
+  if (bill && !own.replace(/\s/g, "").toLowerCase().includes(bill[1].replace(/\s/g, "").toLowerCase())) return `position on ${bill[1]}`;
   return null;
 }
 
@@ -348,28 +360,28 @@ export async function fullerDraft(
     ...(input.place ? { place: input.place } : {}),
     ...(input.news ? { news: input.news.summary } : {}),
   };
+  const answerTexts = answers.map((a) => a.answer);
   const sources = [...answers.flatMap((a) => [a.question, a.answer]), input.news?.summary ?? ""];
   const attempt = async (extra: string, more: Record<string, unknown>): Promise<{ text: string; problem: string | null }> => {
     const out = await chatJson<{ message?: unknown }>(llm, system + extra, { ...user, ...more }, { maxTokens: 1400, temperature: 0.4, fetchImpl, schema: FULLER_SCHEMA });
     const text = typeof out.message === "string" ? cleanFuller(out.message) : "";
-    const problem = fullerProblem(input.draft, text, limit, sources);
+    const problem = fullerProblem(input.draft, text, limit, sources, answerTexts);
     if (problem) input.onReject?.(problem, text);
     return { text, problem };
   };
   const first = await attempt("", {});
   const words = wordCount(first.text);
-  // Models tend to write short, now and then long: one more go from their own draft, when the only
-  // trouble is length. A draft that failed any other check is never built on.
+  // Models tend to write short, now and then long or loose with a fact: one more go from their own
+  // draft, told what to fix. The result faces the same checks.
   const short = first.problem === "too short" || (!first.problem && words < minWords - 15);
-  const long = first.problem === "too long";
-  if (!short && !long) return first.problem ? null : first.text;
-  const second = await attempt(
-    short
-      ? ` earlier holds your first draft, which was only ${words} words. Rewrite it as a fuller letter of ${minWords} to ${maxWords} words: add the general background and why it matters, following every rule above. Add nothing about the writer.`
-      : ` earlier holds your first draft, which was ${first.text.length} characters: too long. Rewrite it under ${limit} characters (about ${maxWords - 20} words), keeping everything the writer said and cutting background first, following every rule above.`,
-    { earlier: first.text },
-  ).catch(() => null);
-  if (second && !second.problem && (long || first.problem || wordCount(second.text) > words)) return second.text;
+  if (!short && !first.problem) return first.text;
+  const fix = short
+    ? `it was only ${words} words. Rewrite it as a fuller letter of ${minWords} to ${maxWords} words: add the general background and why it matters.`
+    : first.problem === "too long"
+      ? `it was ${first.text.length} characters: too long. Rewrite it under ${limit} characters (about ${maxWords - 20} words), keeping everything the writer said and cutting background first.`
+      : `it broke a rule (${first.problem}). Rewrite it without that: no number, quantity, bill position or personal detail that the note, answers or news don't give.`;
+  const second = await attempt(` earlier holds your first draft, but ${fix} Follow every rule above. Add nothing about the writer.`, { earlier: first.text }).catch(() => null);
+  if (second && !second.problem && (first.problem || wordCount(second.text) > words)) return second.text;
   return first.problem ? null : first.text;
 }
 

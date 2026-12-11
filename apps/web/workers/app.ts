@@ -6,7 +6,7 @@ import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
 import { frameHeaders } from "../app/lib/embed";
-import { legacyRedirect, legacyRedirectHeaders } from "../app/lib/legacy-urls";
+import { legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
 import { sentryOptions, type SentryEnv } from "../app/lib/sentry.server";
 
 const requestHandler = createRequestHandler(
@@ -39,6 +39,9 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     // Old democracy.io URLs (http, www, /privacy-policy, /%23!/…) move to where they live now.
     const moved = legacyRedirect(new URL(request.url), request.method);
     if (moved) return new Response(null, { status: 301, headers: { ...SECURITY_HEADERS, ...legacyRedirectHeaders(moved) } });
+    // A script from the old site or an older deploy (cached page): refresh and reload instead of a blank page.
+    const stale = staleAssetResponse(new URL(request.url), request.method);
+    if (stale) return stale;
     if (crossSiteBlocked(request)) {
       return new Response("Cross-site form submissions aren't accepted.", { status: 403, headers: { "Content-Type": "text/plain" } });
     }

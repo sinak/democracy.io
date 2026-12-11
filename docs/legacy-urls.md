@@ -46,3 +46,12 @@ address form is now the home page, so they all land on `/`.
 Not carried over: the old share image (`/img/opengraph.jpg`, `/static/<version>/img/opengraph.jpg`)
 said "A project of EFF", so it isn't served any more. Old Facebook and X previews keep their cached
 copy. Subdomains seen in backlinks (`act.`, `azsl.`) never belonged to this app.
+
+## Old pages still in browser caches
+
+The old site's index.html was served without Cache-Control, so browsers that visited it can
+keep showing it from their HTTP cache for days after the switch. Its script
+(`/assets/index-<hash>.js`) no longer exists, which left a blank page. Any `/assets/*.js` that
+reaches the Worker (real assets are answered before it) now gets `STALE_ASSET_SCRIPT`
+(`app/lib/legacy-urls.ts`): it re-fetches the page with `cache: "reload"` and reloads, and the
+response carries `Clear-Site-Data: "cache"`. A 30-second sessionStorage guard prevents loops.

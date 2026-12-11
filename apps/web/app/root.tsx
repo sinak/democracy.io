@@ -131,6 +131,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   if (embed) {
     return (
       <EmbedFrame options={embed}>
+        <title>{`${message} · Democracy.io`}</title>
         <main className="capitol-top rounded-[8px] border border-line px-5 pb-6 [&>:first-child]:mt-4">
           <h1 className="font-display text-2xl font-semibold">{message}</h1>
           <p className="mt-2 text-[15.5px] text-body">{details}</p>
@@ -144,6 +145,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
 
   return (
     <Page>
+      <title>{`${message} · Democracy.io`}</title>
       <main className="mx-auto max-w-2xl px-6 pt-12 pb-20">
         <h1 className="font-display text-4xl font-bold">{message}</h1>
         <p className="mt-4 text-lg text-body">{details}</p>

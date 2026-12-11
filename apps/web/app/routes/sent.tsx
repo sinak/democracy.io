@@ -146,13 +146,21 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
         )}
         <div>
           <h1 className={`font-display leading-tight font-bold ${embed?.compact ? "text-[24px]" : "text-[clamp(2rem,5vw,2.75rem)]"}`}>
-            {allDone ? (delivered > 0 ? "Your message is on its way." : "Your message didn't go through.") : "Almost there."}
+            {allDone
+              ? delivered === 0
+                ? "Your message didn't go through."
+                : failed.length > 0
+                  ? `Your message is on its way to ${delivered} of ${result.outcomes.length} offices.`
+                  : "Your message is on its way."
+              : "Almost there."}
           </h1>
           <p className="mt-3 text-lg text-body">
             {allDone
-              ? delivered > 0
-                ? "Offices log every constituent message by topic. Thank you for speaking up."
-                : "Some offices' forms are temporarily broken. You can use their official contact form instead."
+              ? delivered === 0
+                ? "Some offices' forms are temporarily broken. You can use their official contact form instead."
+                : failed.length > 0
+                  ? `${failed.length === 1 ? "One office's form" : `${failed.length} offices' forms`} didn't accept it. You can reach ${failed.length === 1 ? "that office" : "them"} through the official links below. Thank you for speaking up.`
+                  : "Offices log every constituent message by topic. Thank you for speaking up."
               : captchas.length === 1
                 ? "One office asks you to prove you're a person before it accepts your message."
                 : `${captchas.length} offices ask you to prove you're a person before they accept your message.`}

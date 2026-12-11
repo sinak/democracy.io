@@ -24,7 +24,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | - | - | - |
 | `SITE_URL` | `https://democracy.io` | Used in emails, canonical links and the MCP address shown on `/assistants`. |
 | `RELAY_URL` | `https://relay.democracy.io` | The fixed-IP relay in front of Phantom. |
-| `EMAIL_FROM` | `democracy.io <hello@democracy.io>` | Must be a verified sender on the Cloudflare Email Sending domain. |
+| `EMAIL_FROM` | `Democracy.io <hello@democracy.io>` | Must be a verified sender on the Cloudflare Email Sending domain. |
 | `OPENROUTER_MODEL` | `openai/gpt-6-luna` | Everyday model: questions, editor, topics, issue tagging, first-pass moderation, and topic news research. Chosen 2026-12-08 after `scripts/compare-models.ts`: the only model that passed every task, at about the same cost as Gemma 4 31B. |
 | `OPENROUTER_RESEARCH_MODEL` | (unset: uses `OPENROUTER_MODEL`) | Model for the background topic news briefs (web search). |
 | `OPENROUTER_STRONG_MODEL` | `anthropic/claude-sonnet-5.5` | Moderation appeals. |

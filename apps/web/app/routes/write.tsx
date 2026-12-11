@@ -89,6 +89,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
+        greeting: greetingFor(l),
         greetingLength: greetingFor(l).length + 2,
       };
     }),
@@ -260,7 +261,8 @@ function TopicPicker({ office, value, suggested, onChange }: { office: Office; v
 export default function Write({ loaderData, actionData }: Route.ComponentProps) {
   const d = loaderData;
   const embed = useEmbed();
-  const startHref = embed ? embedStartHref(embed, d.start) : "/";
+  // "Change address" and "Back" return to where the person started (campaign, legislator or topic page), not the home page.
+  const startHref = embed ? embedStartHref(embed, d.start) : siteStartHref(d.campaign?.slug ?? null, d.start);
   // In an embed the error box can be screens above the Send button, and only the host page can scroll.
   const errorsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -574,7 +576,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   Message
                 </label>
                 <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
-                  We add "Dear Senator …," for each office, so start with what you want to say.
+                  {greetingHelp(d.offices.filter((o) => checked[o.bioguideId]))}
                   {editable && (
                     <>
                       {" "}
@@ -636,7 +638,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </span>
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
-                  {editable ? "In your words. " : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
+                  {editable ? "" : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
                   {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
                   {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
                 </span>
@@ -746,7 +748,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {sending ? "Sending…" : editable && (writing || typing !== null) ? "Writing your message…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
                 </button>
                 <Link
-                  to={embed ? startHref : d.campaign ? `/c/${d.campaign.slug}` : "/"}
+                  to={startHref}
                   className="inline-flex min-h-[44px] items-center justify-center px-2 text-[15px] font-medium underline"
                 >
                   Back
@@ -810,4 +812,20 @@ function Check({ name, children, defaultChecked }: { name: string; children: Rea
       <span>{children}</span>
     </label>
   );
+}
+
+const START_SLUG = /^[\w-]{1,80}$/;
+/** Where "Change address" and "Back" go outside an embed: the address form the person filled in. */
+function siteStartHref(campaignSlug: string | null, start: { c: string | null; to: string | null; topic: string | null }): string {
+  if (campaignSlug) return `/c/${campaignSlug}#join`;
+  if (start.to && START_SLUG.test(start.to)) return `/l/${start.to}#write-h`;
+  if (start.topic && START_SLUG.test(start.topic)) return `/?topic=${start.topic}#start`;
+  return "/#start";
+}
+
+/** The greeting we add, named for the offices actually ticked, so the person doesn't write their own. */
+function greetingHelp(offices: { greeting: string }[]): string {
+  if (offices.length === 1) return `We start it with "${offices[0].greeting}", so begin with what you want to say.`;
+  if (offices.length > 1) return `We add a greeting for each office, like "${offices[0].greeting}", so begin with what you want to say.`;
+  return "We add a greeting for each office, so begin with what you want to say.";
 }

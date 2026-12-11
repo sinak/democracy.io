@@ -5,9 +5,14 @@ import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/compon
 import { safePage } from "~/lib/feedback.server";
 import { handleFeedbackPost, officesFrom } from "~/lib/feedback-post.server";
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "~/lib/constants";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
-  return [{ title: "Report a problem or suggest an idea · Democracy.io" }, { name: "robots", content: "noindex" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Report a problem or suggest an idea · Democracy.io" },
+    { name: "robots", content: "noindex" },
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/feedback", title: "Report a problem or suggest an idea", description: "Tell us what went wrong on Democracy.io, or what would make it better." }),
+  ];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

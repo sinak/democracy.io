@@ -14,6 +14,7 @@ import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
 import { EmbedFrame, NewTab, outside, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
 interface Outcome {
   id: string;
@@ -30,8 +31,13 @@ interface SentResult {
   email: string | null;
 }
 
-export function meta() {
-  return [{ title: "Message sent · Democracy.io" }, { name: "robots", content: "noindex" }];
+export function meta({ matches }: Route.MetaArgs) {
+  return [
+    { title: "Message sent · Democracy.io" },
+    { name: "robots", content: "noindex" },
+    // These URLs can carry signed state: previews point at the home page instead.
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/", title: "Write to Congress in two minutes", description: "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information." }),
+  ];
 }
 
 /** What an embedded form was about (?c=, ?to=, ?topic=), for "Write another message". */

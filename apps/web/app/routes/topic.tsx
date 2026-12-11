@@ -13,6 +13,7 @@ import { campaignsForTopic, getIssue, getIssueBySlug, issuesInArea, topicStats }
 import { topicDays } from "~/lib/send-counts.server";
 import { buildTrends, type Trends } from "~/lib/trend";
 import { TrendChart } from "~/components/trend-chart";
+import { siteOrigin, socialMeta, topicImagePath } from "~/lib/og/meta";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const issue = await getIssueBySlug(env.DB, params.slug);
@@ -54,14 +55,20 @@ function describe(d: Route.ComponentProps["loaderData"]) {
     : `Write to your senators and representative about ${topic.name.toLowerCase()} in two minutes. Free and nonpartisan.`;
 }
 
-export function meta({ loaderData: d }: Route.MetaArgs) {
+export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Topic not found · Democracy.io" }];
   return [
     { title: `Write to Congress about ${d.topic.name} · Democracy.io` },
     { name: "description", content: describe(d) },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/topics/${d.topic.slug}` },
-    { property: "og:title", content: `Write to Congress about ${d.topic.name}` },
-    { property: "og:description", content: describe(d) },
+    ...socialMeta({
+      origin: siteOrigin(matches),
+      path: `/topics/${d.topic.slug}`,
+      title: `Write to Congress about ${d.topic.name}`,
+      description: describe(d),
+      image: topicImagePath({ slug: d.topic.slug, name: d.topic.name, area: d.area?.name ?? null, month: d.stats.month }),
+      imageAlt: `Write to Congress about ${d.topic.name} on Democracy.io`,
+    }),
   ];
 }
 

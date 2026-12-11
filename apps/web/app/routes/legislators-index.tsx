@@ -2,14 +2,16 @@ import { Link } from "react-router";
 import { US_STATES } from "@dio/core";
 import type { Route } from "./+types/legislators-index";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta({}: Route.MetaArgs) {
+export function meta({ matches }: Route.MetaArgs) {
   const description =
     "Find and contact your U.S. senators and representative. Every member of Congress by state, with phone numbers, offices and a contact form.";
   return [
     { title: "Contact your members of Congress by state · Democracy.io" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/legislators` },
+    ...siteSocialMeta("legislators", { origin: siteOrigin(matches), path: "/legislators", title: "Contact your members of Congress", description }),
   ];
 }
 

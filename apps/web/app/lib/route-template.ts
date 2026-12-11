@@ -17,6 +17,8 @@ const DYNAMIC: Array<[RegExp, string]> = [
   [/^\/topics\/[^/]+$/, "/topics/[topic]"],
   [/^\/senator\/[^/]+$/, "/senator/[name]"],
   [/^\/representative\/[^/]+$/, "/representative/[name]"],
+  // Share images (routes/og.ts): the key names a campaign, topic, state or legislator.
+  [/^\/og\/[a-z]+\/[^/]+$/, "/og/[kind]/[image]"],
 ];
 
 export function routeTemplate(path: string): string {

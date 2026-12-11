@@ -7,15 +7,15 @@ import { trendingTopics, trendingCampaigns } from "~/lib/trending.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { CampaignCard } from "~/components/campaign-card";
 import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta({}: Route.MetaArgs) {
+export function meta({ matches }: Route.MetaArgs) {
   const description = "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information.";
   return [
     { title: "Democracy.io: write to Congress in two minutes" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/` },
-    { property: "og:title", content: "Write to Congress in two minutes" },
-    { property: "og:description", content: description },
+    ...siteSocialMeta("home", { origin: siteOrigin(matches), path: "/", title: "Write to Congress in two minutes", description }),
   ];
 }
 

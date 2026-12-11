@@ -9,9 +9,18 @@ import { hit } from "~/lib/rate-limit.server";
 import { clientIp } from "~/lib/flow.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
 import { redirect } from "react-router";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
-  return [{ title: "Sign in · Democracy.io" }, { name: "robots", content: "noindex" }];
+export function meta({ matches, location }: Route.MetaArgs) {
+  // "Start a campaign" sends people who aren't signed in here: its shared link should say so.
+  const campaign = new URLSearchParams(location.search).get("next")?.startsWith("/campaigns/new");
+  return [
+    { title: "Sign in · Democracy.io" },
+    { name: "robots", content: "noindex" },
+    ...(campaign
+      ? siteSocialMeta("campaigns", { origin: siteOrigin(matches), path: "/campaigns/new", title: "Start a campaign on Democracy.io", description: "Write a letter others can send to their own members of Congress, with your story or theirs." })
+      : siteSocialMeta("home", { origin: siteOrigin(matches), path: "/", title: "Write to Congress in two minutes", description: "Write to your representative and senators in two minutes. Free and nonpartisan, and we never sell your information." })),
+  ];
 }
 
 export async function loader({ request }: Route.LoaderArgs) {

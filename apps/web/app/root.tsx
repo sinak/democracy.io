@@ -31,11 +31,14 @@ import { clearPageProblem, installFeedbackContext, notePageChange, notePageProbl
 
 export async function loader({ request }: Route.LoaderArgs) {
   const sentry = sentryBrowserConfig(env);
+  // The address this page was served from, for link-preview tags (lib/og/meta.ts siteOrigin): their
+  // share images then come from this same deployment (production, staging or a PR preview).
+  const site = new URL(request.url).origin;
   // Embedded pages never act as (or reveal) a signed-in visitor.
-  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry };
+  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site };
   const user = await getUser(env.DB, request).catch(() => null);
   // Only whether someone is signed in reaches every page; never the email.
-  return { user: user ? { signedIn: true } : null, sentry };
+  return { user: user ? { signedIn: true } : null, sentry, site };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {

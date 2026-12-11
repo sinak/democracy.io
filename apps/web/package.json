@@ -15,6 +15,7 @@
     "db:migrate:staging": "wrangler d1 migrations apply DB --remote --env staging"
   },
   "dependencies": {
+    "@cf-wasm/og": "^0.5.0",
     "@dio/core": "*",
     "@modelcontextprotocol/server": "^2.4.0",
     "@sentry/browser": "^11.26.0",

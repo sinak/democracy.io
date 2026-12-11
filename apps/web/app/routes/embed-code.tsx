@@ -21,13 +21,15 @@ import {
   type EmbedOptions,
   type EmbedStart,
 } from "~/lib/embed";
+import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
-export function meta() {
+export function meta({ matches }: Route.MetaArgs) {
   const description = "Put Democracy.io's write-to-Congress form on your own website: for any message, a campaign, a legislator or a topic. Free, with your colors.";
   return [
     { title: "Embed a write-to-Congress form · Democracy.io" },
     { name: "description", content: description },
     { tagName: "link", rel: "canonical", href: `${SITE_URL}/embed-code` },
+    ...siteSocialMeta("embed", { origin: siteOrigin(matches), path: "/embed-code", title: "Embed a write-to-Congress form", description }),
   ];
 }
 

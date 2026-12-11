@@ -69,7 +69,9 @@
 		}
 	},
 	"observability": {
-		"enabled": true
+		"enabled": true,
+		// Query strings carry signed tokens (an address, a receipt, a copy link): keep them out of logs.
+		"redact_query_string": true
 	},
 	"upload_source_maps": true
 	/**

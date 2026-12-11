@@ -10,6 +10,9 @@ import { captureException } from "@sentry/cloudflare";
 import { env } from "~/lib/config.server";
 import { isNoise, recordError, scrub } from "~/lib/feedback.server";
 import { routeTemplate } from "~/lib/route-template";
+import { contentSecurityPolicy, makeNonce, privateCacheControl } from "~/lib/csp";
+import { frameable } from "~/lib/embed";
+import { NonceContext } from "~/components/nonce";
 
 export const streamTimeout = 5_000;
 
@@ -39,6 +42,14 @@ export default async function handleRequest(
   routerContext: EntryContext,
   _loadContext: RouterContextProvider,
 ) {
+  // A fresh nonce per response lets our own inline scripts run under the CSP (lib/csp.ts).
+  const nonce = makeNonce();
+  responseHeaders.set("Content-Security-Policy", contentSecurityPolicy({ nonce, frameable: frameable(new URL(request.url)) }));
+  // A page and its nonce must never be handed to someone else by a shared cache. Routes' public
+  // caching still applies to their .data responses, which hold no nonce.
+  const cacheControl = responseHeaders.get("Cache-Control");
+  if (cacheControl) responseHeaders.set("Cache-Control", privateCacheControl(cacheControl));
+
   if (request.method.toUpperCase() === "HEAD") {
     return new Response(null, { status: responseStatusCode, headers: responseHeaders });
   }
@@ -46,7 +57,13 @@ export default async function handleRequest(
   let shellRendered = false;
   const userAgent = request.headers.get("user-agent");
 
-  const body = await renderToReadableStream(<ServerRouter context={routerContext} url={request.url} />, {
+  const app = (
+    <NonceContext.Provider value={nonce}>
+      <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+    </NonceContext.Provider>
+  );
+  const body = await renderToReadableStream(app, {
+    nonce,
     signal: AbortSignal.timeout(streamTimeout + 1000),
     onError(error: unknown) {
       responseStatusCode = 500;

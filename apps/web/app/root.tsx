@@ -24,6 +24,7 @@ import { startSentry } from "~/lib/diag-client";
 import type { SentryBrowserConfig } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
 import { FeedbackButton } from "~/components/feedback-button";
+import { useNonce } from "~/components/nonce";
 import { EmbedFrame, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed } from "~/lib/embed";
 import { LEGACY_HASH_SCRIPT } from "~/lib/legacy-urls";
@@ -54,15 +55,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const preloadSerif = font === "site";
   // Public settings for the browser's error reporting (lib/diag-client.ts); absent when Sentry is off.
   const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
+  // Inline scripts carry the response's CSP nonce (lib/csp.ts); only the server knows it, and browsers
+  // hide it from the DOM, so hydration is told not to compare it.
+  const nonce = useNonce();
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {/* Old links like /#!/compose: drop the hash before the page hydrates (lib/legacy-urls.ts). */}
-        <script dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: LEGACY_HASH_SCRIPT }} />
         {/* Holds errors from before our code runs, for lib/report-error.ts. */}
-        <script dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
         {embed ? (
           <meta name="theme-color" content="#ffffff" />
         ) : (
@@ -79,8 +83,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         {children}
-        <ScrollRestoration />
-        <Scripts />
+        <ScrollRestoration nonce={nonce} />
+        <Scripts nonce={nonce} />
       </body>
     </html>
   );

@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { useEffect, useRef } from "react";
+import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
@@ -62,7 +62,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const embed = readEmbed(url.searchParams);
   const r = url.searchParams.get("r");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
+  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const { index } = await getLegislatorData();
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
@@ -71,7 +72,31 @@ export async function loader({ request }: Route.LoaderArgs) {
     }),
   );
   const retry = new URL(request.url).searchParams.get("retry");
-  return { r: r!, result: { ...result, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl(), start: startOf(url) };
+  // The receipt holds each office's status at send time; background deliveries finish later.
+  const outcomes = await currentOutcomes(result.outcomes);
+  return { r: r!, result: { ...result, outcomes, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl(), start: startOf(url) };
+}
+
+/**
+ * Overlays each office's status from the database onto the receipt's, so a queued letter shows
+ * "Delivered" or "Didn't go through" once the background delivery is done. A CAPTCHA still waiting
+ * keeps the receipt's image; a database hiccup keeps the receipt as it was.
+ */
+async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
+  const ids = outcomes.map((o) => o.id).slice(0, 10);
+  if (!ids.length) return outcomes;
+  const rows = await env.DB.prepare(`SELECT id, delivery_status FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<{ id: string; delivery_status: string }>()
+    .then((r) => r.results)
+    .catch(() => []);
+  const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
+  return outcomes.map((o) => {
+    const status = now.get(o.id);
+    if (status === "success" || status === "error") return { ...o, status, captchaUrl: undefined };
+    if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
+    return o;
+  });
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -80,7 +105,8 @@ export async function action({ request }: Route.ActionArgs) {
   const embed = readEmbed(url.searchParams);
   const r = String(form.get("r") ?? "");
   const result = await verifyValue<SentResult>(sessionSecret(), r);
-  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
+  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
   const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
   if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
@@ -132,6 +158,27 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
     notePageProblem({ logged: false, offices: failedKey.split(",") });
     return clearPageProblem;
   }, [failedKey]);
+  // Offices we're still retrying in the background: check again every 20 seconds for a few minutes.
+  const queued = result.outcomes.some((o) => o.status === "queued");
+  // A hidden tab doesn't check; it checks again as soon as it's shown.
+  const { revalidate, state: revalidation } = useRevalidator();
+  const idle = useRef(true);
+  idle.current = revalidation === "idle";
+  const checks = useRef(0);
+  useEffect(() => {
+    if (!queued) return;
+    const check = () => {
+      if (checks.current >= 15 || document.visibilityState !== "visible" || !idle.current) return;
+      checks.current += 1;
+      revalidate();
+    };
+    const t = setInterval(check, 20_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [queued, revalidate]);
   const shareUrl = result.campaign ? `${site}/c/${result.campaign.slug}` : site;
   const shareText = result.campaign
     ? `I just wrote to Congress about "${result.campaign.title}". Add your voice:`

@@ -14,7 +14,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 10, 2026">
+    <ProsePage title="Privacy policy" updated="December 11, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -30,7 +30,11 @@ export default function Privacy() {
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
           newsletter. If you're added and don't want it, use the unsubscribe link in their email.
         </li>
-        <li>We never add you to a Democracy.io mailing list. We only email you about your own messages, sign-in, and campaign updates you ask for.</li>
+        <li>We never add you to a Democracy.io mailing list. We only email you about your own messages and sign-in.</li>
+        <li>
+          If you ask for a copy of your message, we email it to you. When you're not signed in, the email holds a link to the copy instead
+          of the text itself, because we can't check that the email address is yours. The link works for 30 days.
+        </li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
@@ -67,7 +71,7 @@ export default function Privacy() {
       </ul>
 
       <h2>Campaigns</h2>
-      <p>Organizers never see supporters' names, addresses or emails, unless a supporter ticks the box to receive the organizer's updates, in which case the organizer can email them through Democracy.io.</p>
+      <p>Organizers never see supporters' names, addresses or emails.</p>
 
       <h2>Feedback and error reports</h2>
       <ul>
@@ -85,8 +89,12 @@ export default function Privacy() {
         </li>
       </ul>
 
-      <h2>Logs</h2>
+      <h2>Logs and visit counts</h2>
       <p>Our server logs don't contain names, emails, phone numbers, street addresses or message text.</p>
+      <p>
+        We count visits with Cloudflare Web Analytics, which sets no cookies and doesn't follow you to other sites. It sees which pages
+        are opened and how fast they load.
+      </p>
 
       <h2>Your choices</h2>
       <ul>

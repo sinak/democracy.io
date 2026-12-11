@@ -64,6 +64,13 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
   const inLegislators = /^\/(senator|representative)\//.test(useLocation().pathname);
   return (
     <header className="relative z-10 border-b border-line bg-paper">
+      {/* First stop for keyboard users: jumps past the header to the page's content (Page's #content). */}
+      <a
+        href="#content"
+        className="sr-only rounded-[6px] bg-ink px-4 py-3 text-[15px] font-semibold text-paper no-underline focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
+      >
+        Skip to content
+      </a>
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-center gap-x-3 gap-y-0 px-5 py-1 sm:px-6 md:gap-x-7 md:py-2.5">
         {!minimal && (
           <details className="group relative -ml-2 md:hidden">
@@ -225,7 +232,10 @@ export function Page({ children, header }: { children: ReactNode; header?: React
   return (
     <div className="flex min-h-screen flex-col font-sans text-ink">
       {header ?? <SiteHeader />}
-      <div className="flex-1">{children}</div>
+      {/* The skip link's target. tabIndex -1 lets it take focus, so the next Tab starts inside the content. */}
+      <div id="content" tabIndex={-1} className="flex-1 outline-none">
+        {children}
+      </div>
       <SiteFooter />
     </div>
   );

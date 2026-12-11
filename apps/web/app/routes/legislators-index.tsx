@@ -25,7 +25,7 @@ export default function LegislatorsIndex() {
       <SiteHeader>
         <Breadcrumbs items={[{ label: "Legislators" }]} />
       </SiteHeader>
-      <main className="mx-auto max-w-[1180px] px-6 pt-10 pb-18">
+      <main id="content" tabIndex={-1} className="mx-auto max-w-[1180px] px-6 pt-10 pb-18 outline-none">
         <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">Contact your members of Congress</h1>
         <p className="mt-3 max-w-2xl text-lg text-body">
           Pick your state to see your senators and representatives, or <Link to="/">enter your address</Link> to find exactly who

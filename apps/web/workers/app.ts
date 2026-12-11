@@ -5,7 +5,7 @@ import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
-import { frameHeaders } from "../app/lib/embed";
+import { frameHeaders, frameable } from "../app/lib/embed";
 import { legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
 import { sentryOptions, type SentryEnv } from "../app/lib/sentry.server";
 
@@ -21,6 +21,19 @@ const SECURITY_HEADERS: Record<string, string> = {
   // Only the origin, even to ourselves: paths like /sent?r=… carry signed receipts that mustn't reach request logs.
   "Referrer-Policy": "strict-origin",
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
+  // Browsers that have seen democracy.io once only ever use https. No includeSubDomains or
+  // preload yet: every subdomain would have to serve https first.
+  "Strict-Transport-Security": "max-age=15552000",
+};
+
+// Pages whose URLs carry signed tokens (an address, a receipt, a sign-in or confirm link), and
+// their .data loader requests: never stored by browsers or shared caches, signed in or not.
+const NO_STORE_PATHS = /^\/(?:write|sent|copy|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
+
+/** Sentry cron monitor for each schedule in wrangler.jsonc. Any other schedule (or a manual run) checks in nowhere. */
+const CRON_MONITORS: Record<string, string> = {
+  "17 * * * *": "hourly-jobs",
+  "0 14 * * 1": "weekly-digest",
 };
 
 // Trace headers a caller sends would otherwise be copied into our Sentry events.
@@ -48,7 +61,12 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     const res = await requestHandler(request);
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
-    for (const [k, v] of Object.entries(frameHeaders(new URL(request.url)))) out.headers.set(k, v);
+    const url = new URL(request.url);
+    // HTML pages get their full CSP (with a nonce) from entry.server.tsx; keep it.
+    for (const [k, v] of Object.entries(frameHeaders(url))) if (k !== "Content-Security-Policy" || !out.headers.has(k)) out.headers.set(k, v);
+    // Keeps other sites' windows from holding a handle on ours. Embeds are framed, not opened, so they skip it.
+    if (!frameable(url)) out.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    if (NO_STORE_PATHS.test(url.pathname)) out.headers.set("Cache-Control", "private, no-store");
     // The header shows whether you're signed in, so pages rendered for a
     // signed-in visitor must never be stored by a shared cache.
     // Share images (/og/*) are the same for everyone, so they skip both.
@@ -77,15 +95,34 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     }
   },
 
-  // Awaited, not handed to waitUntil: withSentry sends its events when this returns.
   async scheduled(controller, env: WorkerEnv) {
-    // allSettled: one failing job mustn't end the handler while the other is still running.
-    const results = await Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
-    for (const r of results) {
-      if (r.status === "fulfilled") continue;
-      const err = (r.reason instanceof Error ? r.reason : new Error(String(r.reason))) as Error;
-      Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
-      await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+    const run = async () => {
+      // allSettled: one failing job mustn't end the handler while the other is still running.
+      const results = await Promise.allSettled([sweep(env.DB), runScheduledJobs(env as never, controller.cron)]);
+      const failures = results.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason : new Error(String(r.reason))] : []));
+      for (const err of failures) {
+        Sentry.captureException(err, { tags: { source: "cron", cron: controller.cron } });
+        await recordError(env.DB, { source: "cron", name: err.name, message: err.message, stack: err.stack }).catch(() => undefined);
+      }
+      // Thrown after both jobs are done, so the cron monitor records this run as failed.
+      if (failures.length) throw new Error(`${failures.length} scheduled job(s) failed`);
+    };
+    // In production, each run checks in with a Sentry cron monitor, so a run that never happens,
+    // hangs or fails raises an alert. Awaited, not handed to waitUntil: withSentry sends its events when this returns.
+    const slug = env.SENTRY_ENVIRONMENT === "production" ? CRON_MONITORS[controller.cron] : undefined;
+    try {
+      if (slug) {
+        await Sentry.withMonitor(slug, run, {
+          schedule: { type: "crontab", value: controller.cron },
+          timezone: "Etc/UTC",
+          checkinMargin: 10,
+          maxRuntime: 15,
+        });
+      } else {
+        await run();
+      }
+    } catch {
+      // Already reported above, job by job.
     }
   },
 } satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);

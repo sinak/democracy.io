@@ -37,3 +37,10 @@ export const HANDLE_INPUT = {
   spellCheck: false,
   title: "3 to 30 letters, numbers or dashes",
 } as const;
+
+/**
+ * Organizer updates (supporters opting in to campaign emails) aren't built yet: there's no way
+ * for an organizer to send them, or for a supporter to unsubscribe. Until there is, the opt-in
+ * boxes stay hidden and nobody is added to campaign_followers. docs/revamp-scope.md, phase 2.
+ */
+export const ORGANIZER_UPDATES = false;

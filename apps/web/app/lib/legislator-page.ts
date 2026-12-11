@@ -93,7 +93,7 @@ export function faqFor(l: Legislator): Faq[] {
   }
   faq.push({
     q: "Is Democracy.io free?",
-    a: "Yes. It's free and nonpartisan. We never sell your information or add you to a mailing list unless you ask for updates. Your message and contact details go to the office you write to, which may reply or add you to its own newsletter.",
+    a: "Yes. It's free and nonpartisan. We never sell your information or add you to a mailing list. Your message and contact details go to the office you write to, which may reply or add you to its own newsletter.",
   });
   return faq;
 }

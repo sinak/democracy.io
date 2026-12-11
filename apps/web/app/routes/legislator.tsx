@@ -161,7 +161,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
       </section>
 
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
-        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-9">
+        <main id="content" tabIndex={-1} className="flex min-w-0 flex-[999_1_560px] flex-col gap-9 outline-none">
           <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
             The fastest way to email {shortTitle(l)} is through the official contact form. Democracy.io fills it in for you and
             delivers your message to the office's inbox

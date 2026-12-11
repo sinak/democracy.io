@@ -1,3 +1,4 @@
+import { ORGANIZER_UPDATES } from "~/lib/constants";
 import { useState } from "react";
 import { Form } from "react-router";
 import { suggestChangeKind as suggestKind } from "~/lib/letter-diff";
@@ -135,7 +136,7 @@ export function CampaignForm({
           <legend className="px-1.5 text-[15px] font-semibold">Settings</legend>
           <Check name="allowStories" defaultChecked={values.allowStories}>Let supporters add their own story to the letter</Check>
           <Check name="showPublicLetters" defaultChecked={values.showPublicLetters}>Show supporters' public letters on the campaign page (they opt in per letter)</Check>
-          <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>
+          {ORGANIZER_UPDATES && <Check name="askForUpdates" defaultChecked={values.askForUpdates}>Ask supporters if I may email them updates (opt-in, off for them by default)</Check>}
           <label className="flex flex-wrap items-center gap-2.5 text-[15px]">
             Goal (people who write)
             <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field bg-paper px-2.5 py-2 text-ink placeholder:text-placeholder focus:border-ink" />
@@ -188,8 +189,7 @@ export function CampaignForm({
         <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-paper-2 p-5">
           <h2 className="font-display text-lg font-semibold">What supporters see</h2>
           <p className="text-sm leading-normal text-body">
-            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email
-            unless they opt in to updates.
+            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email.
           </p>
         </section>
       </aside>

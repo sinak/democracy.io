@@ -19,12 +19,12 @@ import {
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
-import { MAX_MESSAGE } from "~/lib/constants";
+import { MAX_MESSAGE, ORGANIZER_UPDATES } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
-import { sendEmail, simpleHtml } from "~/lib/email.server";
+import { sendCopy } from "~/lib/message-copy.server";
 import { honorific } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
 import { legislatorPath } from "@dio/core";
@@ -215,14 +215,10 @@ export async function action({ request }: Route.ActionArgs) {
       .run();
   }
 
-  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").map((o) => o.recipientName);
-  if (form.get("copy") === "on" && delivered.length) {
-    await sendEmail({
-      to: sender.email,
-      subject: `Your message to Congress: ${subject}`,
-      text: `Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.\n\nSubject: ${subject}\n\n${message}\n\n— Democracy.io`,
-      html: simpleHtml([`Here is a copy of the message you sent to ${delivered.join(", ")} through Democracy.io.`, `Subject: ${subject}`, ...message.split(/\n{2,}/)]),
-    }).catch(() => {});
+  // Offices that took the message, or will once a CAPTCHA is solved on the next page.
+  const kept = outcomes.filter((o) => o.status !== "error");
+  if (form.get("copy") === "on" && kept.length) {
+    await sendCopy({ user, typedEmail: sender.email, subject, message, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
   }
 
   const result = await signValue(
@@ -433,9 +429,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const content = (
       <div className={embed ? "" : "min-h-full bg-sand"}>
         <div className={embed ? "flex flex-wrap items-start gap-4" : "mx-auto flex max-w-[1140px] flex-wrap items-start gap-7 px-4 py-6 sm:px-6 md:py-10"}>
+          {/* The main landmark is the letter form alone: the writing help beside it is its own complementary landmark. */}
+          <main className="flex min-w-0 flex-[999_1_600px] flex-col">
           <Form
             method="post"
-            className="flex min-w-0 flex-[999_1_600px] flex-col overflow-hidden rounded-[8px] border border-line bg-paper shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
+            className="flex min-w-0 flex-col overflow-hidden rounded-[8px] border border-line bg-paper shadow-[0_12px_30px_-16px_rgba(43,43,46,0.12)]"
             aria-labelledby="write-h"
           >
             <div className="capitol-bar h-[4px] w-full" aria-hidden="true" />
@@ -764,9 +762,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       Want us to remember these next time? You can create a free account after sending.
                     </p>
                   )}
-                  <Check name="copy">Email me a copy of my message</Check>
+                  <Check name="copy">{d.userEmail ? `Email a copy of my message to ${d.userEmail}` : "Email me a copy of my message"}</Check>
                   {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
-                  {d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
+                  {ORGANIZER_UPDATES && d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
                 </div>
               </section>
 
@@ -796,6 +794,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </p>
             </div>
           </Form>
+          </main>
 
           {/* Stays mounted while a campaign letter is shown as written, so the way back to their own words survives. */}
           {(!d.campaign || d.campaign.allowStories) && (

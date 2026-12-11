@@ -1,6 +1,7 @@
 // The last step of sending, shared by the write page and by assistant (MCP) sends
 // confirmed from an emailed link: pick each office's topic, attach the campaign,
 // deliver, and follow the campaign if asked.
+import { ORGANIZER_UPDATES } from "./constants";
 import type { Legislator, MessageSender } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { env } from "./config.server";
@@ -96,7 +97,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
     },
   );
 
-  if (i.joined && i.joined.campaign.ask_for_updates && i.followUpdates) {
+  if (ORGANIZER_UPDATES && i.joined && i.joined.campaign.ask_for_updates && i.followUpdates) {
     await followCampaign(env.DB, i.joined.campaign.id, i.sender.email);
   }
   return outcomes;

@@ -101,3 +101,20 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
   in `wrangler.jsonc`, or the next deploy attaches them again.
 - **Database:** D1 Time Travel restores to any minute in the last 30 days:
   `npx wrangler d1 time-travel restore democracy-io --timestamp <ISO time>`.
+
+## Monitoring
+
+- **Uptime:** Sentry uptime monitors (org taskforceis, project democracy-io) check `https://democracy.io/health` and
+  `https://relay.democracy.io/health`. The site's `/health` answers 200 only when D1 answers and the relay's own
+  `/health` does; otherwise 503 with `{"database": …, "relay": …}` (app/lib/health.server.ts).
+- **Scheduled jobs:** in production, each cron run checks in with a Sentry cron monitor (`hourly-jobs`, `weekly-digest`,
+  workers/app.ts), so a run that never happens or hangs raises an alert. Staging doesn't check in.
+- **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when deliveries fail or get stuck, or OpenRouter
+  spending passes 80% (app/lib/alerts.server.ts).
+
+## Security headers
+
+workers/app.ts adds HSTS (6 months, no subdomains or preload yet), COOP, and `Cache-Control: private, no-store` on
+pages whose URLs carry signed tokens. HTML pages get a nonce-based Content-Security-Policy from entry.server.tsx
+(app/lib/csp.ts); violations land in /admin/feedback as "CSP blocked …" errors via /api/csp-report. A new outside
+script, font, frame or fetch target needs an entry in app/lib/csp.ts, or browsers will block it.

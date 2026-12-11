@@ -92,7 +92,7 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
       <SiteHeader>
         <Breadcrumbs items={crumbs} />
       </SiteHeader>
-      <main className="mx-auto max-w-[1180px] px-6 pt-10 pb-18">
+      <main id="content" tabIndex={-1} className="mx-auto max-w-[1180px] px-6 pt-10 pb-18 outline-none">
         {area && <p className="text-sm font-semibold text-link">{area.name}</p>}
         <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] leading-tight font-bold">{topic.name}</h1>
 
@@ -192,7 +192,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   return (
     <div className="min-h-screen font-sans">
       <SiteHeader />
-      <main className="mx-auto max-w-[1180px] px-6 pt-12 pb-20">
+      <main id="content" tabIndex={-1} className="mx-auto max-w-[1180px] px-6 pt-12 pb-20 outline-none">
         <h1 className="font-display text-3xl font-bold">We couldn't find that topic</h1>
         <p className="mt-3 text-lg text-body">
           It may have been renamed. See <Link to="/topics">all topics</Link>.

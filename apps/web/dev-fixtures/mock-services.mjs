@@ -45,6 +45,8 @@ createServer(async (req, res) => {
       return json(res, 404, {});
     }
   }
+  // The relay's health check (/health in app/routes/health.ts asks it).
+  if (p === "/health") return json(res, 200, { status: "ok" });
   // Workers AI Whisper stand-in: canned words, so voice notes can be tested without a Cloudflare login.
   if (p === "/transcribe") {
     const seconds = Math.max(0, (raw.length - 44) / 32000);

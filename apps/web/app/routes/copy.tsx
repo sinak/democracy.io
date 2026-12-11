@@ -1,0 +1,61 @@
+// A guest's copy of their message, opened from the link in their "Email me a copy" email
+// (lib/message-copy.server.ts). The signed link is the only key, so the page is never cached or indexed.
+import type { Route } from "./+types/copy";
+import { Link } from "react-router";
+import { Page } from "~/components/site";
+import { readCopy } from "~/lib/message-copy.server";
+
+const OFFICE_STATUS: Record<string, { text: string; tone: string }> = {
+  success: { text: "Delivered", tone: "text-success" },
+  queued: { text: "Still sending", tone: "text-body" },
+  captcha_needed: { text: "Not delivered yet: the office's form asks for a CAPTCHA", tone: "text-link" },
+  error: { text: "Didn't go through", tone: "text-danger" },
+};
+
+export function meta() {
+  return [{ title: "Your message · Democracy.io" }, { name: "robots", content: "noindex" }];
+}
+
+export async function loader({ request }: Route.LoaderArgs) {
+  return { copy: await readCopy(new URL(request.url).searchParams.get("t")) };
+}
+
+export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
+  return (
+    <Page>
+      <main className="mx-auto max-w-[720px] px-6 pt-12 pb-20">
+        {copy ? (
+          <>
+            <h1 className="font-display text-4xl font-bold">Your message</h1>
+            <p className="mt-2 text-[15px] text-muted">
+              Written on{" "}
+              {new Date(copy.sentAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}.
+              {copy.offices.length > 1 && " Each office got its own greeting."}
+            </p>
+            <ul className="mt-4 flex flex-col gap-1 text-[15px]">
+              {copy.offices.map((o) => (
+                <li key={o.name} className="flex flex-wrap gap-x-2">
+                  <span className="font-semibold text-ink">{o.name}</span>
+                  <span className={OFFICE_STATUS[o.status]?.tone ?? "text-muted"}>{OFFICE_STATUS[o.status]?.text ?? "Status unknown"}</span>
+                </li>
+              ))}
+            </ul>
+            <article className="mt-8 rounded-[8px] border border-line bg-paper-2 p-5 text-[17px] leading-relaxed text-body sm:p-6">
+              {copy.subject && <h2 className="mb-4 font-display text-xl font-semibold text-ink">{copy.subject}</h2>}
+              <div className="whitespace-pre-wrap">{copy.body}</div>
+            </article>
+            <p className="mt-6 text-[15px] text-muted">Save or print this page to keep it: the link stops working 30 days after you sent the message.</p>
+          </>
+        ) : (
+          <>
+            <h1 className="font-display text-4xl font-bold">This link has expired or is incomplete</h1>
+            <p className="mt-4 text-lg text-body">Copy links work for 30 days.</p>
+          </>
+        )}
+        <p className="mt-8">
+          <Link to="/">Write another message</Link>
+        </p>
+      </main>
+    </Page>
+  );
+}

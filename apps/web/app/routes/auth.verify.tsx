@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { redirect } from "react-router";
 import type { Route } from "./+types/auth.verify";
 import { Page, buttonPrimary } from "~/components/site";
@@ -30,6 +31,8 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Verify({ loaderData, actionData }: Route.ComponentProps) {
+  // A second tap would post the used token again and show "expired".
+  const [busy, setBusy] = useState(false);
   return (
     <Page>
       <main className="mx-auto flex max-w-[480px] flex-col gap-5 px-6 pt-14 pb-20">
@@ -40,10 +43,10 @@ export default function Verify({ loaderData, actionData }: Route.ComponentProps)
             <Link to={`/sign-in?next=${encodeURIComponent(actionData.next)}`} className={buttonPrimary + " self-start"}>Get a new link</Link>
           </>
         ) : (
-          <form method="post" className="flex flex-col gap-4">
+          <form method="post" onSubmit={() => setBusy(true)} className="flex flex-col gap-4">
             <h1 className="font-display text-4xl font-bold">Sign in to Democracy.io</h1>
             <input type="hidden" name="token" value={loaderData.token} />
-            <button className={buttonPrimary}>Continue</button>
+            <button disabled={busy} className={buttonPrimary}>Continue</button>
           </form>
         )}
       </main>

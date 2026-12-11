@@ -31,7 +31,8 @@ interface CronEnv {
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
   const now = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM sign_in_tokens WHERE expires_at < ?").bind(now),
+    // Kept a day past expiry so "Get a new link" on a dead link still knows where it was going.
+    env.DB.prepare("DELETE FROM sign_in_tokens WHERE expires_at < ?").bind(daysAgo(1)),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM pending_sends WHERE expires_at < ?").bind(now),
     // Feedback is kept for a year; error groups nobody filed fade after 90 days.

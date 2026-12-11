@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { data, Form, redirect } from "react-router";
 import { HANDLE_INPUT } from "~/lib/constants";
 import type { Route } from "./+types/welcome";
@@ -26,7 +26,7 @@ export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const v = String(form.get("visibility") ?? "");
   if (!["private", "selective", "public"].includes(v)) {
-    return data({ errors: ["Choose one of the three options. You can change it any time."] }, { status: 400 });
+    return data({ errors: ["Choose one of the three options. You can change it any time."], values: { visibility: "", handle: String(form.get("handle") ?? "") } }, { status: 400 });
   }
   const current = await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null }>();
   // Private needs no address, so whatever is in the box (a password manager may fill it) is ignored.
@@ -34,10 +34,12 @@ export async function action({ request }: Route.ActionArgs) {
   const handle = typed || current?.handle || null;
   // A profile others can see needs an address to link to.
   if (v !== "private") {
-    if (!handle) return data({ errors: ["Pick a profile address so your page has a link, or choose \"Private\"."] }, { status: 400 });
-    if (!/^[a-z0-9-]{3,30}$/.test(handle)) return data({ errors: ["Profile address: 3 to 30 lowercase letters, numbers or dashes."] }, { status: 400 });
+    // What was chosen and typed comes back, so the form is still filled in without JavaScript.
+    const values = { visibility: v, handle: typed };
+    if (!handle) return data({ errors: ["Pick a profile address so your page has a link, or choose \"Private\"."], values }, { status: 400 });
+    if (!/^[a-z0-9-]{3,30}$/.test(handle)) return data({ errors: ["Profile address: 3 to 30 lowercase letters, numbers or dashes."], values }, { status: 400 });
     const taken = await env.DB.prepare("SELECT 1 FROM profiles WHERE handle = ? AND user_id <> ?").bind(handle, user.id).first();
-    if (taken) return data({ errors: ["That profile address is taken. Try another."] }, { status: 400 });
+    if (taken) return data({ errors: ["That profile address is taken. Try another."], values }, { status: 400 });
   }
   await env.DB.prepare("UPDATE profiles SET visibility = ?, handle = ?, updated_at = ? WHERE user_id = ?")
     .bind(v, handle, new Date().toISOString(), user.id)
@@ -50,7 +52,14 @@ export async function action({ request }: Route.ActionArgs) {
 
 
 export default function Welcome({ loaderData, actionData }: Route.ComponentProps) {
-  const [choice, setChoice] = useState<string | null>(null);
+  const values = actionData && "values" in actionData ? actionData.values : undefined;
+  const [choice, setChoice] = useState<string | null>(values?.visibility || null);
+  const form = useRef<HTMLFormElement>(null);
+  // An option tapped before the page's JavaScript loaded (slow phone, restored tab) fired no change event.
+  useEffect(() => {
+    const checked = form.current?.querySelector<HTMLInputElement>('input[name="visibility"]:checked');
+    if (checked) setChoice(checked.value);
+  }, []);
   return (
     <Page>
       <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-6 pt-14 pb-20">
@@ -58,14 +67,14 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
           <h1 className="font-display text-4xl font-bold">You're signed in. One question.</h1>
           <p className="mt-3 text-lg text-body">Who can see your Democracy.io profile? You can change this any time in your account.</p>
         </div>
-        <Form method="post" className="flex flex-col gap-4">
+        <Form ref={form} method="post" className="flex flex-col gap-4">
           <input type="hidden" name="next" value={loaderData.next} />
           <ErrorList errors={actionData?.errors} />
           <fieldset className="flex flex-col gap-3">
             <legend className="sr-only">Profile visibility</legend>
             {VISIBILITY_OPTIONS.map((o) => (
               <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-4 has-[:checked]:border-ink has-[:checked]:bg-sand">
-                <input type="radio" name="visibility" value={o.value} required onChange={() => setChoice(o.value)} className="mt-1 size-4 accent-link" />
+                <input type="radio" name="visibility" value={o.value} required defaultChecked={values?.visibility === o.value} onChange={() => setChoice(o.value)} className="mt-1 size-4 accent-link" />
                 <span>
                   <span className="block font-semibold">{o.title}</span>
                   <span className="block text-[15px] text-body">{o.body}</span>
@@ -79,7 +88,7 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
               Profile address <span className="font-normal text-muted">{choice ? "(letters, numbers or dashes)" : "(letters, numbers or dashes; needed unless you choose Private)"}</span>
               <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                 democracy.io/u/
-                <input name="handle" {...HANDLE_INPUT} required={choice !== null} autoComplete="off" className={inputClass} />
+                <input name="handle" {...HANDLE_INPUT} defaultValue={values?.handle} required={choice !== null} autoComplete="off" className={inputClass} />
               </span>
             </label>
           )}

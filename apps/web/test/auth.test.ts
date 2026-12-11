@@ -49,6 +49,9 @@ describe("email sign-in", () => {
     const token = await createSignInToken(db, "again@example.com", "/campaigns/new?topic=x", t0);
     await consumeSignInToken(db, token, t0 + 31 * 60_000);
     expect(await signInTokenRedirect(db, token)).toBe("/campaigns/new?topic=x");
+    const used = await createSignInToken(db, "again@example.com", "/c/cause", t0);
+    await consumeSignInToken(db, used, t0);
+    expect(await signInTokenRedirect(db, used)).toBe("/c/cause");
     expect(await signInTokenRedirect(db, "0".repeat(64))).toBeNull();
   });
 

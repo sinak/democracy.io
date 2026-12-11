@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { consumeSignInToken, createSignInToken, deleteAccount, safeRedirect, userFromSessionToken } from "../app/lib/auth.server";
+import { consumeSignInToken, createSignInToken, deleteAccount, pagePath, requireUser, safeRedirect, userFromSessionToken } from "../app/lib/auth.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
 let db: D1Database;
@@ -38,6 +38,34 @@ describe("email sign-in", () => {
     expect(safeRedirect("//evil.example")).toBe("/account");
     expect(safeRedirect("/\\evil.example")).toBe("/account");
     expect(safeRedirect("/c/thing")).toBe("/c/thing");
+  });
+
+  // Reported 2026-12-11: "Start a campaign" while signed out, sign in, pick a
+  // profile setting, Continue: "Page not found" at /campaigns/new.data.
+  it("sends people back to the page they asked for, not a data URL", async () => {
+    const signedOut = async (url: string) => {
+      try {
+        await requireUser(db, new Request(url));
+      } catch (res) {
+        return new URL((res as Response).headers.get("Location")!, "https://democracy.io").searchParams.get("next");
+      }
+      throw new Error("expected a redirect to sign in");
+    };
+    // A click on a link: the loader runs for the data URL.
+    expect(await signedOut("https://democracy.io/campaigns/new.data")).toBe("/campaigns/new");
+    expect(await signedOut("https://democracy.io/campaigns/new.data?topic=climate&_routes=root%2Croutes%2Fcampaigns-new")).toBe("/campaigns/new?topic=climate");
+    expect(await signedOut("https://democracy.io/c/my-cause/edit.data?_routes=routes%2Fcampaign-edit")).toBe("/c/my-cause/edit");
+    expect(await signedOut("https://democracy.io/_.data?index")).toBe("/");
+    // A page load: unchanged.
+    expect(await signedOut("https://democracy.io/account?tab=letters")).toBe("/account?tab=letters");
+
+    // Links and welcome pages made before the fix still land on the page.
+    expect(safeRedirect("/campaigns/new.data")).toBe("/campaigns/new");
+    expect(safeRedirect("/campaigns/new.data?topic=climate")).toBe("/campaigns/new?topic=climate");
+    expect(safeRedirect("/_.data")).toBe("/");
+    expect(safeRedirect("//_.data")).toBe("/account");
+    expect(pagePath("/write?a=b%20c#join")).toBe("/write?a=b%20c#join");
+    expect(pagePath("/topics?index=x&index")).toBe("/topics?index=x");
   });
 
   it("deletes an account and everything personal tied to it", async () => {

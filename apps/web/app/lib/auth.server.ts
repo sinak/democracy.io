@@ -25,10 +25,43 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
+/**
+ * The page a path is for, without React Router's data-request details. On a
+ * client-side navigation the loader's request.url is the data URL
+ * (/campaigns/new.data, /_.data for "/", ?_routes=…), which is no page: sent
+ * back as a redirect target it shows "Page not found". Plain string work, so
+ * nothing gets resolved or cleaned up the way new URL() would.
+ */
+export function pagePath(path: string): string {
+  const hashAt = path.indexOf("#");
+  const hash = hashAt === -1 ? "" : path.slice(hashAt);
+  const rest = hashAt === -1 ? path : path.slice(0, hashAt);
+  const queryAt = rest.indexOf("?");
+  let pathname = queryAt === -1 ? rest : rest.slice(0, queryAt);
+  let query = queryAt === -1 ? "" : rest.slice(queryAt);
+  if (pathname.endsWith("/_.data")) pathname = pathname.slice(0, -"_.data".length);
+  else if (pathname.endsWith(".data")) pathname = pathname.slice(0, -".data".length);
+  // Rewritten only when it holds React Router's own params, so other queries keep their exact encoding.
+  const params = new URLSearchParams(query);
+  if (params.has("_routes") || params.getAll("index").some((v) => !v)) {
+    params.delete("_routes");
+    // An empty ?index marks an index route's data request; a real ?index=x stays.
+    const index = params.getAll("index").filter(Boolean);
+    params.delete("index");
+    for (const v of index) params.append("index", v);
+    const search = params.toString();
+    query = search ? `?${search}` : "";
+  }
+  return pathname + query + hash;
+}
+
 /** Only same-site paths, so a sign-in link can't bounce people elsewhere. */
 export function safeRedirect(to: string | null | undefined, fallback = "/account"): string {
   if (!to || !to.startsWith("/") || to.startsWith("//") || to.startsWith("/\\")) return fallback;
-  return to;
+  // Links made before the fix below can still carry a data URL (/campaigns/new.data).
+  const page = pagePath(to);
+  if (!page.startsWith("/") || page.startsWith("//") || page.startsWith("/\\")) return fallback;
+  return page;
 }
 
 export async function createSignInToken(db: D1Database, email: string, redirectTo: string | null, now = Date.now()): Promise<string> {
@@ -92,8 +125,9 @@ export async function getUser(db: D1Database, request: Request): Promise<User | 
 export async function requireUser(db: D1Database, request: Request): Promise<User> {
   const user = await getUser(db, request);
   if (!user) {
+    // The page asked for, not the data URL of a client-side navigation (see pagePath).
     const url = new URL(request.url);
-    throw redirect(`/sign-in?next=${encodeURIComponent(url.pathname + url.search)}`);
+    throw redirect(`/sign-in?next=${encodeURIComponent(pagePath(url.pathname + url.search))}`);
   }
   return user;
 }

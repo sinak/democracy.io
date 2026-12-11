@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assembleOwnWords, canOfferFuller, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
+import { assembleOwnWords, canOfferFuller, fullerProblem, DEFAULT_QUESTIONS, fullerDraft, groundingQuestions, isThin, tightenSuggestions, validEdits, validFuller } from "../app/lib/socratic.server";
 import { promptForOwnAi } from "../app/lib/own-ai-prompt";
 
 const reply = (content: unknown) =>
@@ -44,7 +44,7 @@ describe("Find your words", () => {
 
   it("offers a fuller version only for short notes, when the office's limit leaves room", () => {
     expect(isThin("Protect Poker Flat. Don't let them build there.")).toBe(true);
-    expect(isThin("word ".repeat(120))).toBe(false);
+    expect(isThin("word ".repeat(200))).toBe(false);
     expect(canOfferFuller("Protect Poker Flat.", 4000)).toBe(true);
     expect(canOfferFuller("Protect Poker Flat.", 500)).toBe(false);
     expect(canOfferFuller("word ".repeat(85), 700)).toBe(false);
@@ -93,9 +93,81 @@ describe("Find your words", () => {
     expect(sent).toBeNull();
   });
 
+  it("only vouches for personal details the writer gave about themselves", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    expect(fullerProblem("I support nurses.", "As a nurse, I support nurses and safe staffing in every hospital." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("I'm a nurse and I support safe staffing.", "As a nurse, I support safe staffing in every hospital across the country." + pad, 2000)).toBeNull();
+    expect(fullerProblem("I worry about homeless shelters.", "My home is near a shelter, and I worry about homeless shelters." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("My doctor supports the program.", "As a doctor, I support the program and want it funded." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("I have two kids and want safer schools.", "I have two kids, and my kids deserve safer schools across the country." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Protect the park.", "My neighborhood floods every winter, so please protect the park." + pad, 2000)).toMatch(/personal detail/);
+    expect(fullerProblem("Protect the park.", "Our young kids play there every day, so please protect the park." + pad, 2000)).toMatch(/personal detail/);
+  });
+
+  it("keeps numbers from the news brief in their context", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    expect(fullerProblem("Fund school counselors.", "The House has scheduled a markup of H.R. 4821. Please fund school counselors here." + pad, 2000, news)).toBeNull();
+    expect(fullerProblem("Fund school counselors.", "Counselors serve 4821 residents, so please fund school counselors." + pad, 2000, news)).toMatch(/out of context/);
+    // Copied as the brief has it, punctuation and all.
+    const vote = ["The Senate voted 52 to 48 on the bill (H.R. 4821)."];
+    expect(fullerProblem("Fund school counselors.", "The Senate voted 52 to 48 on H.R. 4821. Please fund school counselors." + pad, 2000, vote)).toBeNull();
+    // Little words like "up to" don't make a number fit another use.
+    const grants = ["The program offers up to 50 grants a year."];
+    expect(fullerProblem("Fund the program.", "The program offers up to 50 grants a year. Please fund the program." + pad, 2000, grants)).toBeNull();
+    expect(fullerProblem("Fund the program.", "We serve up to 50 families here. Please fund the program." + pad, 2000, grants)).toMatch(/out of context/);
+  });
+
+  it("checks the writer's own numbers, negations and bill positions", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    // The note's own amounts, "$" and all, and "one" as a pronoun.
+    expect(fullerProblem("Insulin costs me $35 a month and I'd accept one cap.", "Insulin costs me $35 a month, and I would accept a cap like that one or any other." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Cap insulin prices.", "No one should pay this much, so please cap insulin prices for everyone." + pad, 2000)).toBeNull();
+    expect(fullerProblem("Cap insulin prices.", "Insulin costs $35 here, so please cap insulin prices for everyone." + pad, 2000)).toMatch(/number/);
+    // "I have no kids" vouches for no kids.
+    expect(fullerProblem("I have no kids but want safer schools.", "My kids deserve safer schools, and so do all the others here." + pad, 2000)).toMatch(/personal detail/);
+    // Role fragments and digit counts the writer gave.
+    expect(fullerProblem("Navy veteran. Fund the VA.", "As a veteran, I ask you to fund the VA and keep its clinics open." + pad, 2000)).toBeNull();
+    expect(fullerProblem("I have 2 kids and want safer schools.", "I have 2 kids, and my kids deserve safer schools across the country." + pad, 2000)).toBeNull();
+    // Hyphenated numbers are still numbers.
+    expect(fullerProblem("Fund school counselors.", "A 12-year-old should have a counselor, so please fund school counselors." + pad, 2000)).toMatch(/number 12/);
+    // A position on a bill only if the writer named it.
+    const news = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    expect(fullerProblem("Fund school counselors.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toMatch(/position on a bill/);
+    expect(fullerProblem("Please support H.R. 4821.", "Please support H.R. 4821 and fund school counselors in our district." + pad, 2000, news)).toBeNull();
+  });
+
+  it("handles the reviewers' cases both ways", () => {
+    const pad = " Please tell me where you stand on this and what you plan to do about it soon, and thank you for reading.";
+    const f = (d: string, text: string, src: string[] = []) => fullerProblem(d, text + pad, 2000, src);
+    const brief = ["The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act."];
+    // A role word used as a modifier isn't a role.
+    expect(f("Protect student loans.", "As a student, I ask you to protect student loans for everyone.")).toMatch(/personal detail/);
+    expect(f("Raise teacher pay.", "As a teacher, I ask you to raise teacher pay across the country.")).toMatch(/personal detail/);
+    expect(f("Fix roads.", "As a truck driver, I ask you to fix roads in our district.")).toMatch(/personal detail/);
+    // An invented "no kids" is still invented.
+    expect(f("Protect schools.", "I have no children, but please protect schools in our district.")).toMatch(/personal detail/);
+    // Mom is mother; a parent has kids; kids don't say mother or father.
+    expect(f("I'm a mom. Protect schools.", "As a mother, I ask you to protect schools in our district.")).toBeNull();
+    expect(f("Parent of two. Protect schools.", "My kids go to school here, so please protect schools in our district.")).toBeNull();
+    expect(f("I have kids. Protect schools.", "As a father, I ask you to protect schools in our district.")).toMatch(/personal detail/);
+    expect(f("I'm a K-12 teacher. Fund schools.", "As a K-12 teacher, I ask you to fund schools in our district.")).toBeNull();
+    expect(f("Rents rose 15% here.", "Rents rose 15 percent here, so please act on housing costs.")).toBeNull();
+    // The writer's "support the counselor bill" lets the letter name it; the brief alone doesn't.
+    expect(f("Please support the counselor bill.", "Please support H.R. 4821, the School Counselor Workforce Act, and fund counselors.", brief)).toBeNull();
+    expect(f("Please support the counselor bill.", "Please support HR 4821 and fund counselors in our district.", brief)).toBeNull();
+    expect(f("Fund school counselors.", "Please support the School Counselor Workforce Act (H.R. 4821) and fund counselors.", brief)).toMatch(/position on a bill/);
+    expect(f("Fund school counselors.", "Please support counselors and urge Congress to act this year on funding.")).toBeNull();
+    // "Dec. 8" in the brief is "December 8" in the letter, whatever comes next.
+    const nda = ["The House voted on the NDAA on Dec. 8."];
+    expect(f("Stop a war with Iran.", "The House voted on December 8. On that day leaders spoke. Please stop a war with Iran.", nda)).toBeNull();
+    expect(f("Stop a war with Iran.", "The House voted on December 8. House Democrats spoke. Please stop a war with Iran.", nda)).toBeNull();
+    expect(f("Cap insulin.", "My insulin costs $35/month, so please cap insulin.", ["Medicare spends $35 billion a year."])).toMatch(/out of context/);
+  });
+
   it("allows numbers from the news brief", async () => {
     const note = "Please support the counselor bill.";
-    const fuller = "I live in Oakland, CA and write as your constituent. Please support H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and the bill is up for a vote soon. Please tell me where you stand on it and what you plan to do.";
+    const fuller = "I live in Oakland, CA and write as your constituent. The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act. Schools here need counselors, and I hope you will back them. Please tell me where you stand on it and what you plan to do.";
     const out = await fullerDraft(
       { apiKey: "k" },
       { draft: note, recipients: ["Senator Padilla"], place: "Oakland, CA", maxLength: 3000, news: { id: "edu", topic: "Counselors", summary: "The House scheduled a markup of H.R. 4821, the School Counselor Workforce Act." } },
@@ -105,36 +177,23 @@ describe("Find your words", () => {
   });
 });
 
-import { applyEdits, refreshContexts, toggleAt, toggleEdit } from "../app/lib/applied-edits";
+import { applyEdits } from "../app/lib/applied-edits";
 
-describe("edits made directly, with undo", () => {
-  const edits = [
-    { original: "please take action", replacement: "please act", reason: "" },
-    { original: " really", replacement: "", reason: "" },
-  ];
-  it("makes the edits and undoes the right one, even when the wording repeats", () => {
-    const { text, applied } = applyEdits("I ask you, please act. It is really bad, so please take action.", edits);
+describe("edits made directly", () => {
+  it("makes each edit at its one spot", () => {
+    const { text, applied } = applyEdits("I ask you, please act. It is really bad, so please take action.", [
+      { original: "please take action", replacement: "please act", reason: "" },
+      { original: " really", replacement: "", reason: "" },
+    ]);
     expect(text).toBe("I ask you, please act. It is bad, so please act.");
-    const undone = toggleEdit(text, applied[0])!;
-    expect(undone).toBe("I ask you, please act. It is bad, so please take action.");
-    // A deletion can be undone at its own spot, not at the start.
-    expect(toggleEdit(text, applied[1])).toBe("I ask you, please act. It is really bad, so please act.");
-    // Redo after the person typed elsewhere.
-    const typed = `${undone} Thanks.`;
-    expect(toggleEdit(typed, { ...applied[0], undone: true })).toBe("I ask you, please act. It is bad, so please act. Thanks.");
-  });
-  it("gives up rather than guess when the spot is gone", () => {
-    const { applied } = applyEdits("so please take action", edits);
-    expect(toggleEdit("please act, please act", applied[0])).toBeNull();
-    expect(toggleEdit("something else entirely", applied[0])).toBeNull();
+    expect(applied).toBe(2);
   });
   it("finds each edit in the text as written, not in words an earlier edit put in", () => {
-    const { text, applied } = applyEdits("The plan is bad.", [
+    const { text } = applyEdits("The plan is bad.", [
       { original: "bad", replacement: "a bad plan", reason: "" },
       { original: "plan", replacement: "proposal", reason: "" },
     ]);
     expect(text).toBe("The proposal is a bad plan.");
-    expect(applied.map((e) => e.original)).toEqual(["bad", "plan"]);
     // Wording that appears twice is left alone rather than guessed at.
     expect(applyEdits("I oppose a ban. We can ban dumping.", [{ original: "ban", replacement: "prohibit", reason: "" }]).text).toBe(
       "I oppose a ban. We can ban dumping.",
@@ -145,59 +204,7 @@ describe("edits made directly, with undo", () => {
       { original: "action", replacement: "steps", reason: "" },
     ]);
     expect(o.text).toBe("please act now");
-    expect(o.applied).toHaveLength(1);
-  });
-  it("never undoes a common word somewhere else once its own spot is gone", () => {
-    const { applied } = applyEdits("I think we need the funding.", [{ original: "I think we need", replacement: "We need", reason: "" }]);
-    // The person rewrote everything around it; "We need" appears in new words only.
-    expect(toggleEdit("Honestly. We need roads. Also more.", applied[0])).toBeNull();
-    // One side of the context is enough when it's unique.
-    expect(toggleEdit("We need the funding. Thanks!", applied[0])).toBe("I think we need the funding. Thanks!");
-  });
-  it("doesn't undo on a full stop's worth of context", () => {
-    const { text, applied } = applyEdits("Please act. We need help. Please do take action.", [
-      { original: "Please do take action", replacement: "Please act", reason: "" },
-    ]);
-    expect(text).toBe("Please act. We need help. Please act.");
-    // They rewrote the edited sentence; the first one must stay as it is.
-    expect(toggleEdit("Please act. We need help. Please vote.", applied[0])).toBeNull();
-  });
-  it("doesn't put a removed phrase back into new words typed at its spot", () => {
-    const { text, applied } = applyEdits("The road is really very dangerous for kids.", [{ original: " really very", replacement: "", reason: "" }]);
-    expect(text).toBe("The road is dangerous for kids.");
-    expect(toggleEdit("The road is now dangerous for kids.", applied[0])).toBeNull();
-  });
-  it("undoes removals side by side in their own order", () => {
-    const { text, applied } = applyEdits("Please really truly act.", [
-      { original: " really", replacement: "", reason: "" },
-      { original: " truly", replacement: "", reason: "" },
-    ]);
-    expect(text).toBe("Please act.");
-    const a = toggleAt(text, applied, 1)!;
-    expect(a.text).toBe("Please truly act.");
-    expect(toggleAt(a.text, a.edits, 0)!.text).toBe("Please really truly act.");
-  });
-  it("keeps neighbouring undos working after one is toggled", () => {
-    const { text, applied } = applyEdits("It is very very bad and very sad.", [
-      { original: "very very bad", replacement: "terrible", reason: "" },
-      { original: " and very sad", replacement: "", reason: "" },
-    ]);
-    expect(text).toBe("It is terrible.");
-    const a = toggleAt(text, applied, 1)!;
-    expect(a.text).toBe("It is terrible and very sad.");
-    const b = toggleAt(a.text, a.edits, 0)!;
-    expect(b.text).toBe("It is very very bad and very sad.");
-    const c = toggleAt(b.text, b.edits, 1)!;
-    expect(c.text).toBe("It is very very bad.");
-    const d = toggleAt(c.text, c.edits, 0)!;
-    expect(d.text).toBe("It is terrible.");
-  });
-  it("reads contexts from the text that goes in the Message box", () => {
-    const { text, applied } = applyEdits("Fix the road.", [{ original: "Fix", replacement: "Please fix", reason: "" }]);
-    const box = `My earlier note.\n\n${text}`;
-    const edits = refreshContexts(box, applied);
-    expect(edits[0].before).toBe("My earlier note.\n\n".slice(-16));
-    expect(toggleEdit(box, edits[0])).toBe("My earlier note.\n\nFix the road.");
+    expect(o.applied).toBe(1);
   });
   it("leaves $ patterns alone", () => {
     const { text } = applyEdits("costs a lot", [{ original: "a lot", replacement: "$5's worth", reason: "" }]);

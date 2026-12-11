@@ -222,3 +222,45 @@ details.capitol-faq > summary::-webkit-details-marker {
 .dio-embed input[type="radio"] {
   accent-color: var(--dio-accent, #d23c0e);
 }
+
+/* The Message box while Writing help writes into it (routes/write.tsx), so the eye goes there. */
+@keyframes msg-writing {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(200, 52, 15, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(200, 52, 15, 0.14);
+  }
+}
+.msg-writing {
+  border-color: #c8340f;
+  animation: msg-writing 1.3s ease-in-out infinite;
+}
+@keyframes msg-done {
+  from {
+    box-shadow: 0 0 0 5px rgba(31, 107, 58, 0.3);
+    background-color: var(--color-success-tint);
+  }
+}
+.msg-done {
+  animation: msg-done 1.8s ease-out;
+}
+@keyframes msg-dot {
+  50% {
+    opacity: 0.25;
+  }
+}
+.msg-dot {
+  animation: msg-dot 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-writing {
+    animation: none;
+    box-shadow: 0 0 0 4px rgba(200, 52, 15, 0.22);
+  }
+  .msg-done,
+  .msg-dot {
+    animation: none;
+  }
+}

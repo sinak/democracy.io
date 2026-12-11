@@ -4,7 +4,7 @@ import { env } from "~/lib/config.server";
 import { hashIp } from "~/lib/crypto.server";
 import { clientIp, readAddress } from "~/lib/flow.server";
 import { hit } from "~/lib/rate-limit.server";
-import { DEFAULT_QUESTIONS, assembleOwnWords, canOfferFuller, fullerDraft, groundingQuestions, tightenSuggestions } from "~/lib/socratic.server";
+import { DEFAULT_QUESTIONS, OWN_DRAFT_THIN_WORDS, assembleOwnWords, canOfferFuller, wordCount, fullerDraft, groundingQuestions, tightenSuggestions } from "~/lib/socratic.server";
 import { briefFor, currentBriefs, type TopicBrief } from "~/lib/news.server";
 
 const publicBrief = (b: TopicBrief | null) => (b ? { name: b.name, slug: b.slug, summary: b.summary, sources: b.sources, generatedAt: b.generatedAt } : null);
@@ -52,7 +52,8 @@ export async function action({ request }: Route.ActionArgs) {
     const maxLength = Math.min(Number(body.maxLength) || 10_000, 10_000);
     if (body.step === "tighten") {
       // A short note can also get a fuller version, which the page asks for separately (on a click).
-      const thin = canOfferFuller(draft, maxLength);
+      // Their own finished draft is only rewritten in full when it's quite short; longer ones are tidied.
+      const thin = canOfferFuller(draft, maxLength) && (!fromDraft || wordCount(draft) < OWN_DRAFT_THIN_WORDS);
       if (!llm.apiKey) return Response.json({ draft, edits: [], thin: false, aiOff: true }, { headers });
       const tid = await topicIdFor(body);
       const brief = tid ? await briefFor(env.DB, tid).catch(() => null) : null;

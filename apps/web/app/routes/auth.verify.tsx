@@ -2,7 +2,7 @@ import { redirect } from "react-router";
 import type { Route } from "./+types/auth.verify";
 import { Page, buttonPrimary } from "~/components/site";
 import { env } from "~/lib/config.server";
-import { consumeSignInToken, sessionCookie } from "~/lib/auth.server";
+import { consumeSignInToken, safeRedirect, sessionCookie, signInTokenRedirect } from "~/lib/auth.server";
 import { Link } from "react-router";
 
 export function meta() {
@@ -19,7 +19,11 @@ export function loader({ request }: Route.LoaderArgs) {
 export async function action({ request }: Route.ActionArgs) {
   const token = String((await request.formData()).get("token") ?? "");
   const result = /^[0-9a-f]{64}$/.test(token) ? await consumeSignInToken(env.DB, token) : null;
-  if (!result) return { error: true };
+  // "Get a new link" keeps where the old link was going (a campaign, say).
+  if (!result) {
+    const next = /^[0-9a-f]{64}$/.test(token) ? await signInTokenRedirect(env.DB, token) : null;
+    return { error: true, next: safeRedirect(next) };
+  }
   const profile = await env.DB.prepare("SELECT visibility FROM profiles WHERE user_id = ?").bind(result.user.id).first<{ visibility: string | null }>();
   const dest = profile?.visibility ? result.redirectTo : `/welcome?next=${encodeURIComponent(result.redirectTo)}`;
   throw redirect(dest, { headers: { "Set-Cookie": await sessionCookie.serialize(result.sessionToken) } });
@@ -33,7 +37,7 @@ export default function Verify({ loaderData, actionData }: Route.ComponentProps)
           <>
             <h1 className="font-display text-4xl font-bold">That link has expired</h1>
             <p className="text-lg text-body">Sign-in links work once and last 30 minutes. Ask for a new one.</p>
-            <Link to="/sign-in" className={buttonPrimary + " self-start"}>Get a new link</Link>
+            <Link to={`/sign-in?next=${encodeURIComponent(actionData.next)}`} className={buttonPrimary + " self-start"}>Get a new link</Link>
           </>
         ) : (
           <form method="post" className="flex flex-col gap-4">

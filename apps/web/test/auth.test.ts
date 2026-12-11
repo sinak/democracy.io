@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { consumeSignInToken, createSignInToken, deleteAccount, pagePath, requireUser, safeRedirect, userFromSessionToken } from "../app/lib/auth.server";
+import { consumeSignInToken, createSignInToken, deleteAccount, pagePath, requireUser, safeRedirect, signInTokenRedirect, userFromSessionToken } from "../app/lib/auth.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
 let db: D1Database;
@@ -38,6 +38,18 @@ describe("email sign-in", () => {
     expect(safeRedirect("//evil.example")).toBe("/account");
     expect(safeRedirect("/\\evil.example")).toBe("/account");
     expect(safeRedirect("/c/thing")).toBe("/c/thing");
+    // Browsers drop tabs and newlines: "/\t/evil.example" would load evil.example.
+    expect(safeRedirect("/\t/evil.example")).toBe("/account");
+    expect(safeRedirect(decodeURIComponent("/%0A/evil.example"))).toBe("/account");
+    expect(safeRedirect("/\u007f")).toBe("/account");
+  });
+
+  it("remembers where a used or expired link was going", async () => {
+    const t0 = Date.now();
+    const token = await createSignInToken(db, "again@example.com", "/campaigns/new?topic=x", t0);
+    await consumeSignInToken(db, token, t0 + 31 * 60_000);
+    expect(await signInTokenRedirect(db, token)).toBe("/campaigns/new?topic=x");
+    expect(await signInTokenRedirect(db, "0".repeat(64))).toBeNull();
   });
 
   // Reported 2026-12-11: "Start a campaign" while signed out, sign in, pick a

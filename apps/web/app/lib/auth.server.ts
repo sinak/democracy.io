@@ -58,6 +58,8 @@ export function pagePath(path: string): string {
 /** Only same-site paths, so a sign-in link can't bounce people elsewhere. */
 export function safeRedirect(to: string | null | undefined, fallback = "/account"): string {
   if (!to || !to.startsWith("/") || to.startsWith("//") || to.startsWith("/\\")) return fallback;
+  // Browsers drop tabs and newlines from URLs, so "/\t/evil.example" would become "//evil.example".
+  if (/[\u0000-\u001f\u007f]/.test(to)) return fallback;
   // Links made before the fix below can still carry a data URL (/campaigns/new.data).
   const page = pagePath(to);
   if (!page.startsWith("/") || page.startsWith("//") || page.startsWith("/\\")) return fallback;
@@ -71,6 +73,12 @@ export async function createSignInToken(db: D1Database, email: string, redirectT
     .bind(await sha256Hex(token), normalizeEmail(email), safeRedirect(redirectTo), new Date(now + SIGN_IN_TTL_MINUTES * 60_000).toISOString())
     .run();
   return token;
+}
+
+/** Where a sign-in link was going, used or expired: for the "Get a new link" button. */
+export async function signInTokenRedirect(db: D1Database, token: string): Promise<string | null> {
+  const row = await db.prepare("SELECT redirect_to FROM sign_in_tokens WHERE token_hash = ?").bind(await sha256Hex(token)).first<{ redirect_to: string | null }>();
+  return row?.redirect_to ?? null;
 }
 
 /** Uses a sign-in token once. Creates the user on first sign-in. */

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { data, Form, redirect } from "react-router";
 import { HANDLE_INPUT } from "~/lib/constants";
 import type { Route } from "./+types/welcome";
@@ -13,8 +14,11 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(env.DB, request);
-  const profile = await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null }>();
-  return { next: safeRedirect(new URL(request.url).searchParams.get("next")), handle: profile?.handle ?? null };
+  const profile = await env.DB.prepare("SELECT handle, visibility FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null; visibility: string | null }>();
+  const next = safeRedirect(new URL(request.url).searchParams.get("next"));
+  // Already answered (a second tab, the back button, or a sign-in that started here): go on.
+  if (profile?.visibility) throw redirect(next);
+  return { next, handle: profile?.handle ?? null };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -25,7 +29,9 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: ["Choose one of the three options. You can change it any time."] }, { status: 400 });
   }
   const current = await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(user.id).first<{ handle: string | null }>();
-  const handle = String(form.get("handle") ?? "").trim().toLowerCase() || current?.handle || null;
+  // Private needs no address, so whatever is in the box (a password manager may fill it) is ignored.
+  const typed = v === "private" ? "" : String(form.get("handle") ?? "").trim().toLowerCase();
+  const handle = typed || current?.handle || null;
   // A profile others can see needs an address to link to.
   if (v !== "private") {
     if (!handle) return data({ errors: ["Pick a profile address so your page has a link, or choose \"Private\"."] }, { status: 400 });
@@ -44,6 +50,7 @@ export async function action({ request }: Route.ActionArgs) {
 
 
 export default function Welcome({ loaderData, actionData }: Route.ComponentProps) {
+  const [choice, setChoice] = useState<string | null>(null);
   return (
     <Page>
       <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-6 pt-14 pb-20">
@@ -58,7 +65,7 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
             <legend className="sr-only">Profile visibility</legend>
             {VISIBILITY_OPTIONS.map((o) => (
               <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-line p-4 has-[:checked]:border-ink has-[:checked]:bg-sand">
-                <input type="radio" name="visibility" value={o.value} required className="mt-1 size-4 accent-link" />
+                <input type="radio" name="visibility" value={o.value} required onChange={() => setChoice(o.value)} className="mt-1 size-4 accent-link" />
                 <span>
                   <span className="block font-semibold">{o.title}</span>
                   <span className="block text-[15px] text-body">{o.body}</span>
@@ -66,12 +73,13 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
               </label>
             ))}
           </fieldset>
-          {!loaderData.handle && (
+          {/* Not shown (or checked, or sent) for Private, which needs no address. */}
+          {!loaderData.handle && choice !== "private" && (
             <label className={labelClass}>
-              Profile address <span className="font-normal text-muted">(letters, numbers or dashes; needed unless you choose Private)</span>
+              Profile address <span className="font-normal text-muted">{choice ? "(letters, numbers or dashes)" : "(letters, numbers or dashes; needed unless you choose Private)"}</span>
               <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                 democracy.io/u/
-                <input name="handle" {...HANDLE_INPUT} autoComplete="username" className={inputClass} />
+                <input name="handle" {...HANDLE_INPUT} required={choice !== null} autoComplete="off" className={inputClass} />
               </span>
             </label>
           )}

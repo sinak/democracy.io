@@ -1,4 +1,5 @@
 import { data, Form, redirect } from "react-router";
+import { HANDLE_INPUT } from "~/lib/constants";
 import type { Route } from "./+types/welcome";
 import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
@@ -67,10 +68,10 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
           </fieldset>
           {!loaderData.handle && (
             <label className={labelClass}>
-              Profile address <span className="font-normal text-muted">(needed unless you choose Private)</span>
+              Profile address <span className="font-normal text-muted">(letters, numbers or dashes; needed unless you choose Private)</span>
               <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                 democracy.io/u/
-                <input name="handle" pattern="[a-z0-9\-]{3,30}" autoComplete="username" className={inputClass} />
+                <input name="handle" {...HANDLE_INPUT} autoComplete="username" className={inputClass} />
               </span>
             </label>
           )}

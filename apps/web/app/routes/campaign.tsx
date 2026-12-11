@@ -314,7 +314,7 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
         <span>
           You organize this campaign · <strong>{campaignStatusLabel(d.c.status)}</strong>
           {d.c.status === "published" && d.c.moderation === "pending" && " · content review pending"}
-          {d.c.moderation === "limited" && " · live, but kept out of Trending"}
+          {d.c.status === "published" && d.c.moderation === "limited" && " · live, but kept out of Trending"}
         </span>
         <span className="flex flex-wrap gap-2">
           {d.joinable && !d.justPublished && <a href="#embed" className={buttonOutline}>Embed on your site</a>}

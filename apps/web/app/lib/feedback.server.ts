@@ -3,33 +3,12 @@
 // redacts them and files GitHub issues that the AI fixer works through.
 import { sha256Hex } from "./crypto.server";
 import { routeTemplate } from "./route-template";
+import { isClientNoise, scrub } from "./error-privacy";
+
+export { isClientNoise, scrub };
 
 import { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind } from "./constants";
 export { FEEDBACK_KINDS, MAX_FEEDBACK, type FeedbackKind };
-
-/**
- * Strips things that identify a person from free text: emails, phone numbers,
- * street addresses, long digit runs and URL query strings. Used on error
- * messages and stacks before they're stored, and on anything sent to GitHub.
- */
-export function scrub(text: string): string {
-  const street = "(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Ter|Terrace|Pkwy|Parkway|Cir|Circle|Hwy|Highway|Sq|Square|Trl|Trail|Loop|Run|Row)";
-  return (
-    text
-      // Query strings and fragments, on full or relative URLs, can carry tokens and form values.
-      .replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi, "$1?…")
-      .replace(/(\/[\w./-]*)\?[^\s"'<>]*=[^\s"'<>]*/g, "$1?…")
-      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-      .replace(/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, "[phone]")
-      .replace(/\bP\.?\s?O\.?\s*Box\s+\d+/gi, "[address]")
-      .replace(
-        new RegExp(`\\b\\d{1,6}[A-Z]?\\s+(?:[NSEW]{1,2}\\.?\\s+)?(?:[A-Za-z0-9][\\w'.-]*\\s+){0,4}${street}\\b\\.?(?:\\s+[NSEW]{1,2}\\b\\.?)?(?:,?\\s*(?:Apt|Unit|Suite|Ste|#)\\.?\\s*[\\w-]+)?`, "gi"),
-        "[address]",
-      )
-      .replace(/\b\d{5}(?:-\d{4})?\b/g, "[zip]")
-      .replace(/\b\d{7,}\b/g, "[number]")
-  );
-}
 
 /** "Safari on iOS", "Chrome on Windows"; never the full user agent. */
 export function browserLabel(ua: string | null | undefined): string | null {
@@ -293,18 +272,4 @@ export function isNoise(error: unknown): boolean {
   }
   const name = (error as Error)?.name;
   return name === "AbortError" || name === "TimeoutError";
-}
-
-// Errors caused by browser extensions, ad blockers, old browsers or the network, not by our code.
-const NOISE = [
-  /^Script error\.?$/i,
-  /ResizeObserver loop/i,
-  /extension:\/\//i,
-  /Failed to fetch|NetworkError|Load failed|network error/i,
-  /^Non-Error (promise rejection|thrown)/i,
-  /Importing a module script failed|error loading dynamically imported module/i,
-];
-
-export function isClientNoise(message: string, stack?: string | null): boolean {
-  return (stack ? /extension:\/\//.test(stack) : false) || NOISE.some((re) => re.test(message));
 }

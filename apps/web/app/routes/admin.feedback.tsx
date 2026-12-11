@@ -1,9 +1,13 @@
+import { useEffect } from "react";
 import { data, Form, Link, useNavigation } from "react-router";
+import { captureException } from "@sentry/cloudflare";
 import type { Route } from "./+types/admin.feedback";
 import { Page, buttonOutline } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
+import { sentryBrowserConfig, SENTRY_ISSUES_URL } from "~/lib/sentry.server";
+import { captureInSentry } from "~/lib/sentry-browser";
 
 export function meta() {
   return [{ title: "Feedback and errors · Democracy.io admin" }, { name: "robots", content: "noindex" }];
@@ -58,7 +62,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
   ]);
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo };
+  return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo, sentry: sentryBrowserConfig() ? SENTRY_ISSUES_URL : null };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -73,6 +77,11 @@ export async function action({ request }: Route.ActionArgs) {
   if (intent === "ignore-error") {
     await env.DB.prepare("UPDATE error_groups SET status = 'ignored' WHERE fingerprint = ?").bind(id).run();
     return { ok: "That error will no longer be filed." };
+  }
+  if (intent === "sentry-test") {
+    // Straight to Sentry, not through our own error_groups, so no triage issue is filed for it.
+    captureException(new Error("Sentry test from /admin/feedback (Worker)"), { tags: { source: "admin-test" } });
+    return { ok: "Sent a test error from the Worker and one from this browser. They show up in Sentry within a minute.", sentryTest: true };
   }
   return data({ error: "Unknown action." }, { status: 400 });
 }
@@ -94,8 +103,12 @@ function failedOffices(context: string | null): string[] {
 }
 
 export default function AdminFeedback({ loaderData, actionData }: Route.ComponentProps) {
-  const { feedback, errors, forms, repo } = loaderData;
+  const { feedback, errors, forms, repo, sentry } = loaderData;
   const nav = useNavigation();
+  const sentryTest = Boolean(actionData && "sentryTest" in actionData && actionData.sentryTest);
+  useEffect(() => {
+    if (sentryTest) captureInSentry(new Error("Sentry test from /admin/feedback (browser)"));
+  }, [sentryTest, actionData]);
   // Only the item being changed is disabled while it saves.
   const busy = nav.state !== "idle" ? String(nav.formData?.get("id") ?? "") : null;
   return (
@@ -182,6 +195,18 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
 
         <section aria-labelledby="err-h">
           <h2 id="err-h" className="font-display text-2xl font-semibold">Errors</h2>
+          {sentry ? (
+            <div className="mt-2 flex max-w-2xl flex-wrap items-center gap-x-4 gap-y-2 text-body">
+              <p>
+                Errors also go to <a href={sentry}>Sentry</a>, with readable stack traces and the steps before each one (personal details stripped).
+              </p>
+              <Form method="post">
+                <button name="intent" value="sentry-test" className={buttonOutline} disabled={nav.state !== "idle"}>Send a test error</button>
+              </Form>
+            </div>
+          ) : (
+            <p className="mt-2 max-w-2xl text-body">Sentry is off (no SENTRY_DSN), so errors are only recorded here.</p>
+          )}
           {errors.length === 0 ? (
             <p className="mt-3 text-body">No errors recorded.</p>
           ) : (

@@ -68,6 +68,13 @@ export default function Privacy() {
         <li>The Feedback button can also attach technical details, unless you untick that box: your screen size and browser settings, recent errors, and your last few steps on Democracy.io (which pages you opened, and which buttons and links you clicked, but not what they said). Never anything you typed or what a page showed you. Pages that name a person or a draft are recorded without the name. "See exactly what's sent" shows all of it before you send.</li>
         <li>An AI model, through OpenRouter (which doesn't store it or train on it), sorts feedback and rewrites it without personal details. We strip emails, phone numbers and addresses before it sees the text. The rewritten summary and the technical details are shared with the people and AI tools that fix the site, in a private issue tracker. What you wrote and your email are never shared.</li>
         <li>When a page breaks, your browser sends us the error message and the page address. We strip emails, phone numbers, addresses and anything after "?" in links before storing it.</li>
+        <li>
+          We also pass errors, from your browser and from our server, to Sentry, an error-tracking service, so we can see where in our code they
+          happened. Your browser's reports go through our server first, so Sentry never gets your IP address. Along with the error go the page
+          address, your browser and its version, and your last few steps on Democracy.io (pages opened, buttons clicked, requests that failed), but
+          never what you typed or what a page showed you. We strip the same personal details first, and pages that name a person or a draft are
+          sent without the name. Sentry's own <a href="https://sentry.io/privacy/">privacy policy</a> covers what it receives.
+        </li>
       </ul>
 
       <h2>Logs</h2>

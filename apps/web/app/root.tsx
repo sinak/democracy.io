@@ -3,6 +3,7 @@ import {
   isRouteErrorResponse,
   Link,
   useLocation,
+  useRouteLoaderData,
   Links,
   Meta,
   Outlet,
@@ -19,6 +20,8 @@ import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { installErrorReporter, reportError } from "~/lib/report-error";
+import { startSentry, type SentryBrowserConfig } from "~/lib/sentry-browser";
+import { sentryBrowserConfig } from "~/lib/sentry.server";
 import { FeedbackButton } from "~/components/feedback-button";
 import { EmbedFrame, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed } from "~/lib/embed";
@@ -26,11 +29,12 @@ import { LEGACY_HASH_SCRIPT } from "~/lib/legacy-urls";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
 export async function loader({ request }: Route.LoaderArgs) {
+  const sentry = sentryBrowserConfig();
   // Embedded pages never act as (or reveal) a signed-in visitor.
-  if (readEmbed(new URL(request.url).searchParams)) return { user: null };
+  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry };
   const user = await getUser(env.DB, request).catch(() => null);
   // Only whether someone is signed in reaches every page; never the email.
-  return { user: user ? { signedIn: true } : null };
+  return { user: user ? { signedIn: true } : null, sentry };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -44,6 +48,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const font = embedOptions?.font ?? "site";
   const preloadSans = font === "site" || font === "sans";
   const preloadSerif = font === "site";
+  // Public settings for the browser's error reporting (lib/sentry-browser.ts); absent when Sentry is off.
+  const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
   return (
     <html lang="en" className="scroll-smooth" data-embed={embed ? "" : undefined}>
       <head>
@@ -61,6 +67,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
         {preloadSans && <link rel="preload" href={publicSansLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
         {preloadSerif && <link rel="preload" href={sourceSerifLatin} as="font" type="font/woff2" crossOrigin="anonymous" />}
+        {sentry && <meta name="dio-sentry" content={JSON.stringify(sentry)} />}
         <Meta />
         <Links />
       </head>
@@ -77,6 +84,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 function useReporting() {
   const { pathname } = useLocation();
   useEffect(() => {
+    // Before the reporter, so errors it forwards are held until Sentry has loaded.
+    startSentry();
     const stopErrors = installErrorReporter();
     const stopContext = installFeedbackContext();
     return () => {

@@ -18,8 +18,8 @@ daily Form check (GitHub Action) ───────────────�
 |---|---|---|
 | The floating **Feedback** button, bottom right on every page | `feedback` table (posted as JSON to `/api/feedback`, the same handler as the `/feedback` page, in `app/lib/feedback-post.server.ts`) | `app/components/feedback-button.tsx`, `app/lib/feedback-context.ts` |
 | "Report a problem or suggest an idea" (footer, failed sends; works without JavaScript) | `feedback` table | `apps/web/app/routes/feedback.tsx` |
-| Browser errors (`window.onerror`, unhandled rejections, error boundaries) | `error_groups`, grouped by fingerprint | `app/lib/report-error.ts`, `app/routes/api.errors.ts` |
-| Server errors (loaders, actions, rendering), queue and cron failures | `error_groups` | `app/entry.server.tsx`, `workers/app.ts` |
+| Browser errors (`window.onerror`, unhandled rejections, error boundaries) | `error_groups`, grouped by fingerprint, and Sentry | `app/lib/report-error.ts`, `app/routes/api.errors.ts`, `app/lib/sentry-browser.ts` |
+| Server errors (loaders, actions, rendering), queue and cron failures | `error_groups` and Sentry | `app/entry.server.tsx`, `workers/app.ts`, `app/lib/sentry.server.ts` |
 | Offices whose real deliveries keep failing | `form_health` | `app/lib/triage.server.ts` (`checkFormHealth`) |
 | Office forms that no longer match their YAML | issues directly | `apps/form-check`, `.github/workflows/form-check.yml` |
 
@@ -43,7 +43,26 @@ Each run looks at up to 25 waiting issues (in rotation), reading the issue and i
 
 Errors are scrubbed before they're stored: emails, phone numbers, street addresses, ZIP codes, long numbers and URL query strings are replaced. Feedback is stored as written (it's private), deleted after a year, exported with an account and deleted with it.
 
-## Triage (hourly, in the Worker's cron)
+## Sentry
+
+Every error that lands in `error_groups` also goes to [Sentry](https://taskforceis.sentry.io/issues/?project=4512581983207424) (org `taskforceis`, project `democracy-io`, Sina's sponsored plan). Sentry adds what our own table can't: stack traces mapped back to the source with source maps, the steps before each error (breadcrumbs), and which release an error first appeared in. Our own pipeline stays: it's what files triage issues for the AI fixer, it works with nothing but D1, and it feeds the Feedback panel's "recent errors". Sentry is where you (or the fixer) go to read an error properly. If Sentry is ever dropped or swapped (GlitchTip and Bugsink take the same SDK and DSN format), nothing else changes.
+
+**Privacy.** Sentry gets errors, not people:
+
+- Browser reports go to our own `/api/diag`, which forwards them (`app/lib/sentry-tunnel.server.ts`), so Sentry sees Cloudflare's address, never a visitor's. The project also has "Prevent storing of IP addresses" and server-side data scrubbing on.
+- The SDKs collect nothing about the person (`SENTRY_DATA_COLLECTION` in `app/lib/error-privacy.ts`: no user, cookies, bodies, query strings, local variables; only the User-Agent header). It lists every option, so an SDK update that adds a new kind of data fails the typecheck until someone decides on it.
+- Before anything leaves, `sanitizeEvent` and `sanitizeBreadcrumb` (same file) turn our page addresses into route templates (`/u/[handle]`), strip query strings from every URL (including Smarty and HERE requests, which carry addresses), scrub emails, phone numbers, addresses and ZIP codes from messages, replace quoted text that looks typed, drop console output, and keep only method, URL and status for requests and only element id/class for clicks.
+- No session replay, no tracing (spans would carry third-party URLs), no feedback widget, no release-health sessions.
+
+**Browser.** `app/lib/sentry-browser.ts` loads the SDK (`app/lib/sentry-sdk.ts`, about 33 KB gzipped) when the browser is idle after the page loads, so it never slows the page. `report-error.ts` forwards each error to it, holding up to 5 that happen before it loads. The server puts the DSN, environment and release in `<meta name="dio-sentry">` (root.tsx); no meta tag, no Sentry.
+
+**Worker.** `workers/app.ts` is wrapped in `withSentry` (fetch, queue, cron), and `handleError` in `entry.server.tsx` captures loader, action and render errors. `SENTRY_DSN` unset (or `npm run dev` without `SENTRY_DEV=1`): Sentry is off.
+
+**Source maps.** Builds with `SENTRY_AUTH_TOKEN` set (CI from the repo secret; Sina's Mac from `apps/web/.dev.vars`) run `@sentry/vite-plugin`: it creates a release named after the commit, injects debug IDs and uploads the browser's and the Worker's source maps. The browser's maps are deleted from the build afterwards (never served); the Worker's stay for Cloudflare. If Sentry is down the upload fails and the build carries on.
+
+**Checking it works.** `/admin/feedback` has a "Send a test error" button (one error from the Worker, one from the browser, straight to Sentry, so no triage issue is filed).
+
+
 
 `runTriage` in `app/lib/scheduled.server.ts`:
 

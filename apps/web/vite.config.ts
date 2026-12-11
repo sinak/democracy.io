@@ -1,4 +1,6 @@
 import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { reactRouter } from "@react-router/dev/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
@@ -19,7 +21,35 @@ function recentCommits(): string[] {
   }
 }
 
-export default defineConfig({
+/** The commit being built, as the Sentry release; empty without git. */
+function headSha(): string {
+  try {
+    return execSync("git rev-parse HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The Sentry token for source map uploads: from the environment (CI), else from
+ * the gitignored .dev.vars (Sina's Mac). Without one, nothing is uploaded and the
+ * build has no browser source maps.
+ */
+function sentryAuthToken(): string | undefined {
+  if (process.env.SENTRY_AUTH_TOKEN) return process.env.SENTRY_AUTH_TOKEN;
+  try {
+    return /^SENTRY_AUTH_TOKEN=(.+)$/m.exec(readFileSync(new URL("./.dev.vars", import.meta.url), "utf8"))?.[1].trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const SHA = headSha();
+const SENTRY_AUTH_TOKEN = sentryAuthToken();
+// The upload tool otherwise reports its own usage to Sentry.
+process.env.SENTRY_CLI_NO_TELEMETRY ??= "1";
+
+export default defineConfig(({ command }) => ({
   plugins: [
     cloudflare({
       viteEnvironment: { name: "ssr" },
@@ -29,11 +59,24 @@ export default defineConfig({
     }),
     tailwindcss(),
     reactRouter(),
+    // Uploads the browser's and the Worker's source maps to Sentry (docs/feedback-loop.md, "Sentry"),
+    // matched to the code by debug IDs. The browser's maps are deleted after the upload, so they're
+    // never served; the Worker's stay for Cloudflare (upload_source_maps in wrangler.jsonc).
+    command === "build" && SENTRY_AUTH_TOKEN
+      ? sentryVitePlugin({
+          org: "taskforceis",
+          project: "democracy-io",
+          authToken: SENTRY_AUTH_TOKEN,
+          telemetry: false,
+          release: { name: SHA || undefined, inject: false, setCommits: false, deploy: false },
+        })
+      : [],
   ],
   define: {
     __BUILD_COMMITS__: JSON.stringify(recentCommits().join(" ")),
+    __BUILD_SHA__: JSON.stringify(SHA),
   },
   resolve: {
     tsconfigPaths: true,
   },
-});
+}));

@@ -21,3 +21,7 @@ ADMIN_EMAIL=admin@example.com
 # Voice notes: the stand-in returns canned text. Real transcription uses the AI
 # binding (Workers AI), which needs `wrangler login`.
 TRANSCRIBE_DEV_URL=http://localhost:8799/transcribe
+# Sentry. Builds upload source maps when SENTRY_AUTH_TOKEN is set (vite.config.ts);
+# `npm run dev` only reports errors to Sentry (as "development") with SENTRY_DEV=1.
+# SENTRY_AUTH_TOKEN=
+# SENTRY_DEV=1

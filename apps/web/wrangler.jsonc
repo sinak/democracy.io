@@ -19,7 +19,10 @@
 		"EMAIL_FROM": "democracy.io <hello@democracy.io>",
 		"OPENROUTER_MODEL": "openai/gpt-6-luna",
 		"OPENROUTER_STRONG_MODEL": "anthropic/claude-sonnet-5.5",
-		"CAMPAIGN_TAG": "democracy.io"
+		"CAMPAIGN_TAG": "democracy.io",
+		// Sentry (docs/feedback-loop.md). The DSN is public: it's in every page. Remove it to turn Sentry off.
+		"SENTRY_DSN": "https://3b91923e4a321b1675f2c96b74454ed8@o9731.ingest.us.sentry.io/4512581983207424",
+		"SENTRY_ENVIRONMENT": "production"
 	},
 	"queues": {
 		"producers": [{ "binding": "DELIVERY_QUEUE", "queue": "democracy-io-delivery" }],
@@ -41,7 +44,9 @@
 				"EMAIL_FROM": "democracy.io staging <hello@democracy.io>",
 				"OPENROUTER_MODEL": "openai/gpt-6-luna",
 				"OPENROUTER_STRONG_MODEL": "anthropic/claude-sonnet-5.5",
-				"CAMPAIGN_TAG": "democracy.io-staging"
+				"CAMPAIGN_TAG": "democracy.io-staging",
+				"SENTRY_DSN": "https://3b91923e4a321b1675f2c96b74454ed8@o9731.ingest.us.sentry.io/4512581983207424",
+				"SENTRY_ENVIRONMENT": "staging"
 			},
 			"queues": {
 				"producers": [{ "binding": "DELIVERY_QUEUE", "queue": "democracy-io-delivery-staging" }],

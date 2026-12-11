@@ -1,6 +1,9 @@
 // Browser-side error reporting. Sends at most a few distinct errors per page
-// load to /api/errors, which strips personal details and groups them.
+// load to /api/errors, which strips personal details and groups them, and the
+// same errors to Sentry (sentry-browser.ts) with their full stack and the steps
+// before them.
 import { noteError } from "./feedback-context";
+import { captureInSentry } from "./sentry-browser";
 
 let sent = 0;
 const seen = new Set<string>();
@@ -14,6 +17,8 @@ export function reportError(error: unknown, extra?: { route?: string }) {
   // Kept for the Feedback panel's technical details, even past the send limit.
   noteError(key, e.stack);
   if (seen.has(key) || sent >= 5) return;
+  // The original error, not the copy: Sentry reads its cause and the frames it was thrown from.
+  captureInSentry(error instanceof Error ? error : e);
   seen.add(key);
   sent++;
   const body = JSON.stringify({

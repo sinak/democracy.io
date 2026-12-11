@@ -41,6 +41,12 @@ export interface AppEnv {
   TRIAGE_GITHUB_TOKEN?: string;
   /** "owner/name" of the private repo that feedback, errors and broken forms are filed in. */
   TRIAGE_REPO?: string;
+  /** Sentry project DSN (public, wrangler.jsonc vars). Unset: errors go only to our own error_groups. */
+  SENTRY_DSN?: string;
+  /** "production" or "staging", for Sentry. */
+  SENTRY_ENVIRONMENT?: string;
+  /** "1" to report to Sentry from `npm run dev` too. */
+  SENTRY_DEV?: string;
 }
 
 export const env = rawEnv as unknown as AppEnv;

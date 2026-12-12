@@ -95,10 +95,21 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
+  // A CAPTCHA still pending for an office that has since lost its contact form: record it as final.
+  const dead = outcomes.filter((o) => now.get(o.id) === "captcha_needed" && noFormOffice(o.bioguideId)).map((o) => o.id);
+  if (dead.length) {
+    await env.DB.prepare(
+      `UPDATE message_submissions SET delivery_status = 'error', delivery_error = 'no_contact_form' WHERE delivery_status = 'captcha_needed' AND id IN (${dead.map(() => "?").join(",")})`,
+    )
+      .bind(...dead)
+      .run()
+      .catch(() => {});
+    for (const id of dead) now.set(id, "error");
+  }
   return outcomes.map((o) => {
     const status = now.get(o.id);
-    // The office lost its contact form since: its CAPTCHA can't lead anywhere now.
-    if (o.status === "captcha_needed" && status === "captcha_needed" && noFormOffice(o.bioguideId)) return { ...o, status: "error", captchaUrl: undefined };
+    // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
+    if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error") return { ...o, status, captchaUrl: undefined };
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;

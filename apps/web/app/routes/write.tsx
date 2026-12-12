@@ -410,6 +410,10 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = d.offices.filter(isOn).length;
+  // Before scripts load, ticking a box can't update `count`: keep Send usable (the action refuses an empty pick).
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const noneTicked = count === 0 && (hydrated || !d.offices.some((o) => o.supported));
   const editable = !d.campaign || mode === "own";
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
@@ -869,7 +873,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </section>
 
               <div className="flex flex-row items-center gap-4 border-t border-line pt-6 sm:gap-5">
-                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || count === 0 || over || (editable && (writing || typing !== null))}>
+                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || noneTicked || over || (editable && (writing || typing !== null))}>
                   {sending ? "Sending…" : editable && (writing || typing !== null) ? "Writing your message…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
                 </button>
                 <Link

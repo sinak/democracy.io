@@ -32,6 +32,9 @@ async function relayPost(cfg: RelayConfig, path: string, body: unknown, fetchImp
   return res;
 }
 
+/** Per try; a lookup is tried twice, and a send can do one before it starts. */
+const FORM_LOOKUP_TIMEOUT_MS = 10_000;
+
 export interface LegislatorForm {
   bioguideId: string;
   /** false when POTC has no form for this office yet ("coming soon"). */
@@ -44,9 +47,14 @@ export interface LegislatorForm {
 }
 
 export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImpl: typeof fetch = fetch): Promise<LegislatorForm[]> {
-  const res = await relayPost(cfg, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, 20_000);
-  if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`);
-  const data = (await res.json()) as Record<string, { defunct?: boolean; contact_url?: string; required_actions?: unknown[] }>;
+  const res = await relayPost(cfg, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
+  // A 4xx (bad signature, bad request) won't fix itself on a second try.
+  if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`, res.status >= 500);
+  const data = (await res.json().catch(() => null)) as Record<string, { defunct?: boolean; contact_url?: string; required_actions?: unknown[] }> | null;
+  // An error answer with a 200 status is a failed lookup, not "no office has a form".
+  if (!data || typeof data !== "object" || Array.isArray(data) || "error" in data || "message" in data) {
+    throw new RelayUnavailableError("Form lookup returned no forms");
+  }
   return bioguideIds.map((id) => {
     const entry = data[id];
     return {
@@ -62,7 +70,9 @@ export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImp
 /** Keeps the last form Phantom gave for each office, for when a later lookup fails. */
 export interface FormCache {
   get(bioguideId: string): Promise<LegislatorForm | null>;
-  put(bioguideId: string, form: LegislatorForm): Promise<void>;
+  put(form: LegislatorForm): Promise<void>;
+  /** Phantom says the office has no form now: forget the old one. */
+  drop(bioguideId: string): Promise<void>;
 }
 
 /**
@@ -79,7 +89,11 @@ export async function getFormsResilient(
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const forms = await getForms(cfg, bioguideIds, fetchImpl);
-      if (cache) await Promise.all(forms.filter((f) => f.elements.length).map((f) => cache.put(f.bioguideId, f).catch(() => undefined)));
+      if (cache) {
+        await Promise.all(
+          forms.map((f) => (f.supported && f.elements.length ? cache.put(f) : cache.drop(f.bioguideId)).catch(() => undefined)),
+        );
+      }
       return { forms, failed: [] };
     } catch (err) {
       lastError = err;
@@ -98,6 +112,38 @@ export async function getFormsResilient(
     }),
   );
   return { forms, failed };
+}
+
+/** A kept form older than this isn't trusted for a send. */
+const FORM_KEEP_DAYS = 30;
+/** An unchanged form is re-confirmed at most this often, to keep writes down. */
+const FORM_TOUCH_HOURS = 24;
+
+/** Last good office forms, in D1 (shared by every data center and the queue consumer). */
+export function d1FormCache(db: D1Database, now = () => new Date()): FormCache {
+  const ago = (ms: number) => new Date(now().getTime() - ms).toISOString();
+  return {
+    async get(id) {
+      const row = await db
+        .prepare("SELECT form FROM office_forms WHERE bioguide_id = ? AND updated_at >= ?")
+        .bind(id, ago(FORM_KEEP_DAYS * 86400_000))
+        .first<{ form: string }>();
+      return row ? (JSON.parse(row.form) as LegislatorForm) : null;
+    },
+    async put(form) {
+      await db
+        .prepare(
+          `INSERT INTO office_forms (bioguide_id, form, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT (bioguide_id) DO UPDATE SET form = excluded.form, updated_at = excluded.updated_at
+           WHERE office_forms.form IS NOT excluded.form OR office_forms.updated_at < ?`,
+        )
+        .bind(form.bioguideId, JSON.stringify(form), now().toISOString(), ago(FORM_TOUCH_HOURS * 3600_000))
+        .run();
+    },
+    async drop(id) {
+      await db.prepare("DELETE FROM office_forms WHERE bioguide_id = ?").bind(id).run();
+    },
+  };
 }
 
 export interface DeliveryResult {

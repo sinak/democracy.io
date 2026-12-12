@@ -88,9 +88,21 @@ const MAX_TOPIC_VALUE = 120;
  * person's pick is trusted as is (Phantom checks it against the form anyway).
  */
 export function chooseTopic(o: { chosen?: string; options: Array<{ value: string }>; suggested?: string; formUnread: boolean }): string | undefined {
-  const chosen = o.chosen?.trim();
+  const chosen = o.chosen;
   if (chosen && o.options.some((x) => x.value === chosen)) return chosen;
   if (o.suggested) return o.suggested;
-  if (o.formUnread && chosen && chosen.length <= MAX_TOPIC_VALUE) return chosen;
+  if (o.formUnread && chosen?.trim() && chosen.length <= MAX_TOPIC_VALUE) return chosen;
   return undefined;
+}
+
+/**
+ * An office's topic option for a message, by keywords. Greeting lines ("Dear Senator
+ * Banks,") are left out so a name can't match a topic ("Banking").
+ */
+export function topicFromForm(options: Array<{ label: string; value: string }>, text: string): string | undefined {
+  const body = text
+    .split("\n")
+    .filter((line) => !/^dear\b.*,$/i.test(line.trim()))
+    .join("\n");
+  return keywordPick(body, options);
 }

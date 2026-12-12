@@ -28,7 +28,8 @@ export function headers() {
 async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor>[0]; bioguideIds: string[] }, joined: Awaited<ReturnType<typeof loadCampaign>>) {
   const mine = await legislatorsFor(p.address);
   const listed = mine.filter((l) => p.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
-  const { forms } = await formsFor(listed.map((l) => l.bioguideId));
+  const lookup = await formsFor(listed.map((l) => l.bioguideId));
+  const { forms } = lookup;
   const recipients = listed.filter((l) => forms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false);
   const { index } = await getLegislatorData();
   const dropped = p.bioguideIds
@@ -42,7 +43,7 @@ async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor
       if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
       return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
     });
-  return { recipients, forms: forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId)), dropped };
+  return { recipients, forms: forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId)), dropped, lookup };
 }
 
 /** After a 409 (who can receive it changed), reload the review so it shows the new list. */
@@ -95,7 +96,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
     return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
   }
-  const { recipients: picked, forms } = await reviewedRecipients(pending, joined);
+  const { recipients: picked, forms, lookup } = await reviewedRecipients(pending, joined);
   if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
   // Send only to the offices the person saw under "To"; if that changed, show them the new list first.
   const reviewed = new Set(form.getAll("to").map(String));
@@ -128,6 +129,7 @@ export async function action({ request }: Route.ActionArgs) {
       subject: pending.subject,
       message: pending.message,
       joined,
+      lookup,
       userId: owner?.id ?? null,
       endpoint: "/mcp",
       ipHash: ip,

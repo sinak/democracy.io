@@ -129,8 +129,17 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         }
       };
       let result = await attempt();
+      // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
       if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
-        topic = await deps.topicFor(r.bioguideId, `${req.subject}\n\n${req.message}`).catch(() => undefined);
+        try {
+          topic = await deps.topicFor(r.bioguideId, `${req.subject}\n\n${req.message}`);
+        } catch (err) {
+          // The office's form can't be read right now: let the queue pick the topic later.
+          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
+            await deps.queue.send({ kind: "deliver", submissionId, potc }, { delaySeconds: 60 });
+            result = { status: "queued" };
+          }
+        }
         if (topic) {
           potc = build();
           result = await attempt();
@@ -260,15 +269,15 @@ export async function processQueuedDelivery(
     return "done";
   }
   let result: DeliveryResult;
+  let topic: string | undefined;
   try {
     result = await fillOutForm(deps.relay, job.potc, deps.fetchImpl);
     const f = job.potc.fields;
+    // Nothing was sent (Phantom checks required fields first); pick the topic and try again.
+    // A form we can't read right now throws a retryable error: the queue tries again later.
     if (result.status === "error" && !f.$TOPIC && deps.topicFor && missingTopic(result.error)) {
-      const topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`).catch(() => undefined);
-      if (topic) {
-        result = await fillOutForm(deps.relay, { ...job.potc, fields: { ...f, $TOPIC: topic } }, deps.fetchImpl);
-        await deps.db.prepare("UPDATE message_submissions SET topic = ? WHERE id = ?").bind(topic, job.submissionId).run();
-      }
+      topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`);
+      if (topic) result = await fillOutForm(deps.relay, { ...job.potc, fields: { ...f, $TOPIC: topic } }, deps.fetchImpl);
     }
   } catch (err) {
     if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
@@ -278,9 +287,10 @@ export async function processQueuedDelivery(
   // sender can be told to use the office's own form.
   const status = result.status === "captcha_needed" ? "error" : result.status;
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
+  // One write for the outcome, so it can't be half-recorded.
   await deps.db
-    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ? WHERE id = ?")
-    .bind(status, error, job.submissionId)
+    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ?")
+    .bind(status, error, topic ?? null, job.submissionId)
     .run();
   return "done";
 }

@@ -207,8 +207,10 @@ export async function action({ request }: Route.ActionArgs) {
   };
   const errors = validateSend({ subject, message, recipients: picked, sender });
   if (s("phone").trim() && !phone.phone) errors.push("Check your phone number: it needs 10 digits.");
+  let lookup: Awaited<ReturnType<typeof formsFor>> | undefined;
   if (!errors.length) {
-    const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+    lookup = await formsFor(picked.map((l) => l.bioguideId));
+    const { forms } = lookup;
     errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
   }
   if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
@@ -230,6 +232,7 @@ export async function action({ request }: Route.ActionArgs) {
     subject,
     message,
     joined,
+    lookup,
     chosenTopics,
     userId: user?.id ?? null,
     wantsPublic: form.get("public") === "on",

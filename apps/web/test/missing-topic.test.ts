@@ -2,9 +2,9 @@
 // 2026-12-11/12): the form lookup failed at send time, so no topic was picked, and
 // Phantom answered "Missing parameters ($TOPIC)".
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getFormsResilient, RelayUnavailableError, type FormCache, type LegislatorForm } from "../app/lib/potc.server";
+import { d1FormCache, getFormsResilient, RelayUnavailableError, type FormCache, type LegislatorForm } from "../app/lib/potc.server";
 import { missingTopic, processQueuedDelivery, sendMessages, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
-import { chooseTopic } from "../app/lib/topics.server";
+import { chooseTopic, topicFromForm } from "../app/lib/topics.server";
 import { freshDb } from "./helpers/d1";
 
 const SECRET = "x".repeat(40);
@@ -25,7 +25,12 @@ const murrayEntry = {
 
 function memoryCache(seed: Record<string, LegislatorForm> = {}): FormCache & { store: Record<string, LegislatorForm> } {
   const store = { ...seed };
-  return { store, get: async (id) => store[id] ?? null, put: async (id, f) => void (store[id] = f) };
+  return {
+    store,
+    get: async (id) => store[id] ?? null,
+    put: async (f) => void (store[f.bioguideId] = f),
+    drop: async (id) => void delete store[id],
+  };
 }
 
 describe("missingTopic", () => {
@@ -51,6 +56,28 @@ describe("getFormsResilient", () => {
     expect(cache.store.M001111.elements).toHaveLength(2);
   });
 
+  it("treats a 200 with an error body as a failed lookup", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return json({ error: "upstream timeout" });
+    }) as unknown as typeof fetch;
+    const out = await getFormsResilient(relay, ["M001111"], { cache: memoryCache(), fetchImpl, log: () => {} });
+    expect(calls).toBe(2);
+    expect(out.failed).toEqual(["M001111"]);
+  });
+
+  it("doesn't try again after a 4xx", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return json({}, 401);
+    }) as unknown as typeof fetch;
+    const out = await getFormsResilient(relay, ["M001111"], { fetchImpl, log: () => {} });
+    expect(calls).toBe(1);
+    expect(out.failed).toEqual(["M001111"]);
+  });
+
   it("falls back to each office's last good form, and lists the offices it has none for", async () => {
     const fetchImpl = (async () => {
       throw new TypeError("network down");
@@ -64,16 +91,36 @@ describe("getFormsResilient", () => {
     expect(logs).toHaveLength(1);
   });
 
-  it("doesn't retry when the relay isn't configured", async () => {
-    let calls = 0;
-    const fetchImpl = (async () => {
-      calls++;
-      return json({});
-    }) as unknown as typeof fetch;
-    const out = await getFormsResilient({}, ["M001111"], { fetchImpl, log: () => {} });
-    expect(calls).toBe(0);
-    expect(out.failed).toEqual(["M001111"]);
-    expect(new RelayUnavailableError("x", false).retryable).toBe(false);
+  it("forgets an office's old form once Phantom says it has none", async () => {
+    const old: LegislatorForm = { bioguideId: "X000001", supported: true, defunct: false, elements: [{ value: "$TOPIC", maxLength: null, optionsHash: ["A"] }] };
+    const cache = memoryCache({ X000001: old, X000002: { ...old, bioguideId: "X000002" } });
+    const fetchImpl = (async () => json({ X000001: { defunct: true } })) as unknown as typeof fetch;
+    await getFormsResilient(relay, ["X000001", "X000002"], { cache, fetchImpl, log: () => {} });
+    expect(cache.store).toEqual({});
+  });
+});
+
+describe("d1FormCache", () => {
+  it("keeps, refreshes, expires and forgets forms", async () => {
+    let now = new Date("2026-12-12T00:00:00Z");
+    const cache = d1FormCache(db, () => now);
+    const form: LegislatorForm = { bioguideId: "M001111", supported: true, defunct: false, elements: [{ value: "$TOPIC", maxLength: null, optionsHash: ["Health care"] }] };
+    await cache.put(form);
+    expect(await cache.get("M001111")).toEqual(form);
+    // An unchanged form isn't rewritten within a day...
+    now = new Date("2026-12-12T05:00:00Z");
+    await cache.put(form);
+    const t1 = await db.prepare("SELECT updated_at FROM office_forms WHERE bioguide_id = 'M001111'").first<{ updated_at: string }>();
+    expect(t1?.updated_at).toBe("2026-12-12T00:00:00.000Z");
+    // ...but a changed one is.
+    const changed = { ...form, elements: [{ value: "$TOPIC", maxLength: null, optionsHash: ["Health care", "Taxes"] }] };
+    await cache.put(changed);
+    expect(await cache.get("M001111")).toEqual(changed);
+    // Too old to trust.
+    now = new Date("2027-01-20T00:00:00Z");
+    expect(await cache.get("M001111")).toBeNull();
+    await cache.drop("M001111");
+    expect(await db.prepare("SELECT count(*) n FROM office_forms").first<{ n: number }>()).toEqual({ n: 0 });
   });
 });
 
@@ -152,6 +199,51 @@ describe("a send that reaches an office without the topic it needs", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("queues the send when the office's form can't be read, and the queue picks the topic later", async () => {
+    const seen: any[] = [];
+    const queued: QueuedDelivery[] = [];
+    const out = await sendMessages(
+      { ...base, recipients: [base.recipients[0]] },
+      {
+        db,
+        relay,
+        defaultCampaignTag: "democracy.io",
+        fetchImpl: phantom(seen),
+        queue: { send: async (b) => void queued.push(b) },
+        topicFor: async () => {
+          throw new RelayUnavailableError("Form lookup failed");
+        },
+      },
+    );
+    expect(out[0].status).toBe("queued");
+    expect(queued).toHaveLength(1);
+    const job = queued[0];
+    // Still unreadable: try again later, and the row stays queued.
+    const down = async () => {
+      throw new RelayUnavailableError("Form lookup failed");
+    };
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: phantom(seen), topicFor: down }, job, 1)).toBe("retry");
+    expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first()).toEqual({ delivery_status: "queued" });
+    // Readable again: delivered with a topic picked from the message (greeting left out).
+    const texts: string[] = [];
+    const up = async (_id: string, text: string) => {
+      texts.push(text);
+      return topicFromForm([{ label: "Immigration", value: "IMM" }, { label: "Other", value: "OTHER" }], text);
+    };
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: phantom(seen), topicFor: up }, job, 2)).toBe("done");
+    expect(texts[0]).toContain("Dear Senator Murray,");
+    expect(seen.at(-1).fields.$TOPIC).toBe("IMM");
+    expect(await db.prepare("SELECT topic, delivery_status, delivery_error FROM message_submissions WHERE id = ?").bind(job.submissionId).first()).toEqual({
+      topic: "IMM",
+      delivery_status: "success",
+      delivery_error: null,
+    });
+    // A repeat of the same queue message sends nothing.
+    const before = seen.length;
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: phantom(seen), topicFor: up }, job, 3)).toBe("done");
+    expect(seen).toHaveLength(before);
+  });
+
   it("does the same for a delivery that waited in the queue", async () => {
     const job: QueuedDelivery = {
       kind: "deliver",
@@ -183,5 +275,23 @@ describe("chooseTopic", () => {
     expect(chooseTopic({ chosen: "IMM", options: [], formUnread: false })).toBeUndefined();
     expect(chooseTopic({ chosen: "x".repeat(121), options: [], formUnread: true })).toBeUndefined();
     expect(chooseTopic({ options: [], formUnread: true })).toBeUndefined();
+    expect(chooseTopic({ chosen: "  ", options: [], formUnread: true })).toBeUndefined();
+  });
+  it("matches option values exactly, spaces and all", () => {
+    expect(chooseTopic({ chosen: "Health ", options: [{ value: "Health " }], suggested: "X", formUnread: false })).toBe("Health ");
+  });
+});
+
+describe("topicFromForm", () => {
+  const options = [
+    { label: "Banks and Credit Unions", value: "BANK" },
+    { label: "Immigration", value: "IMM" },
+    { label: "Other Issue", value: "OTHER" },
+  ];
+  it("returns the option value, not its label", () => {
+    expect(topicFromForm(options, "Courts\n\nFund immigration courts.")).toBe("IMM");
+  });
+  it("doesn't match a greeting's name to a topic", () => {
+    expect(topicFromForm(options, "Roads\n\nDear Senator Banks,\n\nPlease fix our roads.")).toBe("OTHER");
   });
 });

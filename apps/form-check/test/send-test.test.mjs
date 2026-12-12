@@ -112,6 +112,33 @@ describe("sendTest", () => {
     expect(stuck.status).toBe("not_confirmed");
   });
 
+  it("treats a javascript click as the submit: a dry run stops before it, --send runs it once", async () => {
+    const js = (p) => {
+      const m = member(p);
+      const i = m.steps.findIndex((st) => st.kind === "click_on");
+      return { ...m, steps: m.steps.map((st, n) => (n === i ? { ...st, kind: "javascript", items: [{ value: "document.querySelector('#go').click()" }] } : st)) };
+    };
+    posts = [];
+    const dry = await run(js(), { send: false });
+    expect(dry.status).toBe("dry_run_ok");
+    expect(dry.notes.join(" ")).toContain("javascript step that clicks or submits");
+    expect(posts).toHaveLength(0);
+    const sent = await run(js(), { send: true });
+    expect(sent.status).toBe("delivered");
+    expect(sent.sent).toBe(true);
+    expect(posts).toHaveLength(1);
+  });
+
+  it("never posts on a dry run, even when a javascript step submits in a way it doesn't recognise", async () => {
+    const m = member();
+    const i = m.steps.findIndex((st) => st.kind === "click_on");
+    const sneaky = { ...m, steps: [...m.steps.slice(0, i), { ...m.steps[i], kind: "javascript", items: [{ value: "HTMLFormElement.prototype['sub' + 'mit'].call(document.forms[0])" }] }] };
+    posts = [];
+    const r = await run(sneaky, { send: false });
+    expect(r.status).toBe("dry_run_ok");
+    expect(posts).toHaveLength(0);
+  });
+
   it("stops at a CAPTCHA without submitting", async () => {
     posts = [];
     const r = await run(member("/captcha"), { send: true });

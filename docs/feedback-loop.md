@@ -5,7 +5,7 @@ How problems on democracy.io get found and fixed, mostly without a person in the
 ```
 Feedback button ────┐
 people ──/feedback──┤
-browsers ─/api/errors┤                      hourly Worker cron         private triage repo        AI fixer, every 6 hours
+browsers ─/api/errors┤                      hourly Worker cron         private triage repo        AI fixer, twice daily
 Worker errors ───────┼──► D1 (private) ──► AI triage + redaction ──► GitHub issues ──────────► fix PRs, merged when CI is green
 failed deliveries ───┘        ▲                                           ▲                       contact-congress YAML PRs
                               └── "it's fixed" email to the reporter ◄────┤ (closed as completed, fix deployed)
@@ -97,9 +97,9 @@ npm run form-check -- --repo ../contact-congress --members S001150 --artifacts /
 
 House offices aren't checked: their messages go through the House's CWC API, not web forms.
 
-## The AI fixer (scheduled Claude session, every 6 hours)
+## The AI fixer (scheduled Claude session, twice daily)
 
-Instructions: [docs/ai-fixer.md](ai-fixer.md). It runs at 00:23, 06:23, 12:23 and 18:23 UTC, a few minutes after the hourly triage. It works through open triage issues and opens fix PRs against `revamp`. It merges a PR itself (which deploys to staging) only when CI is green, the diff is small, it stays out of protected files (auth, privacy, CI, dependencies, migrations, the triage code itself), and an independent review of the diff alone finds no problem; otherwise it leaves the PR for Sina. For broken YAMLs it opens PRs to unitedstates/contact-congress, which Action Network merges.
+Instructions: [docs/ai-fixer.md](ai-fixer.md). It runs daily at 9:31 AM and 3:31 PM Pacific (the scheduled task uses CRON_TZ=America/Los_Angeles, so it follows daylight saving time), well after the morning Form check. It works through open triage issues and opens fix PRs against `revamp`. It merges a PR itself (which deploys to staging) only when CI is green, the diff is small, it stays out of protected files (auth, privacy, CI, dependencies, migrations, the triage code itself), and an independent review of the diff alone finds no problem; otherwise it leaves the PR for Sina. For broken YAMLs it opens PRs to unitedstates/contact-congress, which Action Network merges.
 
 ## Setup
 

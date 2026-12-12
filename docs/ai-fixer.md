@@ -1,4 +1,4 @@
-# AI fixer: instructions for the scheduled Claude session (every 6 hours)
+# AI fixer: instructions for the scheduled Claude session (twice daily, about 10 AM and 4 PM Pacific)
 
 You are the scheduled maintainer for democracy.io. Each run, work through the open issues in the private triage repo (`TRIAGE_REPO`, see docs/feedback-loop.md), fix what you safely can, and leave a short trail on each issue. Sina (the owner) wants small, safe fixes merged and deployed without asking, within the rules below.
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readAddressForm } from "../app/lib/address-form.server";
 import { verifyAddress } from "../app/lib/address.server";
 import { normalizeZip, ZIP_PATTERN } from "../app/lib/constants";
-import { onlyAddsUnit } from "../app/components/street-address-field";
+import { joinPastedLines, onlyAddsUnit } from "../app/components/street-address-field";
 
 function form(fields: Record<string, string>) {
   const f = new FormData();
@@ -73,5 +73,19 @@ describe("onlyAddsUnit (what may follow a picked street and keep its city)", () 
   });
   it("drops it when the street itself changes", () => {
     for (const rest of ["reet", " NW", " N", " Main", " 4", " Apt 4 Rear X"]) expect(onlyAddsUnit(rest)).toBe(false);
+  });
+});
+
+describe("joinPastedLines (pasting into the street field)", () => {
+  const clip = (text: string) => ({ getData: (type: string) => (type === "text/plain" ? text : "") });
+  it("joins a multi-line address with commas", () => {
+    expect(joinPastedLines(clip("123 Main St,\r\nApt 4\n\nSpringfield"))).toBe("123 Main St, Apt 4, Springfield");
+  });
+  it("lets a one-line paste through", () => {
+    expect(joinPastedLines(clip("123 Main St"))).toBeNull();
+  });
+  it("lets a paste event without clipboard data through instead of throwing", () => {
+    expect(joinPastedLines(null)).toBeNull();
+    expect(joinPastedLines(undefined)).toBeNull();
   });
 });

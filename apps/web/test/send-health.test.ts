@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { parseRange, reasonLabel, sendHealth, sourceLabel } from "../app/lib/send-health.server";
-import { bucketHours, deliveredPct } from "../app/lib/send-health";
+import { parseRange, safeDetail, sendHealth, sourceLabel } from "../app/lib/send-health.server";
+import { bucketSlots, deliveredPct, verdict } from "../app/lib/send-health";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
 let db: D1Database;
@@ -35,6 +35,8 @@ describe("sendHealth", () => {
         endpoint: "/write",
         submitted_at: "2026-12-12T01:10:00.000Z",
         topic: "Health",
+        state_abbreviation: "OR",
+        district: "03",
       });
     }
     // Another person, the same office twice, both failed the same way, one from an embed.
@@ -58,7 +60,7 @@ describe("sendHealth", () => {
       endpoint: "/write",
       submitted_at: "2026-12-11T21:00:00.000Z",
     });
-    // An office with no contact form, a queued retry that's stuck, a CAPTCHA, a legacy capitalized status.
+    // An office with no contact form, a stuck queued retry, a fresh CAPTCHA, an old unsolved CAPTCHA.
     await insertSubmission(db, {
       batch_id: "b4",
       request_ip_hash: "ip3",
@@ -83,12 +85,31 @@ describe("sendHealth", () => {
       submitted_at: "2026-12-12T05:55:00.000Z",
     });
     await insertSubmission(db, {
+      batch_id: "b6b",
+      request_ip_hash: "ip4",
+      bioguide_id: "K000394",
+      delivery_status: "captcha_needed",
+      endpoint: "/write",
+      submitted_at: "2026-12-11T10:00:00.000Z",
+    });
+    // Old-site statuses: capitalized, "failed", and "submitted" (no known outcome).
+    await insertSubmission(db, {
       batch_id: "b7",
+      bioguide_id: "L000001",
       delivery_status: "Error",
       delivery_error: "error",
       endpoint: "/legacy",
       submitted_at: "2026-12-10T12:00:00.000Z",
     });
+    await insertSubmission(db, {
+      batch_id: "b8",
+      bioguide_id: "L000002",
+      delivery_status: "failed",
+      delivery_error: "Field email: me@example.com rejected, call 415-555-1234",
+      endpoint: "/legacy",
+      submitted_at: "2026-12-10T13:00:00.000Z",
+    });
+    await insertSubmission(db, { batch_id: "b9", delivery_status: "submitted", endpoint: "/legacy", submitted_at: "2026-12-10T14:00:00.000Z" });
     // Left out: a test send, and one older than the range (but inside the previous period).
     await insertSubmission(db, {
       batch_id: "t1",
@@ -102,51 +123,60 @@ describe("sendHealth", () => {
 
     const h = await sendHealth(db, { range: "7d", now: NOW, issues: new Map([["W000779", 41]]) });
     expect(h.totals).toEqual({
-      messages: 9,
-      sends: 7,
+      messages: 12,
+      sends: 10,
       people: 4,
-      noHash: 1,
+      noHash: 3,
       delivered: 2,
-      failed: 5,
+      failed: 6,
       failedNoForm: 1,
       queued: 1,
       stuck: 1,
       captcha: 1,
+      unsolved: 1,
+      unknown: 1,
     });
-    expect(h.previous).toEqual({ delivered: 1, failed: 0 });
+    expect(h.previous).toEqual({ delivered: 1, failed: 0, messages: 1 });
 
-    expect(h.offices[0]).toMatchObject({ bioguideId: "W000779", failed: 2, messages: 2, topReason: "Couldn't fill in the office's form", issue: 41 });
+    expect(h.offices[0]).toMatchObject({ bioguideId: "W000779", failed: 2, delivered: 0, topReason: "Couldn't fill in the office's form", issue: 41 });
     expect(h.offices.map((o) => o.bioguideId)).not.toContain("M001111");
-
-    expect(h.reasons[0]).toMatchObject({
-      label: "Couldn't fill in the office's form",
-      raw: FORM_ERR,
-      count: 2,
-      officeCount: 1,
-      offices: ["Senator Ron Wyden"],
+    // An office with only an unfinished CAPTCHA still shows, with the no-form list's own label.
+    expect(h.offices.find((o) => o.bioguideId === "K000394")).toMatchObject({
+      unsolved: 1,
+      failed: 0,
+      topReason: "CAPTCHA not finished",
+      noForm: "Can't send from here",
     });
-    expect(h.reasons.map((r) => r.label)).toEqual(
-      expect.arrayContaining(["No topic was sent for an office that needs one", "Office has no contact form", "The office's form returned a bare error"]),
-    );
+    expect(h.officeTotal).toBe(h.offices.length);
 
-    expect(h.recent[0]).toMatchObject({ name: "Senator Ron Wyden", source: "Democracy.io", topic: "Health", others: 2, othersDelivered: 2 });
-    expect(h.recent).toHaveLength(5);
-    expect(h.recent.every((r) => r.at >= h.since)).toBe(true);
+    expect(h.reasons[0]).toMatchObject({ key: "form_fill", count: 2, officeCount: 1, offices: ["Senator Ron Wyden"], examples: [] });
+    expect(h.reasons.reduce((s, r) => s + r.count, 0)).toBe(h.totals.failed);
+    expect(h.reasons.map((r) => r.key)).toEqual(expect.arrayContaining(["missing_topic", "no_form", "bare", "other"]));
+
+    // Error text that echoes what someone typed never leaves the server unscrubbed.
+    const json = JSON.stringify(h);
+    expect(json).not.toContain("me@example.com");
+    expect(json).not.toContain("415-555-1234");
+    expect(h.reasons.find((r) => r.key === "other")!.examples[0]).toContain("[email]");
+
+    expect(h.recent[0]).toMatchObject({ name: "Senator Ron Wyden", source: "Democracy.io", topic: "Health", others: 2, othersDelivered: 2, detail: null });
+    expect(h.recent).toHaveLength(6);
+    expect(json).not.toContain('"OR"');
 
     const sources = Object.fromEntries(h.sources.map((s) => [s.source, s]));
-    expect(sources["Democracy.io"]).toMatchObject({ sends: 4, messages: 6, delivered: 2, failed: 3 });
+    expect(sources["Democracy.io"]).toMatchObject({ sends: 5, messages: 7, delivered: 2, failed: 3, waiting: 1 });
     expect(sources["Embedded forms"]).toMatchObject({ sends: 1, failed: 1 });
-    expect(sources["AI assistants"]).toMatchObject({ sends: 1, messages: 1 });
-    expect(sources["Old site"]).toMatchObject({ sends: 1, failed: 1 });
+    expect(sources["AI assistants"]).toMatchObject({ sends: 1, messages: 1, waiting: 1 });
+    expect(sources["Old site"]).toMatchObject({ sends: 3, messages: 3, failed: 2 });
 
-    expect(h.hours.find((x) => x.hour === "2026-12-12T01")).toEqual({ hour: "2026-12-12T01", delivered: 2, failed: 1, waiting: 0 });
-    expect(h.hours.find((x) => x.hour === "2026-12-12T05")).toEqual({ hour: "2026-12-12T05", delivered: 0, failed: 0, waiting: 2 });
+    expect(h.slots.find((x) => x.slot === "2026-12-12T01:00")).toEqual({ slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0 });
+    expect(h.slots.find((x) => x.slot === "2026-12-12T05:30")).toEqual({ slot: "2026-12-12T05:30", delivered: 0, failed: 0, waiting: 1 });
 
     const withTests = await sendHealth(db, { range: "7d", now: NOW, includeTests: true });
-    expect(withTests.totals.messages).toBe(10);
+    expect(withTests.totals.messages).toBe(13);
 
     const day = await sendHealth(db, { range: "24h", now: NOW });
-    expect(day.totals.messages).toBe(8);
+    expect(day.totals.messages).toBe(9);
     expect(day.recent.map((r) => r.source)).not.toContain("Old site");
   });
 
@@ -158,57 +188,125 @@ describe("sendHealth", () => {
     expect(h.recent).toEqual([]);
     expect(deliveredPct(h.totals)).toBe("–");
   });
+
+  it("groups every failure under a reason, however many distinct error texts there are", async () => {
+    for (let i = 0; i < 70; i++)
+      await insertSubmission(db, {
+        delivery_status: "error",
+        delivery_error: `Relay returned 50${i % 4} attempt ${i}`,
+        submitted_at: "2026-12-11T12:00:00.000Z",
+      });
+    const h = await sendHealth(db, { range: "7d", now: NOW });
+    expect(h.totals.failed).toBe(70);
+    expect(h.reasons).toHaveLength(1);
+    expect(h.reasons[0]).toMatchObject({ key: "relay", count: 70 });
+    expect(h.reasons[0].examples.length).toBeLessThanOrEqual(4);
+  });
+
+  it("counts an office once even when its name has a comma or changed", async () => {
+    await insertSubmission(db, {
+      bioguide_id: "A000001",
+      recipient_name: "Rep. One, Jr.",
+      delivery_status: "error",
+      delivery_error: FORM_ERR,
+      submitted_at: "2026-12-11T12:00:00.000Z",
+    });
+    await insertSubmission(db, {
+      bioguide_id: "A000001",
+      recipient_name: "Representative One",
+      delivery_status: "error",
+      delivery_error: FORM_ERR,
+      submitted_at: "2026-12-11T13:00:00.000Z",
+    });
+    const h = await sendHealth(db, { range: "7d", now: NOW });
+    expect(h.reasons[0].officeCount).toBe(1);
+    expect(h.offices).toHaveLength(1);
+  });
 });
 
-describe("labels", () => {
-  it("names known failure reasons and passes others through", () => {
-    expect(reasonLabel("Missing parameters ($TOPIC)")).toBe("No topic was sent for an office that needs one");
-    expect(reasonLabel("Missing parameters ($PHONE, $TITLE)")).toBe("Missing fields: PHONE, TITLE");
-    expect(reasonLabel("relay returned 502")).toBe("Couldn't reach the sending service");
-    expect(reasonLabel(null)).toBe("No reason recorded");
-    expect(reasonLabel("Something new")).toBe("Something new");
+describe("labels and verdicts", () => {
+  it("shows text only for categories that can't echo what someone typed, scrubbed", () => {
+    expect(safeDetail("form_fill", FORM_ERR)).toBeNull();
+    expect(safeDetail("missing_fields", "Missing parameters ($PHONE)")).toBe("Missing parameters ($PHONE)");
+    expect(safeDetail("other", "Bad value 1600 Pennsylvania Ave for a@b.co")).toBe("Bad value [address] for [email]");
     expect(sourceLabel("/write?c")).toBe("Democracy.io");
     expect(sourceLabel("unknown")).toBe("Old site");
     expect(parseRange("90d")).toBe("90d");
     expect(parseRange("1y")).toBe("7d");
+    expect(parseRange("constructor")).toBe("7d");
   });
 
-  it("rounds the delivered share down", () => {
+  it("rounds the delivered share down, without floating-point slips", () => {
     expect(deliveredPct({ delivered: 999, failed: 1 })).toBe("99%");
-    expect(deliveredPct({ delivered: 9, failed: 1 })).toBe("90%");
+    expect(deliveredPct({ delivered: 29, failed: 71 })).toBe("29%");
+    expect(deliveredPct({ delivered: 57, failed: 43 })).toBe("57%");
+  });
+
+  it("calls a stuck queue bad whatever the delivered share, and doesn't count no-form offices against it", () => {
+    expect(verdict({ delivered: 100, failed: 0, failedNoForm: 0, stuck: 3 }).tone).toBe("bad");
+    expect(verdict({ delivered: 0, failed: 5, failedNoForm: 5, stuck: 0 })).toEqual({ tone: "good", text: "Only offices with no usable form failed" });
+    expect(verdict({ delivered: 99, failed: 1, failedNoForm: 0, stuck: 0 }).tone).toBe("ok");
+    expect(verdict({ delivered: 90, failed: 10, failedNoForm: 0, stuck: 0 }).tone).toBe("bad");
+    expect(verdict({ delivered: 0, failed: 0, failedNoForm: 0, stuck: 0 }).tone).toBe("none");
   });
 });
 
-describe("bucketHours", () => {
+describe("bucketSlots", () => {
   const rows = [
-    { hour: "2026-12-12T01", delivered: 2, failed: 1, waiting: 0 },
-    { hour: "2026-12-12T07", delivered: 1, failed: 0, waiting: 0 },
+    { slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0 },
+    { slot: "2026-12-12T07:30", delivered: 1, failed: 0, waiting: 0 },
   ];
   it("makes one bar per hour for a day, with empty bars for quiet hours", () => {
-    const b = bucketHours(rows, { range: "24h", since: "2026-12-11T08:30:00.000Z", until: "2026-12-12T08:30:00.000Z", timeZone: "UTC" });
+    const b = bucketSlots(rows, { range: "24h", since: "2026-12-11T08:30:00.000Z", until: "2026-12-12T08:30:00.000Z", timeZone: "UTC" });
     expect(b).toHaveLength(25);
-    expect(b.find((x) => x.key === "2026-12-12T1")).toMatchObject({ delivered: 2, failed: 1, label: "Sat, Dec 12, 1–2 AM" });
+    expect(b.find((x) => x.label === "Sat, Dec 12, 1–2 AM")).toMatchObject({ delivered: 2, failed: 1 });
     expect(b.reduce((s, x) => s + x.delivered, 0)).toBe(3);
   });
 
   it("groups by the viewer's local day", () => {
     // 01:00 UTC on Dec 12 is still Dec 11 in Los Angeles.
-    const b = bucketHours(rows, { range: "30d", since: "2026-11-12T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "America/Los_Angeles" });
+    const b = bucketSlots(rows, { range: "30d", since: "2026-11-12T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "America/Los_Angeles" });
     expect(b.find((x) => x.key === "2026-12-11")).toMatchObject({ delivered: 3, failed: 1, label: "Fri, Dec 11" });
-    expect(b.at(-1)!.key).toBe("2026-12-12");
     expect(new Set(b.map((x) => x.key)).size).toBe(b.length);
   });
 
+  it("puts a :30 slot on the right local day in a half-hour zone", () => {
+    // 18:30 UTC is 00:00 the next day in Kolkata (UTC+5:30); 18:00 UTC is still the day before.
+    const b = bucketSlots(
+      [
+        { slot: "2026-12-10T18:00", delivered: 1, failed: 0, waiting: 0 },
+        { slot: "2026-12-10T18:30", delivered: 5, failed: 0, waiting: 0 },
+      ],
+      { range: "30d", since: "2026-11-12T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z", timeZone: "Asia/Kolkata" },
+    );
+    expect(b.find((x) => x.key === "2026-12-10")!.delivered).toBe(1);
+    expect(b.find((x) => x.key === "2026-12-11")!.delivered).toBe(5);
+  });
+
+  it("gives the repeated fall-back hour two bars", () => {
+    // New York, Nov 1 2026: 1–2 AM happens at 05:00 UTC (EDT) and again at 06:00 UTC (EST).
+    const b = bucketSlots(
+      [
+        { slot: "2026-11-01T05:00", delivered: 1, failed: 0, waiting: 0 },
+        { slot: "2026-11-01T06:00", delivered: 2, failed: 0, waiting: 0 },
+      ],
+      { range: "24h", since: "2026-11-01T00:00:00.000Z", until: "2026-11-01T23:59:00.000Z", timeZone: "America/New_York" },
+    );
+    const oneAm = b.filter((x) => x.label.startsWith("Sun, Nov 1, 1–2 AM"));
+    expect(oneAm.map((x) => x.delivered)).toEqual([1, 2]);
+    expect(oneAm[1].label).toBe("Sun, Nov 1, 1–2 AM EST");
+  });
+
   it("labels 4-hour blocks and Monday weeks", () => {
-    const four = bucketHours(rows, { range: "7d", since: "2026-12-05T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "UTC" });
-    expect(four.find((x) => x.key === "2026-12-12T0")).toMatchObject({ label: "Sat, Dec 12, 12–4 AM", delivered: 2 });
-    expect(four.find((x) => x.key === "2026-12-12T4")).toMatchObject({ label: "Sat, Dec 12, 4–8 AM", delivered: 1 });
-    const weeks = bucketHours(rows, { range: "90d", since: "2026-09-13T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "UTC" });
+    const four = bucketSlots(rows, { range: "7d", since: "2026-12-05T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "UTC" });
+    expect(four.find((x) => x.label === "Sat, Dec 12, 12–4 AM")).toMatchObject({ delivered: 2 });
+    expect(four.find((x) => x.label === "Sat, Dec 12, 4–8 AM")).toMatchObject({ delivered: 1 });
+    const weeks = bucketSlots(rows, { range: "90d", since: "2026-09-13T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "UTC" });
     expect(weeks.at(-1)).toMatchObject({ key: "2026-12-07", label: "Week of Dec 7", delivered: 3 });
   });
 
   it("falls back to UTC for an unknown time zone", () => {
-    const b = bucketHours(rows, { range: "24h", since: "2026-12-11T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "Not/AZone" });
+    const b = bucketSlots(rows, { range: "24h", since: "2026-12-11T08:00:00.000Z", until: "2026-12-12T08:00:00.000Z", timeZone: "Not/AZone" });
     expect(b.length).toBeGreaterThan(20);
   });
 });

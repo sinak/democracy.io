@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { Route } from "./+types/admin.sends";
 import { Page } from "~/components/site";
@@ -7,7 +7,7 @@ import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 import { parseRange, sendHealth } from "~/lib/send-health.server";
-import { bucketHours, deliveredPct, SEND_RANGES, STUCK_AFTER_MINUTES, type Bucket, type SendRange } from "~/lib/send-health";
+import { bucketSlots, CAPTCHA_LINK_HOURS, deliveredPct, SEND_RANGES, STUCK_AFTER_MINUTES, verdict, type Bucket, type SendRange } from "~/lib/send-health";
 
 export function meta() {
   return [{ title: "Sends · Democracy.io admin" }, { name: "robots", content: "noindex" }];
@@ -19,17 +19,22 @@ export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const range = parseRange(url.searchParams.get("range"));
   const includeTests = url.searchParams.get("tests") === "1";
-  const forms = await env.DB.prepare("SELECT bioguide_id, github_issue FROM form_health WHERE github_issue IS NOT NULL").all<{
+  // Only issues the form checker still has open: a recovered office keeps its old number.
+  const forms = await env.DB.prepare("SELECT bioguide_id, github_issue FROM form_health WHERE status = 'failing' AND github_issue IS NOT NULL").all<{
     bioguide_id: string;
     github_issue: number;
   }>();
-  const health = await sendHealth(env.DB, { range, includeTests, issues: new Map(forms.results.map((f) => [f.bioguide_id, f.github_issue])) });
+  const issues = new Map(forms.results.map((f) => [f.bioguide_id, f.github_issue]));
+  const health = await sendHealth(env.DB, { range, includeTests, issues });
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { ...health, repo };
+  return { ...health, repo, outageIssue: issues.get("_ALL") ?? null };
 }
+
+type Data = Route.ComponentProps["loaderData"];
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+const linkClass = "underline decoration-1 underline-offset-2";
 
 /** Server renders UTC; after hydration, times switch to the viewer's own zone. */
 function useTimeZone() {
@@ -44,13 +49,15 @@ function useTimeZone() {
   return tz;
 }
 
+/** "Dec 11, 5:42 PM PST": the zone name is the one in force at that moment. */
 function formatTime(iso: string, timeZone: string) {
-  return new Date(iso).toLocaleString("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return new Date(iso).toLocaleString("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 }
 
 function zoneName(timeZone: string) {
-  const part = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName");
-  return part?.value ?? timeZone;
+  return (
+    new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? timeZone
+  );
 }
 
 function hrefFor(range: SendRange, tests: boolean) {
@@ -61,22 +68,33 @@ function hrefFor(range: SendRange, tests: boolean) {
   return s ? `/admin/sends?${s}` : "/admin/sends";
 }
 
+function Disclosure({ more, less }: { more: string; less: string }) {
+  return (
+    <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 font-medium text-link [&::-webkit-details-marker]:hidden">
+      <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">
+        ▸
+      </span>
+      <span className={`group-open:hidden ${linkClass}`}>{more}</span>
+      <span className={`hidden group-open:inline ${linkClass}`}>{less}</span>
+    </summary>
+  );
+}
+
 export default function AdminSends({ loaderData }: Route.ComponentProps) {
   const d = loaderData;
   const tz = useTimeZone();
   const t = d.totals;
   const settled = t.delivered + t.failed;
-  const pct = deliveredPct(t);
-  const prevPct = deliveredPct(d.previous);
   const rangeLabel = SEND_RANGES[d.range].label;
   const waiting = t.queued + t.captcha;
-  // The part of the failures that's ours to fix: offices with no form are expected.
+  const v = verdict(t);
   const fixable = t.failed - t.failedNoForm;
-  const tone = !settled ? "none" : t.failed === 0 ? "good" : fixable / settled > 0.1 ? "bad" : "ok";
+  const prevSettled = d.previous.delivered + d.previous.failed;
+  const oldSite = d.sources.some((s) => s.source === "Old site");
 
   return (
     <Page>
-      <main className="mx-auto flex max-w-[1180px] flex-col gap-10 px-5 pt-8 pb-20 sm:px-6">
+      <main className="mx-auto flex max-w-[1180px] flex-col gap-10 px-6 pt-10 pb-20">
         <div className="flex flex-col gap-4">
           <AdminNav />
           <div>
@@ -84,6 +102,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
             <p className="mt-2 max-w-2xl text-body">
               Whether people's messages are reaching Congress. One send is one person pressing Send; it becomes one message per office they chose.{" "}
               {d.includeTests ? "Test sends are included." : <>Test sends (subject “TEST - please ignore”) are left out.</>}
+              {oldSite && !d.includeTests ? " Old-site sends were imported without subjects, so their test sends can't be told apart." : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -95,21 +114,27 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
                   aria-current={d.range === r ? "page" : undefined}
                   preventScrollReset
                   className={
-                    "inline-flex min-h-[40px] items-center rounded-full px-3.5 font-medium no-underline transition-colors " +
+                    "inline-flex min-h-[40px] items-center rounded-full px-3 whitespace-nowrap no-underline transition-colors sm:px-3.5 " +
                     (d.range === r
                       ? "bg-raised font-semibold !text-ink shadow-[0_1px_3px_rgba(0,0,0,0.14)] ring-1 ring-raised-line ring-inset"
-                      : "!text-muted hover:!text-ink")
+                      : "font-medium !text-muted hover:!text-ink")
                   }
                 >
                   {SEND_RANGES[r].label}
                 </Link>
               ))}
             </nav>
-            <Link to={hrefFor(d.range, !d.includeTests)} preventScrollReset className="inline-flex min-h-[40px] items-center text-[15px]">
+            <Link to={hrefFor(d.range, !d.includeTests)} preventScrollReset className={`inline-flex min-h-[40px] items-center text-[15px] ${linkClass}`}>
               {d.includeTests ? "Hide test sends" : "Include test sends"}
             </Link>
           </div>
         </div>
+
+        {d.outageIssue && (
+          <p role="alert" className="rounded-lg border border-alert-line bg-alert-tint px-4 py-3 text-alert-ink">
+            The form checker has an open site-wide outage: every office is failing. <IssueLink repo={d.repo} n={d.outageIssue} />
+          </p>
+        )}
 
         <section aria-labelledby="summary-h" className="flex flex-col gap-5">
           <h2 id="summary-h" className="sr-only">
@@ -117,38 +142,64 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           </h2>
           <div className="flex flex-col gap-1">
             <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="font-display text-[44px] leading-none font-bold text-ink tabular-nums">{pct}</span>
+              <span className="font-display text-[44px] leading-none font-bold text-ink tabular-nums">{deliveredPct(t)}</span>
               <span className="text-[19px] font-semibold text-ink">delivered</span>
-              {tone !== "none" && <Verdict tone={tone} />}
+              {v.tone !== "none" && <Verdict tone={v.tone} text={v.text} />}
             </p>
             <p className="text-body">
               {settled ? (
                 <>
-                  {fmt(t.delivered)} of {plural(settled, "office message")} that finished in the last {rangeLabel}.{" "}
-                  <span className="text-muted">
-                    {prevPct === "–"
-                      ? `Nothing finished in the ${rangeLabel} before.`
-                      : `The ${rangeLabel} before: ${prevPct} of ${fmt(d.previous.delivered + d.previous.failed)}.`}
-                  </span>
+                  {fmt(t.delivered)} of the {plural(settled, "office message")} sent in the last {rangeLabel} that have finished
+                  {t.failedNoForm ? `, counting ${plural(t.failedNoForm, "failure")} to offices with no usable form` : ""}.{" "}
                 </>
               ) : (
-                <>No messages finished sending in the last {rangeLabel}.</>
+                <>No messages sent in the last {rangeLabel} have finished yet. </>
               )}
+              <span className="text-muted">
+                {prevSettled
+                  ? `Sent in the ${rangeLabel} before: ${deliveredPct(d.previous)} of ${fmt(prevSettled)}.`
+                  : d.previous.messages
+                    ? `None of the ${plural(d.previous.messages, "message")} sent in the ${rangeLabel} before finished.`
+                    : `Nothing was sent in the ${rangeLabel} before.`}
+              </span>
             </p>
           </div>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Tile
               label="People"
-              value={fmt(t.people)}
-              note={t.noHash ? `Not counted for ${plural(t.noHash, "message")} from the old site` : "Counted by hashed network address"}
+              value={t.people ? `~${fmt(t.people)}` : t.noHash ? "–" : "0"}
+              note={
+                t.noHash
+                  ? t.people
+                    ? `Distinct networks. Not recorded for ${plural(t.noHash, "old-site message")}`
+                    : "Not recorded for old-site sends"
+                  : "Distinct networks: people sharing one count once"
+              }
             />
-            <Tile label="Sends" value={fmt(t.sends)} note="Letters people sent" />
-            <Tile label="Office messages" value={fmt(t.messages)} note={t.sends ? `${(t.messages / t.sends).toFixed(1)} offices per send` : "One per office"} />
+            <Tile label="Sends" value={fmt(t.sends)} note="Times someone pressed Send" />
+            <Tile
+              label="Office messages"
+              value={fmt(t.messages)}
+              note={[
+                t.sends ? `${(t.messages / t.sends).toFixed(1)} offices per send` : "One per office",
+                t.unknown ? `${fmt(t.unknown)} with no recorded outcome (old site)` : "",
+              ]
+                .filter(Boolean)
+                .join(". ")}
+            />
             <Tile
               label="Failed"
               value={fmt(t.failed)}
-              alert={fixable > 0}
-              note={t.failedNoForm ? `${fmt(t.failedNoForm)} to offices with no contact form` : t.failed ? "See reasons below" : "None"}
+              alert={fixable > 0 || t.unsolved > 0}
+              note={
+                [
+                  t.failedNoForm ? `${fmt(t.failedNoForm)} to offices with no usable form` : "",
+                  t.unsolved ? `plus ${plural(t.unsolved, "CAPTCHA")} nobody finished` : "",
+                  !t.failed && !t.unsolved ? "None" : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ") || "See reasons below"
+              }
             />
             <Tile
               label="Waiting"
@@ -160,7 +211,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
                   ? "Nothing in flight"
                   : [
                       t.queued ? `${fmt(t.queued)} queued for retry${t.stuck ? ` (${fmt(t.stuck)} for over ${STUCK_AFTER_MINUTES} min)` : ""}` : "",
-                      t.captcha ? `${fmt(t.captcha)} waiting on a CAPTCHA` : "",
+                      t.captcha ? `${fmt(t.captcha)} waiting on someone to finish a CAPTCHA` : "",
                     ]
                       .filter(Boolean)
                       .join(", ")
@@ -169,7 +220,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           </dl>
         </section>
 
-        <SendsChart hours={d.hours} range={d.range} since={d.since} until={d.until} timeZone={tz} />
+        <SendsChart key={`${d.range}-${d.includeTests}`} d={d} timeZone={tz} />
 
         <section aria-labelledby="reasons-h">
           <h2 id="reasons-h" className="font-display text-2xl font-semibold">
@@ -180,20 +231,25 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           ) : (
             <ul className="mt-3 flex flex-col divide-y divide-line border-y border-line">
               {d.reasons.map((r) => (
-                <li key={r.label} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:gap-5">
+                <li key={r.key} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:gap-5">
                   <span className="shrink-0 text-[19px] font-semibold text-ink tabular-nums sm:w-14 sm:text-right">{fmt(r.count)}</span>
                   <div className="min-w-0">
                     <p className="font-medium text-ink">{r.label}</p>
-                    {r.raw && <code className="mt-0.5 block text-[13px] break-words text-muted">{r.raw}</code>}
+                    {r.examples.map((e) => (
+                      <code key={e} className="mt-0.5 block text-[13px] break-words text-muted">
+                        {e}
+                      </code>
+                    ))}
                     <p className="mt-0.5 text-[15px] text-muted">
-                      {r.officeCount === 1 ? "1 office" : `${fmt(r.officeCount)} offices`}: {r.offices.join(", ")}
-                      {r.officeCount > r.offices.length ? `, and ${fmt(r.officeCount - r.offices.length)} more` : ""}
+                      {r.officeCount === 1 ? "1 office" : `${fmt(r.officeCount)} offices`}: {r.offices.join("; ")}
+                      {r.officeCount > r.offices.length ? `; and ${fmt(r.officeCount - r.offices.length)} more` : ""}
                     </p>
                   </div>
                 </li>
               ))}
             </ul>
           )}
+          {d.reasons.length > 0 && <p className="mt-2 text-[14px] text-muted">Error text that could repeat what someone typed isn't shown.</p>}
         </section>
 
         <section aria-labelledby="offices-h">
@@ -205,36 +261,45 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           ) : (
             <>
               <p className="mt-2 max-w-2xl text-[15px] text-muted">
-                Worst first. The bar shows the share of that office's messages that failed. Senate offices use their own web forms, so a broken form shows up
-                here first; the <Link to="/admin/feedback">form checker</Link> files them as issues.
+                Most failures first{d.officeTotal > d.offices.length ? ` (top ${d.offices.length} of ${fmt(d.officeTotal)})` : ""}. The bar is the share of that
+                office's finished messages that failed. Senate offices use their own web forms, so a broken form shows up here first; the{" "}
+                <Link to="/admin/feedback" className={linkClass}>
+                  form checker
+                </Link>{" "}
+                files them as issues.
               </p>
               <ul className="mt-3 flex flex-col divide-y divide-line border-y border-line">
-                {d.offices.map((o) => (
-                  <li
-                    key={o.bioguideId}
-                    className="grid grid-cols-1 gap-x-5 gap-y-1 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)] sm:items-center"
-                  >
-                    <div className="min-w-0">
-                      <a href={`/l/${o.bioguideId}`} className="font-medium">
-                        {o.name}
-                      </a>
-                      {o.noForm && <span className="ml-2 rounded-full bg-sand-2 px-2 py-0.5 text-[13px] text-muted">No contact form</span>}
-                      {o.issue && (
-                        <span className="ml-2 text-[14px]">
-                          <IssueLink repo={d.repo} n={o.issue} />
+                {d.offices.map((o) => {
+                  const bad = o.failed + o.unsolved;
+                  const finished = o.delivered + bad;
+                  return (
+                    <li
+                      key={o.bioguideId}
+                      className="grid grid-cols-1 gap-x-5 gap-y-1 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1.3fr)] sm:items-center"
+                    >
+                      <div className="min-w-0">
+                        <a href={`/l/${o.bioguideId}`} className={`font-medium ${linkClass}`}>
+                          {o.name}
+                        </a>
+                        {o.noForm && <span className="ml-2 rounded-full bg-sand-2 px-2 py-0.5 text-[13px] whitespace-nowrap text-muted">{o.noForm}</span>}
+                        {o.issue && (
+                          <span className="ml-2 text-[14px]">
+                            <IssueLink repo={d.repo} n={o.issue} />
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <ShareBar failed={bad} total={finished} />
+                        <span className="min-w-0 text-[15px] text-body tabular-nums">
+                          <strong className="text-ink">{fmt(o.failed)}</strong> of {fmt(finished)} failed
+                          {o.unsolved ? <span className="text-muted">, {plural(o.unsolved, "CAPTCHA")} not finished</span> : null}
+                          {o.waiting ? <span className="text-muted">, {fmt(o.waiting)} waiting</span> : null}
                         </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <ShareBar failed={o.failed} total={o.delivered + o.failed} />
-                      <span className="min-w-0 text-[15px] text-body tabular-nums">
-                        <strong className="text-ink">{fmt(o.failed)}</strong> of {fmt(o.delivered + o.failed)} failed
-                        {o.waiting ? <span className="text-muted">, {fmt(o.waiting)} waiting</span> : null}
-                      </span>
-                    </div>
-                    <p className="text-[15px] text-muted">{o.topReason}</p>
-                  </li>
-                ))}
+                      </div>
+                      <p className="text-[15px] text-muted">{o.topReason}</p>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
@@ -247,38 +312,40 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           {d.sources.length === 0 ? (
             <p className="mt-3 text-body">No sends in the last {rangeLabel}.</p>
           ) : (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[420px] text-left text-[15px] tabular-nums">
-                <thead className="text-[14px] text-muted">
-                  <tr>
-                    <th scope="col" className="py-2 pr-4 font-medium">
-                      From
+            <table className="mt-3 w-full text-left text-[15px] tabular-nums">
+              <thead className="text-[14px] text-muted">
+                <tr>
+                  <th scope="col" className="py-2 pr-3 font-medium">
+                    From
+                  </th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">
+                    Sends
+                  </th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">
+                    <span className="sm:hidden">Msgs</span>
+                    <span className="hidden sm:inline">Office messages</span>
+                  </th>
+                  <th scope="col" className="py-2 text-right font-medium">
+                    Delivered<span className="hidden sm:inline"> (of finished)</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.sources.map((s) => (
+                  <tr key={s.source} className="border-t border-line">
+                    <th scope="row" className="py-2 pr-3 font-normal text-ink">
+                      {s.source}
                     </th>
-                    <th scope="col" className="py-2 pr-4 text-right font-medium">
-                      Sends
-                    </th>
-                    <th scope="col" className="py-2 pr-4 text-right font-medium">
-                      Office messages
-                    </th>
-                    <th scope="col" className="py-2 text-right font-medium">
-                      Delivered
-                    </th>
+                    <td className="py-2 pr-3 text-right">{fmt(s.sends)}</td>
+                    <td className="py-2 pr-3 text-right">{fmt(s.messages)}</td>
+                    <td className="py-2 text-right">
+                      {deliveredPct(s)}
+                      {s.waiting ? <span className="block text-[13px] text-muted">{fmt(s.waiting)} waiting</span> : null}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {d.sources.map((s) => (
-                    <tr key={s.source} className="border-t border-line">
-                      <th scope="row" className="py-2 pr-4 font-normal text-ink">
-                        {s.source}
-                      </th>
-                      <td className="py-2 pr-4 text-right">{fmt(s.sends)}</td>
-                      <td className="py-2 pr-4 text-right">{fmt(s.messages)}</td>
-                      <td className="py-2 text-right">{deliveredPct(s)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </table>
           )}
         </section>
 
@@ -291,7 +358,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           ) : (
             <>
               <p className="mt-2 text-[15px] text-muted">
-                Newest first{d.recent.length === 50 ? ", the latest 50" : ""}. Times in {zoneName(tz)}. Message text and senders' details are left out.
+                Newest first{d.recent.length === 50 ? ", the latest 50" : ""}. Message text and senders' details are left out.
               </p>
               <ul className="mt-3 flex flex-col divide-y divide-line border-y border-line">
                 {d.recent.slice(0, RECENT_SHOWN).map((r) => (
@@ -300,10 +367,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
               </ul>
               {d.recent.length > RECENT_SHOWN && (
                 <details className="group">
-                  <summary className="inline-flex min-h-[44px] cursor-pointer items-center font-medium text-link">
-                    <span className="group-open:hidden">Show {d.recent.length - RECENT_SHOWN} more</span>
-                    <span className="hidden group-open:inline">Show fewer</span>
-                  </summary>
+                  <Disclosure more={`Show ${d.recent.length - RECENT_SHOWN} more`} less="Show fewer" />
                   <ul className="flex flex-col divide-y divide-line border-b border-line">
                     {d.recent.slice(RECENT_SHOWN).map((r) => (
                       <FailedItem key={r.id} r={r} tz={tz} />
@@ -321,11 +385,11 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
 
 const RECENT_SHOWN = 10;
 
-function FailedItem({ r, tz }: { r: Route.ComponentProps["loaderData"]["recent"][number]; tz: string }) {
+function FailedItem({ r, tz }: { r: Data["recent"][number]; tz: string }) {
   return (
     <li className="flex flex-col gap-0.5 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-        <a href={`/l/${r.bioguideId}`} className="font-medium">
+        <a href={`/l/${r.bioguideId}`} className={`font-medium ${linkClass}`}>
           {r.name}
         </a>
         <time dateTime={r.at} className="text-[14px] text-muted tabular-nums">
@@ -333,33 +397,30 @@ function FailedItem({ r, tz }: { r: Route.ComponentProps["loaderData"]["recent"]
         </time>
       </div>
       <p className="text-ink">{r.reason}</p>
-      {r.raw && <code className="block text-[13px] break-words text-muted">{r.raw}</code>}
+      {r.detail && <code className="block text-[13px] break-words text-muted">{r.detail}</code>}
       <p className="text-[14px] text-muted">
         {[
           r.source,
-          r.place,
           r.topic ? `topic “${r.topic}”` : "no topic",
           r.others
             ? `${fmt(r.othersDelivered)} of ${fmt(r.others)} other ${r.others === 1 ? "office" : "offices"} in this send got it`
             : "only office in this send",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
+        ].join(" · ")}
       </p>
     </li>
   );
 }
 
-function Verdict({ tone }: { tone: "good" | "ok" | "bad" }) {
-  const v = {
-    good: { icon: "✓", text: "All good", cls: "bg-success-tint text-success" },
-    ok: { icon: "!", text: "A few failures", cls: "bg-sand-2 text-ink" },
-    bad: { icon: "!", text: "More than 1 in 10 failing", cls: "bg-alert-tint text-alert-ink" },
+function Verdict({ tone, text }: { tone: "good" | "ok" | "bad"; text: string }) {
+  const style = {
+    good: { icon: "✓", cls: "bg-success-tint text-success" },
+    ok: { icon: "!", cls: "bg-sand-2 text-ink" },
+    bad: { icon: "!", cls: "bg-alert-tint text-alert-ink" },
   }[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 self-center rounded-full px-2.5 py-1 text-[14px] font-semibold ${v.cls}`}>
-      <span aria-hidden="true">{v.icon}</span>
-      {v.text}
+    <span className={`inline-flex items-center gap-1.5 self-center rounded-full px-2.5 py-1 text-[14px] font-semibold ${style.cls}`}>
+      <span aria-hidden="true">{style.icon}</span>
+      {text}
     </span>
   );
 }
@@ -389,23 +450,15 @@ function IssueLink({ repo, n }: { repo: string | null; n: number }) {
   return repo ? <a href={`https://github.com/${repo}/issues/${n}`}>Issue #{n}</a> : <span className="text-muted">Issue #{n}</span>;
 }
 
-// Waiting segments are hatched as well as colored, so they don't rely on color alone.
-const WAITING_FILL = "repeating-linear-gradient(135deg, var(--color-warn) 0 2px, transparent 2px 5px)";
+// Failed segments are striped and waiting ones dotted, so neither relies on color alone.
+const FAILED_FILL = "repeating-linear-gradient(135deg, var(--color-danger) 0 3px, color-mix(in srgb, var(--color-danger) 55%, var(--color-paper)) 3px 5px)";
+const WAITING_FILL = "radial-gradient(circle, var(--color-warn) 1.2px, transparent 1.6px) 0 0 / 5px 5px";
 
-function SendsChart({
-  hours,
-  range,
-  since,
-  until,
-  timeZone,
-}: {
-  hours: Route.ComponentProps["loaderData"]["hours"];
-  range: SendRange;
-  since: string;
-  until: string;
-  timeZone: string;
-}) {
-  const bars = bucketHours(hours, { range, since, until, timeZone });
+function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
+  const bars = useMemo(
+    () => bucketSlots(d.slots, { range: d.range, since: d.since, until: d.until, timeZone }),
+    [d.slots, d.range, d.since, d.until, timeZone],
+  );
   const [active, setActive] = useState<number | null>(null);
   const n = bars.length;
   const total = (b: Bucket) => b.delivered + b.failed + b.waiting;
@@ -415,7 +468,7 @@ function SendsChart({
   const gridlines = Array.from({ length: Math.round(top / step) }, (_, k) => (k + 1) * step);
   const index = active !== null && active < n ? active : lastWithData(bars);
   const bar = bars[index];
-  const grain = SEND_RANGES[range].grain;
+  const grain = SEND_RANGES[d.range].grain;
   const anyWaiting = bars.some((b) => b.waiting > 0);
 
   const track = (e: PointerEvent<HTMLDivElement>) => {
@@ -445,7 +498,7 @@ function SendsChart({
             Delivered
           </li>
           <li className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-3 w-3 rounded-[3px] bg-danger" />
+            <span aria-hidden="true" className="inline-block h-3 w-3 rounded-[3px]" style={{ background: FAILED_FILL }} />
             Failed
           </li>
           {anyWaiting && (
@@ -457,7 +510,8 @@ function SendsChart({
         </ul>
       </div>
 
-      <p className="min-h-[28px] text-[16px] text-body" aria-live="polite" aria-atomic="true">
+      {/* Not a live region: the slider's value text already speaks for keyboard and screen-reader users. */}
+      <p className="min-h-[52px] text-[16px] text-body sm:min-h-[28px]">
         {bar && total(bar) > 0 ? (
           <>
             <strong className="text-[19px] font-semibold text-ink tabular-nums">{fmt(total(bar))}</strong> office {total(bar) === 1 ? "message" : "messages"}
@@ -472,11 +526,12 @@ function SendsChart({
           <>
             <strong className="font-semibold text-ink">No messages</strong>
             <span className="text-muted"> · {bar?.label}</span>
+            <span className="block text-[15px] sm:hidden">&nbsp;</span>
           </>
         )}
       </p>
 
-      <div>
+      <div className="relative pl-9">
         <div
           role="slider"
           aria-label={`Office messages per ${grain}`}
@@ -493,7 +548,10 @@ function SendsChart({
           className="relative h-[170px] cursor-crosshair touch-pan-y outline-offset-4 select-none focus-visible:outline-2 focus-visible:outline-ink sm:h-[210px]"
         >
           {gridlines.map((v) => (
-            <div key={v} aria-hidden="true" className="absolute inset-x-0 border-t border-line" style={{ bottom: `${(v / top) * 100}%` }} />
+            <div key={v} aria-hidden="true" className="absolute inset-x-0 border-t border-line" style={{ bottom: `${(v / top) * 100}%` }}>
+              {/* Labels sit in the left gutter, clear of the bars. */}
+              <span className="pointer-events-none absolute right-full mr-1.5 -translate-y-1/2 text-[12px] leading-none text-muted tabular-nums">{fmt(v)}</span>
+            </div>
           ))}
           <div aria-hidden="true" className="absolute inset-x-0 bottom-0 border-t border-field" />
           <div
@@ -505,26 +563,19 @@ function SendsChart({
           </div>
           <div aria-hidden="true" className={`pointer-events-none absolute inset-0 flex items-end ${n > 60 ? "gap-px" : "gap-[2px]"}`}>
             {bars.map((b, i) => (
-              <div key={b.key} className="flex h-full min-w-0 flex-1 flex-col-reverse items-center">
-                {/* Bottom to top: delivered, waiting, failed. A 2px gap separates segments. */}
-                {b.delivered > 0 && <Segment value={b.delivered} top={top} className={i === index ? "bg-muted" : "bg-field"} first />}
+              <div
+                key={b.key}
+                className={`flex h-full min-w-0 flex-1 flex-col-reverse items-center ${i === index ? "opacity-100" : active !== null ? "opacity-70" : ""}`}
+              >
+                {/* Bottom to top: delivered, waiting, failed. A 2px paper-colored top border separates stacked segments. */}
+                {b.delivered > 0 && <Segment value={b.delivered} top={top} className="bg-field" />}
                 {b.waiting > 0 && (
-                  <Segment value={b.waiting} top={top} className="border border-b-0 border-warn" style={{ background: WAITING_FILL }} first={!b.delivered} />
+                  <Segment value={b.waiting} top={top} gap={b.delivered > 0} style={{ background: WAITING_FILL }} className="ring-1 ring-warn ring-inset" />
                 )}
-                {b.failed > 0 && <Segment value={b.failed} top={top} className="bg-danger" first={!b.delivered && !b.waiting} />}
+                {b.failed > 0 && <Segment value={b.failed} top={top} gap={b.delivered + b.waiting > 0} style={{ background: FAILED_FILL }} />}
               </div>
             ))}
           </div>
-          {gridlines.map((v) => (
-            <span
-              key={v}
-              aria-hidden="true"
-              className="pointer-events-none absolute left-0 rounded-sm bg-paper/85 pr-1 text-[12px] leading-none text-muted tabular-nums"
-              style={{ bottom: `calc(${(v / top) * 100}% - 15px)` }}
-            >
-              {fmt(v)}
-            </span>
-          ))}
         </div>
         <div aria-hidden="true" className="relative mt-1.5 h-4 text-[12px] leading-none text-muted">
           {bars.map((b, i) => {
@@ -541,10 +592,11 @@ function SendsChart({
         </div>
       </div>
       <p className="text-[14px] text-muted">
-        Times in {zoneName(timeZone)}. The first and last bars can be partial. Hover, drag or use the arrow keys to read a bar.
+        Times in {zoneName(timeZone)}. Messages count where they were sent, whenever they finished. The first and last bars can be partial. Hover, drag or use
+        the arrow keys to read a bar.
       </p>
-      <details className="text-[15px]">
-        <summary className="inline-flex min-h-[36px] cursor-pointer items-center font-medium text-link">Show the numbers</summary>
+      <details className="group text-[15px]">
+        <Disclosure more="Show the numbers" less="Hide the numbers" />
         <div className="mt-2 max-h-[340px] overflow-y-auto rounded-[6px] border border-line">
           <table className="w-full text-left tabular-nums">
             <caption className="sr-only">Office messages per {grain}</caption>
@@ -579,16 +631,20 @@ function SendsChart({
           </table>
         </div>
       </details>
+      <p className="text-[14px] text-muted">
+        Waiting means queued for a retry, or a CAPTCHA the sender can still finish (for {CAPTCHA_LINK_HOURS} hours). Older unfinished CAPTCHAs count under
+        Failed above.
+      </p>
     </section>
   );
 }
 
-function Segment({ value, top, className, style, first }: { value: number; top: number; className: string; style?: CSSProperties; first?: boolean }) {
-  // Only the topmost segment would look rounded if every one were; round all tops lightly and keep a 2px gap.
+function Segment({ value, top, className = "", style, gap }: { value: number; top: number; className?: string; style?: CSSProperties; gap?: boolean }) {
+  // Heights add up to at most the bar's share of the plot: the gap is a border inside the height, not a margin.
   return (
     <div
-      className={`w-full max-w-[22px] shrink-0 rounded-t-[3px] ${first ? "" : "mb-[2px]"} ${className}`}
-      style={{ height: `max(2px, calc(${(value / top) * 100}% - ${first ? 0 : 2}px))`, ...style }}
+      className={`w-full max-w-[22px] shrink-0 rounded-t-[3px] ${gap ? "border-t-2 border-paper" : ""} ${className}`}
+      style={{ height: `max(${gap ? 4 : 2}px, ${(value / top) * 100}%)`, ...style }}
     />
   );
 }

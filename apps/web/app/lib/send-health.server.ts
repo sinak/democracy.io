@@ -8,7 +8,6 @@
 // hold field names or our own wording, or that we can't place, and then only
 // after scrub() and a length cap.
 import { noFormLabel, noFormOffice } from "@dio/core";
-import { scrub } from "./error-privacy";
 import { CAPTCHA_LINK_HOURS, SEND_RANGES, STUCK_AFTER_MINUTES, type SendRange } from "./send-health";
 
 export { SEND_RANGES, type SendRange };
@@ -27,6 +26,7 @@ const OUTCOME = `CASE
   WHEN lower(delivery_status) = 'success' THEN 'delivered'
   WHEN ${FAILED} THEN 'failed'
   WHEN lower(delivery_status) = 'queued' THEN 'waiting'
+  WHEN lower(delivery_status) = 'captcha_needed' AND NOT (endpoint LIKE '/write%' OR endpoint LIKE '/embed%' OR endpoint LIKE '/mcp%') THEN 'unknown'
   WHEN lower(delivery_status) = 'captcha_needed' AND submitted_at >= ?3 THEN 'waiting'
   WHEN lower(delivery_status) = 'captcha_needed' THEN 'unsolved'
   ELSE 'unknown' END`;
@@ -55,14 +55,27 @@ export const REASONS: Record<string, string> = {
   no_form: "Office has no contact form we can use",
   bare: "The office's form gave no reason",
   none: "No reason recorded",
-  other: "Other errors",
+  other: "Other errors (their text isn't shown, as it can repeat what someone typed)",
 };
 
-/** Error text that can be shown: only for categories made of field names, our own wording, or unplaced text, scrubbed. */
+/**
+ * A detail we build ourselves from an error, never the error's own wording: field
+ * names from "Missing parameters ($PHONE, $TOPIC)", or the relay's status code.
+ * Anything else (a name, a line of the letter) could be in the text, so nothing is shown.
+ */
 export function safeDetail(category: string, raw: string | null): string | null {
-  if (!raw || !["missing_fields", "relay", "other"].includes(category)) return null;
-  const text = scrub(raw.trim()).replace(/\s+/g, " ");
-  return text.length > 160 ? `${text.slice(0, 157)}…` : text;
+  if (!raw) return null;
+  if (category === "missing_fields") {
+    const fields = [...raw.matchAll(/\$([A-Z][A-Z0-9_]{0,40})\b/g)].map((m) => m[1]);
+    return fields.length ? `Missing: ${[...new Set(fields)].slice(0, 8).join(", ")}` : null;
+  }
+  if (category === "relay") {
+    const code = raw.match(/\b([45]\d\d)\b/);
+    if (code) return `Status ${code[1]}`;
+    if (/unreachable/i.test(raw)) return "Unreachable";
+    if (/not configured/i.test(raw)) return "Not configured";
+  }
+  return null;
 }
 
 export interface Totals {
@@ -80,14 +93,14 @@ export interface Totals {
   stuck: number;
   /** CAPTCHAs still inside the receipt link's life: the person can still finish. */
   captcha: number;
-  /** Older CAPTCHAs nobody finished (the old site never recorded a solve, so some of its were). */
+  /** New-site CAPTCHAs nobody finished within the receipt link's life. Old-site ones count as unknown: it never recorded a solve. */
   unsolved: number;
   /** Old-site statuses like "submitted" or "unknown". */
   unknown: number;
 }
 
 export interface SlotRow extends Record<string, unknown> {
-  /** UTC half hour, "2026-12-11T17:30". */
+  /** UTC quarter hour, "2026-12-11T17:45". */
   slot: string;
   delivered: number;
   failed: number;
@@ -203,16 +216,17 @@ export async function sendHealth(
          sum(outcome = 'waiting' AND lower(delivery_status) = 'captcha_needed') AS captcha,
          sum(outcome = 'unsolved') AS unsolved, sum(outcome = 'unknown') AS unknown
        FROM (${outcomes})`),
-    // Messages sent in the period before, by how they turned out.
+    // Messages sent in the period before, by how they turned out (unfinished CAPTCHAs as not delivered, like the headline).
     db
       .prepare(
-        `SELECT count(*) AS messages, sum(lower(delivery_status) = 'success') AS delivered, sum(${FAILED}) AS failed
-         FROM message_submissions WHERE submitted_at >= ?1 AND submitted_at < ?2${tests()}`,
+        `SELECT count(*) AS messages, sum(outcome = 'delivered') AS delivered, sum(outcome IN ('failed', 'unsolved')) AS failed
+         FROM (SELECT ${OUTCOME} AS outcome FROM message_submissions WHERE submitted_at >= ?1 AND submitted_at < ?2${tests()})`,
       )
-      .bind(prevSince, since),
-    // Half hours, so zones with a :30 offset still get their own day boundaries.
-    q(`SELECT substr(submitted_at, 1, 14) || CASE WHEN substr(submitted_at, 15, 2) < '30' THEN '00' ELSE '30' END AS slot,
-         sum(outcome = 'delivered') AS delivered, sum(outcome = 'failed') AS failed, sum(outcome = 'waiting') AS waiting
+      .bind(prevSince, since, captchaSince),
+    // Quarter hours, so zones with a :30 or :45 offset still get their own day boundaries.
+    // Unfinished CAPTCHAs draw as failed: those messages didn't get through.
+    q(`SELECT substr(submitted_at, 1, 14) || printf('%02d', (CAST(substr(submitted_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
+         sum(outcome = 'delivered') AS delivered, sum(outcome IN ('failed', 'unsolved')) AS failed, sum(outcome = 'waiting') AS waiting
        FROM (${outcomes}) GROUP BY 1 ORDER BY 1`),
     // Offices with a failure or a CAPTCHA nobody solved: most problems first.
     q(`SELECT bioguide_id AS bioguideId, max(recipient_name) AS name, sum(outcome = 'delivered') AS delivered, sum(outcome = 'failed') AS failed,

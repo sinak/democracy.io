@@ -1,5 +1,5 @@
 // Shared by the /admin/sends loader and page: the time ranges, and grouping the
-// loader's UTC half hours into bars in the viewer's own time zone.
+// loader's UTC quarter hours into bars in the viewer's own time zone.
 
 export const SEND_RANGES = {
   "24h": { hours: 24, label: "24 hours", grain: "hour" },
@@ -84,7 +84,7 @@ function bucketOf(grain: Grain, l: Local): { key: string; label: string; date: D
   if (grain === "hour") return { key: `${iso}T${l.h}${l.offset}`, label: `${day}, ${span(l.h, l.h + 1)}`, date, h: l.h };
   if (grain === "4 hours") {
     const h = l.h - (l.h % 4);
-    return { key: `${iso}T${h}${l.offset}`, label: `${day}, ${span(h, h + 4)}`, date, h };
+    return { key: `${iso}T${h}`, label: `${day}, ${span(h, h + 4)}`, date, h };
   }
   if (grain === "day") return { key: iso, label: day, date, h: 0 };
   // Weeks start on Monday.
@@ -92,14 +92,14 @@ function bucketOf(grain: Grain, l: Local): { key: string; label: string; date: D
   return { key: monday.toISOString().slice(0, 10), label: `Week of ${dayLabel(monday)}`, date: monday, h: 0 };
 }
 
-const SLOT = 30 * 60_000;
-/** "2026-12-11T17:30" for the UTC half hour holding ms. */
+const SLOT = 15 * 60_000;
+/** "2026-12-11T17:45" for the UTC quarter hour holding ms. */
 export const slotKey = (ms: number) => new Date(Math.floor(ms / SLOT) * SLOT).toISOString().slice(0, 16);
 
 /**
- * Groups UTC half hours ("2026-12-11T17:30") into bars in `timeZone`, with an empty
- * bar for every period in the range so gaps show as gaps. A half hour that starts
- * at :30 local time in a :30 zone still lands on the right side of midnight.
+ * Groups UTC quarter hours ("2026-12-11T17:45") into bars in `timeZone`, with an empty
+ * bar for every period in the range so gaps show as gaps. Quarter hours keep local
+ * midnight exact in :30 and :45 zones too.
  */
 export function bucketSlots(rows: Array<Counts & { slot: string }>, opts: { range: SendRange; since: string; until: string; timeZone: string }): Bucket[] {
   const grain = SEND_RANGES[opts.range].grain;
@@ -149,15 +149,16 @@ export type Tone = "none" | "good" | "ok" | "bad";
 
 /**
  * The headline's verdict. Stuck retries are an outage whatever the delivered share
- * says; failures to offices with no usable form are expected and don't count against it.
+ * says. Failures to offices with no usable form are expected, so they're left out of
+ * the failure rate on both sides; CAPTCHAs nobody finished count against it.
  */
-export function verdict(t: { delivered: number; failed: number; failedNoForm: number; stuck: number }): { tone: Tone; text: string } {
+export function verdict(t: { delivered: number; failed: number; failedNoForm: number; stuck: number; unsolved: number }): { tone: Tone; text: string } {
   if (t.stuck > 0) return { tone: "bad", text: `${t.stuck.toLocaleString("en-US")} stuck in the retry queue` };
-  const fixable = t.failed - t.failedNoForm;
-  const settled = t.delivered + t.failed;
-  if (!settled) return { tone: "none", text: "" };
-  if (fixable <= 0) return { tone: "good", text: t.failed ? "Only offices with no usable form failed" : "All delivered" };
-  const share = fixable / settled;
-  if (share >= 0.05) return { tone: "bad", text: share >= 0.1 ? "More than 1 in 10 failing" : "More than 1 in 20 failing" };
-  return { tone: "ok", text: "A few failures" };
+  const bad = t.failed - t.failedNoForm + t.unsolved;
+  const attempts = t.delivered + bad;
+  if (!attempts) return t.failed ? { tone: "good", text: "Only offices with no usable form failed" } : { tone: "none", text: "" };
+  if (bad <= 0) return { tone: "good", text: t.failed ? "Delivered, apart from offices with no usable form" : "All delivered" };
+  const share = bad / attempts;
+  if (share >= 0.05) return { tone: "bad", text: share >= 0.1 ? "More than 1 in 10 not getting through" : "More than 1 in 20 not getting through" };
+  return { tone: "ok", text: "A few not getting through" };
 }

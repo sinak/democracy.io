@@ -157,7 +157,7 @@ describe("sendHealth", () => {
     const json = JSON.stringify(h);
     expect(json).not.toContain("me@example.com");
     expect(json).not.toContain("415-555-1234");
-    expect(h.reasons.find((r) => r.key === "other")!.examples[0]).toContain("[email]");
+    expect(h.reasons.find((r) => r.key === "other")!.examples).toEqual([]);
 
     expect(h.recent[0]).toMatchObject({ name: "Senator Ron Wyden", source: "Democracy.io", topic: "Health", others: 2, othersDelivered: 2, detail: null });
     expect(h.recent).toHaveLength(6);
@@ -170,7 +170,9 @@ describe("sendHealth", () => {
     expect(sources["Old site"]).toMatchObject({ sends: 3, messages: 3, failed: 2 });
 
     expect(h.slots.find((x) => x.slot === "2026-12-12T01:00")).toEqual({ slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0 });
-    expect(h.slots.find((x) => x.slot === "2026-12-12T05:30")).toEqual({ slot: "2026-12-12T05:30", delivered: 0, failed: 0, waiting: 1 });
+    expect(h.slots.find((x) => x.slot === "2026-12-12T05:45")).toEqual({ slot: "2026-12-12T05:45", delivered: 0, failed: 0, waiting: 1 });
+    // The CAPTCHA nobody finished draws as failed.
+    expect(h.slots.find((x) => x.slot === "2026-12-11T10:00")).toEqual({ slot: "2026-12-11T10:00", delivered: 0, failed: 1, waiting: 0 });
 
     const withTests = await sendHealth(db, { range: "7d", now: NOW, includeTests: true });
     expect(withTests.totals.messages).toBe(13);
@@ -200,7 +202,8 @@ describe("sendHealth", () => {
     expect(h.totals.failed).toBe(70);
     expect(h.reasons).toHaveLength(1);
     expect(h.reasons[0]).toMatchObject({ key: "relay", count: 70 });
-    expect(h.reasons[0].examples.length).toBeLessThanOrEqual(4);
+    expect(h.reasons[0].examples).toEqual(["Status 500", "Status 501", "Status 502", "Status 503"].filter((e) => h.reasons[0].examples.includes(e)));
+    expect(h.reasons[0].examples.length).toBeGreaterThan(0);
   });
 
   it("counts an office once even when its name has a comma or changed", async () => {
@@ -225,10 +228,12 @@ describe("sendHealth", () => {
 });
 
 describe("labels and verdicts", () => {
-  it("shows text only for categories that can't echo what someone typed, scrubbed", () => {
+  it("builds details from field names and status codes only, never the error's own words", () => {
     expect(safeDetail("form_fill", FORM_ERR)).toBeNull();
-    expect(safeDetail("missing_fields", "Missing parameters ($PHONE)")).toBe("Missing parameters ($PHONE)");
-    expect(safeDetail("other", "Bad value 1600 Pennsylvania Ave for a@b.co")).toBe("Bad value [address] for [email]");
+    expect(safeDetail("missing_fields", "Missing parameters ($PHONE, $NAME_PREFIX) for Jane Doe")).toBe("Missing: PHONE, NAME_PREFIX");
+    expect(safeDetail("relay", "Relay returned 502")).toBe("Status 502");
+    expect(safeDetail("relay", "Relay unreachable: TypeError")).toBe("Unreachable");
+    expect(safeDetail("other", "Jane Doe wrote: please vote no")).toBeNull();
     expect(sourceLabel("/write?c")).toBe("Democracy.io");
     expect(sourceLabel("unknown")).toBe("Old site");
     expect(parseRange("90d")).toBe("90d");
@@ -243,18 +248,23 @@ describe("labels and verdicts", () => {
   });
 
   it("calls a stuck queue bad whatever the delivered share, and doesn't count no-form offices against it", () => {
-    expect(verdict({ delivered: 100, failed: 0, failedNoForm: 0, stuck: 3 }).tone).toBe("bad");
-    expect(verdict({ delivered: 0, failed: 5, failedNoForm: 5, stuck: 0 })).toEqual({ tone: "good", text: "Only offices with no usable form failed" });
-    expect(verdict({ delivered: 99, failed: 1, failedNoForm: 0, stuck: 0 }).tone).toBe("ok");
-    expect(verdict({ delivered: 90, failed: 10, failedNoForm: 0, stuck: 0 }).tone).toBe("bad");
-    expect(verdict({ delivered: 0, failed: 0, failedNoForm: 0, stuck: 0 }).tone).toBe("none");
+    const v = (o: Partial<Parameters<typeof verdict>[0]>) => verdict({ delivered: 0, failed: 0, failedNoForm: 0, stuck: 0, unsolved: 0, ...o });
+    expect(v({ delivered: 100, stuck: 3 }).tone).toBe("bad");
+    expect(v({ failed: 5, failedNoForm: 5 })).toEqual({ tone: "good", text: "Only offices with no usable form failed" });
+    expect(v({ delivered: 99, failed: 1 }).tone).toBe("ok");
+    expect(v({ delivered: 90, failed: 10 }).tone).toBe("bad");
+    expect(v({}).tone).toBe("none");
+    // 99 expected no-form failures don't hide that the one real attempt failed.
+    expect(v({ failed: 100, failedNoForm: 99 }).tone).toBe("bad");
+    // A CAPTCHA nobody finished isn't "All delivered".
+    expect(v({ delivered: 1, unsolved: 1 }).tone).toBe("bad");
   });
 });
 
 describe("bucketSlots", () => {
   const rows = [
     { slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0 },
-    { slot: "2026-12-12T07:30", delivered: 1, failed: 0, waiting: 0 },
+    { slot: "2026-12-12T07:45", delivered: 1, failed: 0, waiting: 0 },
   ];
   it("makes one bar per hour for a day, with empty bars for quiet hours", () => {
     const b = bucketSlots(rows, { range: "24h", since: "2026-12-11T08:30:00.000Z", until: "2026-12-12T08:30:00.000Z", timeZone: "UTC" });
@@ -281,6 +291,25 @@ describe("bucketSlots", () => {
     );
     expect(b.find((x) => x.key === "2026-12-10")!.delivered).toBe(1);
     expect(b.find((x) => x.key === "2026-12-11")!.delivered).toBe(5);
+  });
+
+  it("puts a :45 slot on the right local day in Kathmandu", () => {
+    // 18:15 UTC is 00:00 the next day in Kathmandu (UTC+5:45); 18:00 UTC is 23:45 the day before.
+    const b = bucketSlots(
+      [
+        { slot: "2026-12-10T18:00", delivered: 1, failed: 0, waiting: 0 },
+        { slot: "2026-12-10T18:15", delivered: 5, failed: 0, waiting: 0 },
+      ],
+      { range: "30d", since: "2026-11-12T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z", timeZone: "Asia/Kathmandu" },
+    );
+    expect(b.find((x) => x.key === "2026-12-10")!.delivered).toBe(1);
+    expect(b.find((x) => x.key === "2026-12-11")!.delivered).toBe(5);
+  });
+
+  it("keeps a 4-hour block whole across the fall-back change", () => {
+    const b = bucketSlots([], { range: "7d", since: "2026-10-29T00:00:00.000Z", until: "2026-11-04T00:00:00.000Z", timeZone: "America/New_York" });
+    expect(b.filter((x) => x.label === "Sun, Nov 1, 12–4 AM")).toHaveLength(1);
+    expect(b.filter((x) => x.tick === "Sun")).toHaveLength(1);
   });
 
   it("gives the repeated fall-back hour two bars", () => {

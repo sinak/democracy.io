@@ -20,14 +20,16 @@ export async function loader({ request }: Route.LoaderArgs) {
   const range = parseRange(url.searchParams.get("range"));
   const includeTests = url.searchParams.get("tests") === "1";
   // Only issues the form checker still has open: a recovered office keeps its old number.
-  const forms = await env.DB.prepare("SELECT bioguide_id, github_issue FROM form_health WHERE status = 'failing' AND github_issue IS NOT NULL").all<{
+  const forms = await env.DB.prepare("SELECT bioguide_id, github_issue FROM form_health WHERE status = 'failing'").all<{
     bioguide_id: string;
-    github_issue: number;
+    github_issue: number | null;
   }>();
-  const issues = new Map(forms.results.map((f) => [f.bioguide_id, f.github_issue]));
+  const issues = new Map(forms.results.filter((f) => f.github_issue).map((f) => [f.bioguide_id, f.github_issue!]));
+  // "_ALL" is the form checker's row for many offices failing at once, filed or not.
+  const outage = forms.results.find((f) => f.bioguide_id === "_ALL");
   const health = await sendHealth(env.DB, { range, includeTests, issues });
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { ...health, repo, outageIssue: issues.get("_ALL") ?? null };
+  return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null };
 }
 
 type Data = Route.ComponentProps["loaderData"];
@@ -84,11 +86,19 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
   const d = loaderData;
   const tz = useTimeZone();
   const t = d.totals;
-  const settled = t.delivered + t.failed;
+  // CAPTCHAs nobody finished didn't get through: the headline counts them as not delivered.
+  const notDelivered = t.failed + t.unsolved;
+  const settled = t.delivered + notDelivered;
   const rangeLabel = SEND_RANGES[d.range].label;
   const waiting = t.queued + t.captcha;
   const v = verdict(t);
   const fixable = t.failed - t.failedNoForm;
+  const counting = [
+    t.unsolved ? `${plural(t.unsolved, "CAPTCHA")} nobody finished` : "",
+    t.failedNoForm ? `${plural(t.failedNoForm, "failure")} to offices with no usable form` : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
   const prevSettled = d.previous.delivered + d.previous.failed;
   const oldSite = d.sources.some((s) => s.source === "Old site");
 
@@ -130,9 +140,10 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           </div>
         </div>
 
-        {d.outageIssue && (
+        {d.outage && (
           <p role="alert" className="rounded-lg border border-alert-line bg-alert-tint px-4 py-3 text-alert-ink">
-            The form checker has an open site-wide outage: every office is failing. <IssueLink repo={d.repo} n={d.outageIssue} />
+            The form checker sees a site-wide problem: many offices failing at once, which usually means the sending service is down.{" "}
+            {d.outage.issue ? <IssueLink repo={d.repo} n={d.outage.issue} /> : null}
           </p>
         )}
 
@@ -142,7 +153,9 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
           </h2>
           <div className="flex flex-col gap-1">
             <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="font-display text-[44px] leading-none font-bold text-ink tabular-nums">{deliveredPct(t)}</span>
+              <span className="font-display text-[44px] leading-none font-bold text-ink tabular-nums">
+                {deliveredPct({ delivered: t.delivered, failed: notDelivered })}
+              </span>
               <span className="text-[19px] font-semibold text-ink">delivered</span>
               {v.tone !== "none" && <Verdict tone={v.tone} text={v.text} />}
             </p>
@@ -150,7 +163,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
               {settled ? (
                 <>
                   {fmt(t.delivered)} of the {plural(settled, "office message")} sent in the last {rangeLabel} that have finished
-                  {t.failedNoForm ? `, counting ${plural(t.failedNoForm, "failure")} to offices with no usable form` : ""}.{" "}
+                  {counting ? `, counting ${counting}` : ""}.{" "}
                 </>
               ) : (
                 <>No messages sent in the last {rangeLabel} have finished yet. </>
@@ -565,14 +578,9 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
             {bars.map((b, i) => (
               <div
                 key={b.key}
-                className={`flex h-full min-w-0 flex-1 flex-col-reverse items-center ${i === index ? "opacity-100" : active !== null ? "opacity-70" : ""}`}
+                className={`flex h-full min-w-0 flex-1 items-end justify-center ${i === index ? "opacity-100" : active !== null ? "opacity-70" : ""}`}
               >
-                {/* Bottom to top: delivered, waiting, failed. A 2px paper-colored top border separates stacked segments. */}
-                {b.delivered > 0 && <Segment value={b.delivered} top={top} className="bg-field" />}
-                {b.waiting > 0 && (
-                  <Segment value={b.waiting} top={top} gap={b.delivered > 0} style={{ background: WAITING_FILL }} className="ring-1 ring-warn ring-inset" />
-                )}
-                {b.failed > 0 && <Segment value={b.failed} top={top} gap={b.delivered + b.waiting > 0} style={{ background: FAILED_FILL }} />}
+                <Stack b={b} top={top} />
               </div>
             ))}
           </div>
@@ -639,13 +647,28 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
   );
 }
 
-function Segment({ value, top, className = "", style, gap }: { value: number; top: number; className?: string; style?: CSSProperties; gap?: boolean }) {
-  // Heights add up to at most the bar's share of the plot: the gap is a border inside the height, not a margin.
+/**
+ * One bar: a box as tall as its total, split by flex-grow so the segments (and their
+ * minimum heights) always fit inside it. Bottom to top: delivered, waiting, failed,
+ * with a 2px paper-colored border between them.
+ */
+function Stack({ b, top }: { b: Bucket; top: number }) {
+  const sum = b.delivered + b.waiting + b.failed;
+  if (!sum) return null;
+  const parts: Array<{ n: number; className: string; style?: CSSProperties }> = [
+    { n: b.delivered, className: "bg-field" },
+    { n: b.waiting, className: "ring-1 ring-warn ring-inset", style: { background: WAITING_FILL } },
+    { n: b.failed, className: "", style: { background: FAILED_FILL } },
+  ].filter((p) => p.n > 0);
   return (
     <div
-      className={`w-full max-w-[22px] shrink-0 rounded-t-[3px] ${gap ? "border-t-2 border-paper" : ""} ${className}`}
-      style={{ height: `max(${gap ? 4 : 2}px, ${(value / top) * 100}%)`, ...style }}
-    />
+      className="flex w-full max-w-[22px] flex-col-reverse overflow-hidden rounded-t-[3px]"
+      style={{ height: `max(${parts.length * 3}px, ${(sum / top) * 100}%)` }}
+    >
+      {parts.map((p, k) => (
+        <div key={k} className={`min-h-[2px] ${k > 0 ? "border-t-2 border-paper" : ""} ${p.className}`} style={{ flexGrow: p.n, flexBasis: 0, ...p.style }} />
+      ))}
+    </div>
   );
 }
 

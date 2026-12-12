@@ -9,6 +9,7 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
     "types": []
   },
   "include": ["src/**/*", "test/**/*"]

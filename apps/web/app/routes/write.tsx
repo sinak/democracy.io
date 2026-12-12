@@ -25,9 +25,9 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { sendCopy } from "~/lib/message-copy.server";
-import { honorific } from "~/lib/legislator-page";
+import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
-import { legislatorPath } from "@dio/core";
+import { legislatorPath, noFormLabel, noFormOffice, noFormReasonText } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -63,9 +63,26 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (joined?.campaign.recipients === "house") legislators = legislators.filter((l) => l.chamber === "house");
 
   const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
-  const to = url.searchParams.get("to");
+  const to = url.searchParams.get("to")?.toUpperCase() || null;
+  // Arrived for an office that can't take messages (no contact form): say so, and leave the others for the person to pick.
+  // (Also when that office doesn't represent this address: nobody gets picked for them.)
+  const toLeg = to ? (legislators.find((l) => l.bioguideId === to) ?? (await getLegislatorData()).index.byBioguideId(to)) : undefined;
+  const toForm = toLeg ? forms.find((f) => f.bioguideId === toLeg.bioguideId) : undefined;
+  const toListed = toLeg ? noFormOffice(toLeg.bioguideId) : undefined;
+  const toBlocked =
+    toLeg && (toListed || (toForm && !toForm.supported))
+      ? {
+          name: recipientName(toLeg),
+          why: toListed
+            ? noFormReasonText(toListed.reason, shortTitle(toLeg), toLeg.termEnd)
+            : `${shortTitle(toLeg)}'s office can't take messages through Democracy.io yet.`,
+          phone: toLeg.phone ?? null,
+          formUrl: toListed?.reason === "unavailable" ? (toListed.form_url ?? null) : null,
+          represents: legislators.some((l) => l.bioguideId === toLeg.bioguideId),
+        }
+      : null;
   // Arrived from a legislator's page, but that legislator doesn't represent this address.
-  const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
+  const toMissing = to && !toBlocked && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
   const topicSlug = url.searchParams.get("topic");
   const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug) : null;
   // An embedded form never acts as a signed-in visitor: another site's frame
@@ -91,8 +108,16 @@ export async function loader({ request }: Route.LoaderArgs) {
         label: `${recipientName(l)} (${districtLabel(l)})`,
         honorific: `${honorific(l)} ${l.lastName}`,
         supported: form.supported,
-        contactUrl: form.contactUrl ?? l.contactUrl,
-        checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
+        noForm: form.noForm ? noFormLabel(form.noForm) : null,
+        // Offices without a form get their website; one whose form Phantom can't fill gets that form.
+        contactUrl: form.noForm
+          ? form.noForm === "unavailable"
+            ? noFormOffice(l.bioguideId)?.form_url
+            : undefined
+          : (form.contactUrl ?? l.contactUrl),
+        phone: l.phone ?? null,
+        website: l.website ?? null,
+        checked: form.supported && !toBlocked && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
         greeting: greetingFor(l),
@@ -100,9 +125,11 @@ export async function loader({ request }: Route.LoaderArgs) {
       };
     }),
     relayDown,
-    prefixes: prefixOptions(forms),
-    phoneRequired: phoneRequired(forms),
+    // Only offices the person can pick decide which titles and details are needed.
+    prefixes: prefixOptions(forms.filter((f) => f.supported)),
+    phoneRequired: phoneRequired(forms.filter((f) => f.supported)),
     toMissing: toMissing ? recipientName(toMissing) : null,
+    toBlocked,
     topicName: topic?.status === "active" ? topic.name : null,
     topicSlug: (topic?.status === "active" ? topic.slug : null) ?? campaignTopicSlug,
     restrictedTo: joined && joined.campaign.recipients !== "all" ? joined.campaign.recipients : null,
@@ -130,8 +157,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 /** The writing-help and topic calls are fetchers to /api/*: reloading /write after each one would re-ask the relay for nothing. */
-export function shouldRevalidate({ formAction, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+export function shouldRevalidate({ formAction, actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
   if (formAction?.startsWith("/api/")) return false;
+  // 409: the offices changed under the person; reload them so the page shows the new list.
+  if (actionStatus === 409) return true;
   return defaultShouldRevalidate;
 }
 
@@ -149,6 +178,10 @@ export async function action({ request }: Route.ActionArgs) {
   const legislators = await legislatorsFor(address);
   const chosen = new Set(form.getAll("to").map(String));
   const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
+  // Someone they ticked can't get it any more (the address's legislators changed): never send to fewer people quietly.
+  if (picked.length !== chosen.size) {
+    return data({ errors: ["The offices for this address changed since the page loaded. Check the recipients and send again."], unit: unit.slice(0, 40) }, { status: 409 });
+  }
 
   // A campaign letter is the campaign's text plus, optionally, the person's own story.
   let message = s("message").replace(/\r\n/g, "\n");
@@ -377,6 +410,10 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = d.offices.filter(isOn).length;
+  // Before scripts load, ticking a box can't update `count`: keep Send usable (the action refuses an empty pick).
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const noneTicked = count === 0 && (hydrated || !d.offices.some((o) => o.supported));
   const editable = !d.campaign || mode === "own";
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
@@ -396,9 +433,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     clearTimeout(timer.current);
     const text = `${subject}\n\n${message}`;
     if (text.trim().split(/\s+/).length < 7) return;
+    // Nothing to suggest for: don't send the draft anywhere.
+    if (!d.offices.some((o) => o.supported && o.topics.length)) return;
     timer.current = setTimeout(() => {
       topicFetcher.submit(
-        { message: text, offices: d.offices.filter((o) => o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
+        { message: text, offices: d.offices.filter((o) => o.supported && o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
         { method: "post", action: "/api/topics", encType: "application/json" },
       );
     }, 1200);
@@ -519,7 +558,41 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   <Link to={startHref}>Try another address</Link>.
                 </p>
               )}
-              {d.relayDown && (
+              {d.toBlocked && (
+                <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  {d.toBlocked.why} Democracy.io can't deliver there
+                  {d.toBlocked.formUrl ? (
+                    <>
+                      , but you can use the office's{" "}
+                      <a href={d.toBlocked.formUrl} {...(embed ? outside : { rel: "noopener" })} className="underline">
+                        own form{embed && <NewTab />}
+                      </a>
+                      {d.toBlocked.phone ? " or call it" : ""}
+                    </>
+                  ) : d.toBlocked.phone ? (
+                    ", but you can call the office"
+                  ) : null}
+                  {d.toBlocked.phone && (
+                    <>
+                      {" "}at{" "}
+                      <a href={`tel:${d.toBlocked.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">
+                        {d.toBlocked.phone}
+                      </a>
+                    </>
+                  )}
+                  .{" "}
+                  {d.offices.some((o) => o.supported) &&
+                    (d.toBlocked.represents ? "Tick your other legislators below to write to them instead." : `${d.toBlocked.name} doesn't represent this address anyway; tick your own legislators below to write to them.`)}
+                </p>
+              )}
+              {d.offices.length > 0 && !d.offices.some((o) => o.supported) && !d.toBlocked && (
+                <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  {d.offices.length === 1
+                    ? "This office can't take messages through Democracy.io right now. You can still reach it using the links below."
+                    : `None of these ${d.offices.length} offices can take messages through Democracy.io right now. You can still reach them using the links below.`}
+                </p>
+              )}
+              {d.relayDown && d.offices.some((o) => o.supported) && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
                 </p>
@@ -545,18 +618,49 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         {o.label}
                       </label>
                     ) : (
-                      <span
-                        key={o.bioguideId}
-                        className="flex min-h-[46px] items-center gap-2 bg-sand/60 px-3.5 py-2 text-[15px] text-muted"
-                      >
-                        {o.label}: {o.contactUrl ? (
-                          <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })}>
-                            use their own form{embed && <NewTab />}
-                          </a>
-                        ) : (
-                          "not available yet"
-                        )}
-                      </span>
+                      <div key={o.bioguideId} className="flex min-h-[46px] items-start gap-3 bg-sand/60 px-3.5 py-2.5 text-[15px] text-muted">
+                        <input
+                          type="checkbox"
+                          id={`off-${o.bioguideId}`}
+                          disabled
+                          checked={false}
+                          readOnly
+                          className="mt-[3px] size-4 shrink-0 cursor-not-allowed"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <label htmlFor={`off-${o.bioguideId}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-body">
+                            <span>{o.label}</span>
+                            <span className="rounded-full border border-line bg-paper px-2 py-px text-[12.5px] font-semibold whitespace-nowrap text-muted">
+                              {o.noForm ?? "Not available yet"}
+                            </span>
+                          </label>
+                          {(o.phone || o.website || o.contactUrl) && (
+                            <span className="flex flex-wrap gap-x-4 text-[14px]">
+                              {o.phone && (
+                                <a href={`tel:${o.phone.replace(/[^0-9+]/g, "")}`} className="inline-flex min-h-[36px] items-center underline tabular-nums">
+                                  Call {o.phone}
+                                  <span className="sr-only"> ({o.name}'s office)</span>
+                                </a>
+                              )}
+                              {o.contactUrl ? (
+                                <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })} className="inline-flex min-h-[36px] items-center underline">
+                                  Use their own form
+                                  <span className="sr-only"> ({o.name})</span>
+                                  {embed && <NewTab />}
+                                </a>
+                              ) : (
+                                o.website && (
+                                  <a href={o.website} {...(embed ? outside : { rel: "noopener" })} className="inline-flex min-h-[36px] items-center underline">
+                                    Website
+                                    <span className="sr-only"> ({o.name})</span>
+                                    {embed && <NewTab />}
+                                  </a>
+                                )
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     ),
                   )}
                 </div>
@@ -769,7 +873,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </section>
 
               <div className="flex flex-row items-center gap-4 border-t border-line pt-6 sm:gap-5">
-                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || count === 0 || over || (editable && (writing || typing !== null))}>
+                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || noneTicked || over || (editable && (writing || typing !== null))}>
                   {sending ? "Sending…" : editable && (writing || typing !== null) ? "Writing your message…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
                 </button>
                 <Link

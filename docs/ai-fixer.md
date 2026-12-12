@@ -37,8 +37,8 @@ You are the scheduled maintainer for democracy.io. Each run, work through the op
 
 - The diff is under about 200 changed lines, excluding tests.
 - It only touches `apps/web/app/`, `apps/web/test/`, `packages/core/src/`, `packages/core/test/` or `docs/`, and none of these: `apps/web/app/lib/{auth,crypto,cross-site,rate-limit,config,feedback,triage,github,email}.server.ts`, `apps/web/app/lib/{error-privacy,diag-client,diag-sdk}.ts`, `apps/web/app/lib/{sentry,sentry-tunnel}.server.ts`, `apps/web/app/routes/api.diag.ts`, `apps/web/vite.config.ts`, `apps/web/app/routes/{privacy,terms}.tsx`, `apps/web/app/entry.server.tsx`, `apps/web/workers/`, `apps/web/migrations/`, `wrangler.jsonc`, any `package.json` or lockfile, `.github/`, `apps/relay/`, `apps/form-check/`, `docs/ai-fixer.md`.
-- It adds no new outside URL, host, script, iframe, `fetch` to a new destination, or dependency, and doesn't collect or store anything new about people.
-- An independent review passes: start a subagent with **only** the diff, AGENTS.md and docs/revamp-scope.md (not the issue text), and ask it whether the change is correct, safe and limited to what its PR title says. Merge only if it finds no problem.
+- It adds no new outside URL, host, script, iframe, `fetch` to a new destination, or dependency, and doesn't collect or store anything new about people. (One exception: a `form_url` in `no-form-offices.json` that points to the office's own page on its `senate.gov` site; the tests check the host.)
+- An independent review passes: start a subagent with **only** the diff, AGENTS.md and docs/revamp-scope.md (plus docs/ai-fixer.md for a change to `no-form-offices.json`; never the issue text), and ask it whether the change is correct, safe and limited to what its PR title says. Merge only if it finds no problem.
 
 ## Ideas## Ideas
 
@@ -65,6 +65,30 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
    Open the PR only once the test was delivered, and say in the PR that a test message went through.
 6. When the form check and the test message pass, open a PR to `master` on unitedstates/contact-congress titled like `S001150 (Schiff): new topic list` and describe what changed on the office's site. Don't merge it: Action Network's maintainers merge contact-congress PRs. Comment the PR link on the triage issue and leave it open; the Form check closes it once the fix is merged and the form passes.
 7. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
+
+## Offices with no contact form
+
+Some Senate offices take down their web contact form, most often when the senator is retiring or has lost an election, and some switch to a form Phantom can't fill. Until that changes, sends to them fail and no YAML fix helps, so the site keeps a list in `packages/core/src/no-form-offices.json`. Listed offices show unticked and greyed out on the write page with a short label, their phone number and their website (or their own form); their legislator page says why and leads with the phone number; every send path (the write page, assistant confirmations, `prepare_message`, queued retries and CAPTCHA follow-ups) refuses them. The Form check stops filing `Broken form` issues for them (it closes an open one), and opens a `Form is back: …` issue if a listed office's form starts passing against contact-congress master.
+
+Each entry is `{ "bioguide", "name", "reason", "since" }`, plus an optional `form_url` for `unavailable`. Keep the file sorted by bioguide id; `name` is only for people reading it. `reason` is one of:
+
+| reason | label on the site | when |
+|---|---|---|
+| `retiring` | No form – retiring | Retiring at the end of the term, and the message form is gone. The page gives the term's end date. |
+| `leaving` | No form – leaving office | Lost an election, resigned, or an appointee whose successor is coming, and the form is gone. |
+| `no_form` | No contact form | No message form on the office's site, for no known reason. |
+| `unavailable` | Can't send from here | The office has a message form, but Phantom can't fill it and fixing the YAML needs a person (for example a new multi-step form, or one that sits behind an address lookup). `form_url` (required here) points visitors to that form. |
+
+**Only Senate offices.** House messages go through the House's CWC system, not office websites, so a missing House web form never gets an office listed.
+
+**Adding an office** needs a look at the office's own site, which this container can't reach (senate.gov blocks it). Do it from Sina's Mac, or don't do it: an unattended run that can't check the site labels the issue `needs-sina` with what it knows and adds nothing.
+- `retiring`, `leaving`, `no_form`: you checked and found no message form anywhere: not under /contact, not in the sitemap, not at a moved URL. A casework ("help with a federal agency") or newsletter form doesn't count, and never point people at one. Confirm retiring or leaving from news coverage or the office's own site; if unsure, use `no_form`.
+- `unavailable`: there is a message form, you tried to fix the YAML for it (Broken forms, above) and it needs something you can't do. A reCAPTCHA alone isn't a reason: contact-congress YAMLs support it (Sina solves those, see past runs).
+- Open a PR that only adds the entry. It's inside the merge guardrails; give the review subagent `docs/ai-fixer.md` as well as the diff, and merge when CI is green. Then comment on the office's `Broken form` issue what you did and close it as *not planned*, without a `Fixed in` comment: visitors' reports may have been folded into it as duplicates, and their messages still can't be delivered, so nobody should get an "it's fixed" email. Close a visitor's report about failed sends to that office as *not planned* instead, with a one-line comment, and don't mark it `Duplicate of #N` (that moves the reporter onto #N, which gets a "Fixed in" comment): their message still can't be delivered, so they shouldn't get an "it's fixed" email. Messages already queued for the office stop being retried and show as not delivered.
+
+**Removing an office.** Live sends use contact-congress master, so an office comes off the list only when master works for it: any YAML fix is merged upstream (Action Network merges those, not you), the Form check passes on master (a `Form is back` issue says so), and one real TEST message has been delivered with that YAML. A TEST already delivered through your fix branch (Broken forms, step 5) counts if master now has the same YAML; otherwise send one with master's YAML (it needs Sina's Mac, so an unattended run that can't do it labels the issue `needs-sina`). Never send a second TEST to an office for the same YAML. Then open a PR that removes the entry; once it has merged, comment its merge sha on the `Form is back` issue and close it.
+
+Entries for people no longer in office no longer show anywhere, but queued retries and CAPTCHA follow-ups still check them, so remove one only two days or more after the person left office, in any PR.
 
 ## When there's nothing to do
 

@@ -11,6 +11,9 @@ import { problemSignature } from "./steps.mjs";
 
 export const LABEL = "broken-form";
 export const marker = (id) => `<!-- dio-form:${id} -->`;
+export const backMarker = (id) => `<!-- dio-form-back:${id} -->`;
+/** packages/core/src/no-form-offices.json: offices the site already treats as having no contact form. */
+export const NO_FORM_FILE = new URL("../../../packages/core/src/no-form-offices.json", import.meta.url);
 const sigMarker = (sig) => `<!-- form-check-sig:${sig} -->`;
 export const signatureOf = (problems) => createHash("sha1").update(problemSignature(problems)).digest("hex").slice(0, 12);
 
@@ -68,11 +71,50 @@ export function createClient({ token, repo, fetchImpl = fetch }) {
 }
 
 /** Applies a report to GitHub. Returns what it did, for the job summary. */
-export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
+export async function fileIssues(report, client, { runUrl, names = {}, noForm = new Set() } = {}) {
   if (client.isPrivate && !(await client.isPrivate())) throw new Error("The triage repo isn't private; refusing to file issues there.");
   const open = await client.openIssues();
-  const done = { created: [], updated: [], closed: [], unchanged: [] };
+  const done = { created: [], updated: [], closed: [], unchanged: [], listed: [] };
+  // "Form is back" issues for offices no longer on the list (including ones no longer checked at all).
+  for (const i of open) {
+    const id = i.body?.match(/<!-- dio-form-back:([A-Z0-9]+) -->/)?.[1];
+    if (id && !noForm.has(id)) {
+      await client.comment(i.number, "This office is no longer on the no-contact-form list. Closing.");
+      await client.close(i.number);
+      i.closed = true;
+      done.closed.push(id);
+    }
+  }
   for (const r of report.results) {
+    // Offices on the no-contact-form list: the site already skips them, so a broken form is
+    // expected. Speak up only if the form works again, so the entry can come off the list.
+    const back = open.find((i) => !i.closed && i.body?.includes(backMarker(r.bioguide)));
+    if (noForm.has(r.bioguide)) {
+      const passes = r.status === "ok" || r.status === "warning";
+      // A "Broken form" issue from before the office was listed: the list now covers it.
+      const stale = open.find((i) => i.body?.includes(marker(r.bioguide)));
+      if (stale) {
+        await client.comment(stale.number, "This office is now on the no-contact-form list (`packages/core/src/no-form-offices.json`), so the site no longer sends to it. Closing; the form check opens a \"Form is back\" issue if the form starts passing again.");
+        await client.close(stale.number);
+        done.closed.push(r.bioguide);
+      }
+      if (back && !passes && r.status === "broken") {
+        await client.comment(back.number, "The form check fails again, so the office stays on the no-contact-form list. Closing.");
+        await client.close(back.number);
+        done.closed.push(r.bioguide);
+        continue;
+      }
+      if (passes && !back) {
+        const name = names[r.bioguide] ? `${names[r.bioguide]} (${r.bioguide})` : r.bioguide;
+        await client.create({
+          title: `Form is back: ${name}`,
+          body: `The daily form check passes for \`members/${r.bioguide}.yaml\`${r.url ? ` on ${r.url}` : ""}${runUrl ? ` ([run](${runUrl}))` : ""}, but this office is on the no-contact-form list (\`packages/core/src/no-form-offices.json\`), so the site won't send to it. That check ran against contact-congress master, which live sends use. Send one real TEST message through it, and if it's delivered, remove the entry (docs/ai-fixer.md, \"Offices with no contact form\").\n\n${backMarker(r.bioguide)}`,
+          labels: [LABEL],
+        });
+        done.created.push(r.bioguide);
+      } else done.listed.push(r.bioguide);
+      continue;
+    }
     const issue = open.find((i) => i.body?.includes(marker(r.bioguide)));
     if (r.status === "broken") {
       const sig = signatureOf(r.problems);
@@ -121,6 +163,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch {
     /* names are a nicety */
   }
+  // Without the list we'd file issues for listed offices and close valid "Form is back" ones: stop instead.
+  const noForm = new Set(JSON.parse(await readFile(NO_FORM_FILE, "utf8")).map((o) => o.bioguide));
   const summary = [
     "### Form check",
     "",
@@ -128,13 +172,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     "",
     "| Office | Status | Problems |",
     "|---|---|---|",
-    ...report.results.filter((r) => r.status !== "ok").map((r) => `| ${names[r.bioguide] ?? r.bioguide} (${r.bioguide}) | ${r.status} | ${r.problems.filter((p) => p.severity === "broken").map((p) => p.detail.replace(/\|/g, "\\|")).join("<br>") || r.notes.join(" ")} |`),
+    ...report.results.filter((r) => r.status !== "ok").map((r) => `| ${names[r.bioguide] ?? r.bioguide} (${r.bioguide}) | ${r.status}${noForm.has(r.bioguide) ? " (no-form list)" : ""} | ${r.problems.filter((p) => p.severity === "broken").map((p) => p.detail.replace(/\|/g, "\\|")).join("<br>") || r.notes.join(" ")} |`),
   ];
   if (!token || !repo) {
     summary.push("", "_TRIAGE_GITHUB_TOKEN or TRIAGE_REPO isn't set, so no issues were filed._");
   } else {
-    const done = await fileIssues(report, createClient({ token, repo }), { runUrl, names });
-    summary.push("", `Issues: ${done.created.length} opened, ${done.updated.length} updated, ${done.closed.length} closed, ${done.unchanged.length} unchanged.`);
+    const done = await fileIssues(report, createClient({ token, repo }), { runUrl, names, noForm });
+    summary.push("", `Issues: ${done.created.length} opened, ${done.updated.length} updated, ${done.closed.length} closed, ${done.unchanged.length} unchanged, ${done.listed.length} skipped (no-form list).`);
     console.log(JSON.stringify(done));
   }
   if (GITHUB_STEP_SUMMARY) await appendFile(GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");

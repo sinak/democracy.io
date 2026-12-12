@@ -1,10 +1,12 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/confirm";
 import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { noFormLabel, noFormOffice } from "@dio/core";
 import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
@@ -18,27 +20,57 @@ export function headers() {
   return { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 }
 
+/**
+ * Who a prepared message can go to now, the same way for the review page and for Send: this
+ * address's legislators it was prepared for, allowed by the campaign, whose offices take messages.
+ * Everyone else it was prepared for is listed, with why, so the page can show them.
+ */
+async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor>[0]; bioguideIds: string[] }, joined: Awaited<ReturnType<typeof loadCampaign>>) {
+  const mine = await legislatorsFor(p.address);
+  const listed = mine.filter((l) => p.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  const { forms } = await formsFor(listed.map((l) => l.bioguideId));
+  const recipients = listed.filter((l) => forms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false);
+  const { index } = await getLegislatorData();
+  const dropped = p.bioguideIds
+    .filter((id) => !recipients.some((l) => l.bioguideId === id))
+    .map((id) => {
+      const l = index.byBioguideId(id);
+      const reason = noFormOffice(id);
+      const name = l ? recipientName(l) : id;
+      const call = l?.phone ? `call ${l.phone}` : "call the office";
+      if (reason) return reason.reason === "unavailable" && reason.form_url ? `${name}: ${noFormLabel(reason.reason).toLowerCase()}. Use ${reason.form_url} or ${call}` : `${name}: ${noFormLabel(reason.reason).toLowerCase()}. You can ${call} instead`;
+      if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
+      return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
+    });
+  return { recipients, forms: forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId)), dropped };
+}
+
+/** After a 409 (who can receive it changed), reload the review so it shows the new list. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 409 ? true : defaultShouldRevalidate;
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
   const token = new URL(request.url).searchParams.get("t");
   const state = await readPendingSend(env.DB, token);
   if (state.status !== "ready") return { state: state.status, token: null, review: null };
   const p = state.payload;
-  const mine = await legislatorsFor(p.address);
-  const recipients = mine.filter((l) => p.bioguideIds.includes(l.bioguideId));
-  const { forms } = await formsFor(recipients.map((l) => l.bioguideId));
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
+  const { recipients, forms, dropped } = await reviewedRecipients(p, campaign);
   return {
     state: "ready" as const,
     token,
     review: {
       to: recipients.map(recipientName),
+      toIds: recipients.map((l) => l.bioguideId),
+      dropped,
       from: `${p.sender.firstName} ${p.sender.lastName}`,
       address: p.address.address,
       subject: p.subject,
       message: p.message,
       campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
       prefix: p.sender.namePrefix ?? "",
-      prefixes: prefixOptions(forms),
+      prefixes: prefixOptions(forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId))),
       expiresAt: state.expiresAt,
     },
   };
@@ -63,10 +95,14 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
     return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
   }
-  const picked = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  const { recipients: picked, forms } = await reviewedRecipients(pending, joined);
   if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
+  // Send only to the offices the person saw under "To"; if that changed, show them the new list first.
+  const reviewed = new Set(form.getAll("to").map(String));
+  if (reviewed.size !== picked.length || picked.some((l) => !reviewed.has(l.bioguideId))) {
+    return data({ errors: ["Who can receive this message changed since you opened this page. Check the list below and press Send again."] }, { status: 409 });
+  }
   const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
-  const { forms } = await formsFor(picked.map((l) => l.bioguideId));
   const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
   if (errors.length) return data({ errors }, { status: 400 });
 
@@ -150,7 +186,19 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       <ErrorList errors={actionData && "errors" in actionData ? actionData.errors : null} />
       <dl className="mt-6 grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-[15px]">
         <dt className="text-muted">To</dt>
-        <dd>{r.to.join(", ")}</dd>
+        <dd>{r.to.join(", ") || "Nobody: none of these offices can take it now"}</dd>
+        {r.dropped.length > 0 && (
+          <>
+            <dt className="text-muted">Not sent to</dt>
+            <dd>
+              <ul className="flex flex-col gap-1">
+                {r.dropped.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
         <dt className="text-muted">From</dt>
         <dd>{r.from}, {r.address}</dd>
         {r.campaign && (
@@ -166,6 +214,9 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       </article>
       <Form method="post" className="mt-6 flex flex-col gap-4">
         <input type="hidden" name="t" value={loaderData.token ?? ""} />
+        {r.toIds.map((id) => (
+          <input key={id} type="hidden" name="to" value={id} />
+        ))}
         {r.prefixes.length > 0 && (
           <label className={labelClass + " max-w-[220px]"}>
             Prefix (offices require one)
@@ -176,7 +227,7 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
           </label>
         )}
         <div className="flex flex-wrap gap-3">
-          <button name="intent" value="send" className={buttonPrimary} disabled={busy}>
+          <button name="intent" value="send" className={buttonPrimary} disabled={busy || r.to.length === 0}>
             {busy && nav.formData?.get("intent") === "send" ? "Sending…" : `Send to ${r.to.length === 1 ? r.to[0] : `${r.to.length} offices`}`}
           </button>
           <button name="intent" value="cancel" formNoValidate className={buttonOutline} disabled={busy}>Don't send</button>

@@ -82,3 +82,59 @@ describe("fileIssues", () => {
     expect(c.issues[0].comments).toHaveLength(0);
   });
 });
+
+describe("offices on the no-contact-form list", () => {
+  it("files nothing while the form stays broken", async () => {
+    const c = fakeClient();
+    const r = await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
+    expect(r.listed).toEqual(["S001150"]);
+    expect(c.issues).toHaveLength(0);
+  });
+
+  it("opens one 'Form is back' issue when the form passes again", async () => {
+    const c = fakeClient();
+    const ok = { bioguide: "S001150", status: "ok", problems: [], notes: [] };
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]), names: { S001150: "Sen. Adam Schiff" } });
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    expect(c.issues).toHaveLength(1);
+    expect(c.issues[0].title).toBe("Form is back: Sen. Adam Schiff (S001150)");
+    expect(c.issues[0].body).toContain("no-form-offices.json");
+  });
+
+  it("can read the list the site uses", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { NO_FORM_FILE } = await import("../src/file-issues.mjs");
+    const list = JSON.parse(await readFile(NO_FORM_FILE, "utf8"));
+    expect(Array.isArray(list)).toBe(true);
+    for (const o of list) expect(o.bioguide).toMatch(/^[A-Z]\d{6}$/);
+  });
+
+  it("closes an old Broken form issue once the office is listed, whether or not the form passes", async () => {
+    for (const result of [broken(p1), { bioguide: "S001150", status: "ok", problems: [], notes: [] }]) {
+      const c = fakeClient([{ number: 1, title: "Broken form", body: `x\n${marker("S001150")}` }]);
+      const r = await fileIssues({ results: [result] }, c, { noForm: new Set(["S001150"]) });
+      expect(r.closed).toEqual(["S001150"]);
+      expect(c.issues[0].state).toBe("closed");
+    }
+  });
+
+  it("closes a Form is back issue when the form breaks again or the office leaves the list", async () => {
+    const ok = { bioguide: "S001150", status: "ok", problems: [], notes: [] };
+    let c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
+    expect(c.issues[0].state).toBe("closed");
+
+    c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [ok] }, c);
+    expect(c.issues[0].state).toBe("closed");
+    expect(c.issues).toHaveLength(1);
+
+    // Removed from the list and no longer checked at all (left office): still cleaned up.
+    c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [] }, c);
+    expect(c.issues[0].state).toBe("closed");
+  });
+});

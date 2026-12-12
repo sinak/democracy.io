@@ -3,6 +3,7 @@
 // Guests: the email address is only typed, so anyone could type someone else's. Their email
 // holds no text they wrote, only a link to view the copy (/copy), so the box can't be used to
 // send strangers arbitrary words from hello@democracy.io.
+import { noFormOffice } from "@dio/core";
 import { env, siteUrl } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { escapeHtml, sendEmail, simpleHtml } from "./email.server";
@@ -43,17 +44,20 @@ export async function readCopy(token: string | null): Promise<MessageCopy | null
   if (!ids.length) return null;
   const rows = (
     await env.DB.prepare(
-      `SELECT recipient_name, subject, message_body, submitted_at, delivery_status FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
+      `SELECT bioguide_id, recipient_name, subject, message_body, submitted_at, delivery_status FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
     )
       .bind(...ids)
-      .all<{ recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()
+      .all<{ bioguide_id: string; recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()
   ).results;
   const first = rows.find((r) => r.message_body);
   if (!first) return null;
   return {
     subject: first.subject ?? "",
     body: first.message_body!,
-    offices: rows.filter((r) => r.recipient_name).map((r) => ({ name: r.recipient_name!, status: r.delivery_status })),
+    // A CAPTCHA for an office that has since lost its contact form can't be finished: it didn't go through.
+    offices: rows
+      .filter((r) => r.recipient_name)
+      .map((r) => ({ name: r.recipient_name!, status: r.delivery_status === "captcha_needed" && noFormOffice(r.bioguide_id) ? "error" : r.delivery_status })),
     sentAt: first.submitted_at,
   };
 }

@@ -160,5 +160,74 @@
     "url": "https://hageman.house.gov"
    }
   ]
+ },
+ {
+  "id": {
+   "bioguide": "D000563"
+  },
+  "name": {
+   "first": "Richard",
+   "last": "Durbin",
+   "official_full": "Richard J. Durbin"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2021-01-03",
+    "end": "2027-01-03",
+    "state": "IL",
+    "party": "Democrat",
+    "url": "https://www.durbin.senate.gov",
+    "contact_form": "https://www.durbin.senate.gov/contact/",
+    "address": "711 Hart Senate Office Building Washington DC 20510",
+    "phone": "202-224-2152"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "D000622"
+  },
+  "name": {
+   "first": "Tammy",
+   "last": "Duckworth",
+   "official_full": "Tammy Duckworth"
+  },
+  "terms": [
+   {
+    "type": "sen",
+    "start": "2023-01-03",
+    "end": "2029-01-03",
+    "state": "IL",
+    "party": "Democrat",
+    "url": "https://www.duckworth.senate.gov",
+    "contact_form": "https://www.duckworth.senate.gov/content/contact-senator",
+    "address": "524 Hart Senate Office Building Washington DC 20510",
+    "phone": "202-224-2854"
+   }
+  ]
+ },
+ {
+  "id": {
+   "bioguide": "D000096"
+  },
+  "name": {
+   "first": "Danny",
+   "last": "Davis",
+   "official_full": "Danny K. Davis"
+  },
+  "terms": [
+   {
+    "type": "rep",
+    "start": "2025-01-03",
+    "end": "2027-01-03",
+    "state": "IL",
+    "district": 7,
+    "party": "Democrat",
+    "url": "https://davis.house.gov",
+    "address": "2159 Rayburn House Office Building Washington DC 20515-1307",
+    "phone": "202-225-5006"
+   }
+  ]
  }
 ]

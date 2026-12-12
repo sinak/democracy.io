@@ -19,6 +19,8 @@ const ADDRESSES = {
   "92653": { line1: "24000 Alicia Pkwy", last: "Mission Viejo CA 92691-3900", state: "CA", district: "40", county: "Orange", city: "Mission Viejo" },
   "10467": { line1: "2000 Grand Concourse", last: "Bronx NY 10457-1504", state: "NY", district: "14", county: "Bronx", city: "Bronx" },
   "82001": { line1: "2001 Capitol Ave", last: "Cheyenne WY 82001-3602", state: "WY", district: "AL", county: "Laramie", city: "Cheyenne" },
+  // Sen. Durbin is on the no-contact-form list (packages/core/src/no-form-offices.json).
+  "60607": { line1: "433 W Van Buren St", last: "Chicago IL 60607-9998", state: "IL", district: "7", county: "Cook", city: "Chicago" },
 };
 
 const TOPICS = ["Agriculture", "Defense", "Economy", "Education", "Environment", "Foreign Affairs", "Health Care", "Immigration", "Other"];

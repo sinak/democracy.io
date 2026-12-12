@@ -3,6 +3,7 @@
 // them up (docs/feedback-loop.md). Nothing personal reaches GitHub: feedback is
 // scrubbed before the AI sees it, rewritten by AI without personal details,
 // and scrubbed again; reply emails never leave D1.
+import { noFormOffice } from "@dio/core";
 import { chatJson, LlmUnavailableError, nullable, obj, str, type LlmConfig } from "./openrouter.server";
 
 const TRIAGE_SCHEMA = {
@@ -307,7 +308,7 @@ export async function fileErrors(db: D1Database, gh: TriageTarget, { limit = 15 
 }
 
 // Errors that say nothing about the office's form: our relay, the queue, or a CAPTCHA nobody solved.
-const NOT_FORM_ERRORS = ["Relay %", "Delivery relay %", "captcha_after_retry", "captcha_failed", "Form lookup %"];
+const NOT_FORM_ERRORS = ["Relay %", "Delivery relay %", "captcha_after_retry", "captcha_failed", "Form lookup %", "no_contact_form"];
 
 export const FORM_RULES = { days: 7, minFailures: 3, minRate: 0.5, outageRate: 0.8, outageOffices: 5 };
 
@@ -363,7 +364,8 @@ export async function checkFormHealth(
   gh: TriageTarget,
   { now = Date.now(), nameFor = (id: string) => id }: { now?: number; nameFor?: (bioguideId: string) => string } = {},
 ) {
-  const stats = await officeDeliveryStats(db, now);
+  // Offices on the no-contact-form list fail on purpose (or not at all): they're not broken forms.
+  const stats = (await officeDeliveryStats(db, now)).filter((s) => !noFormOffice(s.bioguide_id));
   const ts = new Date(now).toISOString();
   const totalAttempts = stats.reduce((n, s) => n + s.attempts, 0);
   const totalFailures = stats.reduce((n, s) => n + s.failures, 0);
@@ -427,6 +429,11 @@ export async function checkFormHealth(
   const stillFailing = new Set(flagged);
   for (const [id, prev] of known) {
     if (prev.status !== "failing" || stillFailing.has(id)) continue;
+    if (noFormOffice(id)) {
+      // Listed since it was flagged: drop it from the failing list (the AI fixer closes its issue).
+      await db.prepare("UPDATE form_health SET status = 'ok', updated_at = ? WHERE bioguide_id = ?").bind(ts, id).run();
+      continue;
+    }
     // During an outage nothing can be judged; offices stay as they were.
     if (outage) continue;
     const s = stats.find((x) => x.bioguide_id === id);

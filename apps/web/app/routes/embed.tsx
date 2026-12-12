@@ -11,7 +11,8 @@ import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.s
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssue, getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
-import { legislatorPath } from "@dio/core";
+import { legislatorPath, noFormOffice, noFormReasonText } from "@dio/core";
+import { shortTitle } from "~/lib/legislator-page";
 import { DEFAULT_EMBED, readEmbed, withEmbed } from "~/lib/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -68,7 +69,21 @@ export async function loader({ request }: Route.LoaderArgs) {
   // A form someone installed for one legislator or topic never quietly turns into a general one.
   if (to) {
     const l = (await getLegislatorData()).index.byBioguideId(to.toUpperCase());
-    if (l) return { kind: "legislator" as const, next: `to=${l.bioguideId}`, legislator: { name: recipientName(l), path: legislatorPath(l) } };
+    if (l) {
+      const listed = noFormOffice(l.bioguideId);
+      return {
+        kind: "legislator" as const,
+        next: `to=${l.bioguideId}`,
+        legislator: {
+          name: recipientName(l),
+          path: legislatorPath(l),
+          // The office has no contact form we can use: the form says so up front.
+          noForm: listed
+            ? { why: noFormReasonText(listed.reason, shortTitle(l), l.termEnd), phone: l.phone ?? null, formUrl: listed.reason === "unavailable" ? (listed.form_url ?? null) : null }
+            : null,
+        },
+      };
+    }
     return { kind: "missing" as const, next: "", missing: "The legislator this form was set up for is no longer in office." };
   }
   if (topicSlug) {
@@ -103,7 +118,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
     d.kind === "campaign"
       ? d.campaign.title
       : d.kind === "legislator"
-        ? `Write to ${d.legislator.name}`
+        ? `${d.legislator.noForm ? "Contact" : "Write to"} ${d.legislator.name}`
         : d.kind === "topic"
           ? `Write to Congress about ${d.topic.name}`
           : "Write to Congress";
@@ -133,6 +148,34 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                   : d.kind === "legislator"
                     ? "Offices answer mail from their own constituents. Enter your address: if they don't represent you, we'll pick who does."
                     : "Reach your representative and both senators in two minutes. Free and nonpartisan."}
+              </p>
+            )}
+            {d.kind === "legislator" && d.legislator.noForm && (
+              <p role="status" className="mt-3 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
+                {d.legislator.noForm.why} Democracy.io can't deliver there right now
+                {d.legislator.noForm.formUrl ? (
+                  <>
+                    , but you can use the office's{" "}
+                    <a href={d.legislator.noForm.formUrl} {...outside} className="underline">
+                      own form
+                      <NewTab />
+                    </a>
+                    {d.legislator.noForm.phone ? " or call it at " : ""}
+                    {d.legislator.noForm.phone && (
+                      <a href={`tel:${d.legislator.noForm.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">
+                        {d.legislator.noForm.phone}
+                      </a>
+                    )}
+                  </>
+                ) : d.legislator.noForm.phone ? (
+                  <>
+                    , but you can call the office at{" "}
+                    <a href={`tel:${d.legislator.noForm.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">
+                      {d.legislator.noForm.phone}
+                    </a>
+                  </>
+                ) : null}
+                . You can still write to your own legislators below.
               </p>
             )}
             {d.kind === "campaign" && d.campaign.letter && (

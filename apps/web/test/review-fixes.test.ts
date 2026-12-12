@@ -55,6 +55,12 @@ describe("officeErrors", () => {
     expect(officeErrors([form("A", { supported: false })], [office("A")], "hi", {})[0]).toMatch(/can't receive messages/);
   });
 
+  it("refuses offices on the no-contact-form list with a reason", () => {
+    const listed = { ...form("A", { supported: false }), noForm: "retiring" as const };
+    expect(officeErrors([listed], [office("A")], "hi", {})[0]).toMatch(/doesn't have a web contact form/);
+    expect(officeErrors([{ ...listed, noForm: "unavailable" as const }], [office("A")], "hi", {})[0]).toMatch(/own form/);
+  });
+
   it("offers only titles every office accepts", () => {
     expect(prefixOptions([form("A", { prefixes: ["Mr.", "Ms.", "Dr."] }), form("B", { prefixes: ["Ms.", "Dr."] })])).toEqual(["Ms.", "Dr."]);
   });

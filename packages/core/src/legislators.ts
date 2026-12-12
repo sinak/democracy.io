@@ -26,6 +26,8 @@ export interface Legislator {
   website?: string;
   /** Start of the person's first term in their current chamber (YYYY-MM-DD). */
   servingSince: string;
+  /** End of the current term (YYYY-MM-DD). */
+  termEnd: string;
 }
 
 export interface Office {
@@ -93,6 +95,7 @@ export function mapLegislator(raw: RawLegislator, now: Date): Legislator | null 
     officeAddress: term.address,
     website: term.url,
     servingSince: servingSince(raw.terms, term),
+    termEnd: term.end,
   };
 }
 

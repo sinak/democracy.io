@@ -1,3 +1,4 @@
+import { noFormOffice } from "@dio/core";
 import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
@@ -68,7 +69,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
       const l = index.byBioguideId(o.bioguideId);
-      return [o.bioguideId, { contactUrl: l?.contactUrl ?? l?.website ?? null, phone: l?.phone ?? null }];
+      // An office with no contact form gets only its phone (or, if Phantom can't fill its form, a link to that form).
+      const listed = noFormOffice(o.bioguideId);
+      const contactUrl = listed ? (listed.reason === "unavailable" ? (listed.form_url ?? null) : null) : (l?.contactUrl ?? l?.website ?? null);
+      return [o.bioguideId, { contactUrl, phone: l?.phone ?? null }];
     }),
   );
   const retry = new URL(request.url).searchParams.get("retry");
@@ -91,8 +95,21 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
+  // A CAPTCHA still pending for an office that has since lost its contact form: record it as final.
+  const dead = outcomes.filter((o) => now.get(o.id) === "captcha_needed" && noFormOffice(o.bioguideId)).map((o) => o.id);
+  if (dead.length) {
+    await env.DB.prepare(
+      `UPDATE message_submissions SET delivery_status = 'error', delivery_error = 'no_contact_form' WHERE delivery_status = 'captcha_needed' AND id IN (${dead.map(() => "?").join(",")})`,
+    )
+      .bind(...dead)
+      .run()
+      .catch(() => {});
+    for (const id of dead) now.set(id, "error");
+  }
   return outcomes.map((o) => {
     const status = now.get(o.id);
+    // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
+    if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error") return { ...o, status, captchaUrl: undefined };
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;

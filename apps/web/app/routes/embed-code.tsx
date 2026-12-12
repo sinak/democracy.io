@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Form, Link } from "react-router";
-import { legislatorPath } from "@dio/core";
+import { legislatorPath, noFormOffice } from "@dio/core";
 import type { Route } from "./+types/embed-code";
 import { Breadcrumbs, Page, SITE_URL, SiteHeader, buttonOutline, inputClass, labelClass } from "~/components/site";
 import { CopyCode } from "~/components/copy-code";
@@ -38,7 +38,7 @@ const SLUG = /^[\w-]{1,80}$/;
 type Target =
   | { kind: "general" }
   | { kind: "campaign"; slug: string; title: string; joinable: boolean }
-  | { kind: "legislator"; bioguideId: string; name: string; path: string }
+  | { kind: "legislator"; bioguideId: string; name: string; path: string; noForm: boolean }
   | { kind: "topic"; slug: string; name: string };
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -66,7 +66,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   } else if (start.to) {
     const { index } = await getLegislatorData();
     const l = start.to.startsWith("slug:") ? index.bySlugPath(start.to.slice(5).toLowerCase()) : index.byBioguideId(start.to.toUpperCase());
-    if (l) target = { kind: "legislator", bioguideId: l.bioguideId, name: recipientName(l), path: legislatorPath(l) };
+    if (l) target = { kind: "legislator", bioguideId: l.bioguideId, name: recipientName(l), path: legislatorPath(l), noForm: Boolean(noFormOffice(l.bioguideId)) };
     else linkError = "We couldn't find that legislator. They may no longer be in office.";
   } else if (start.topic && SLUG.test(start.topic)) {
     const t = await getIssueBySlug(env.DB, start.topic).catch(() => null);
@@ -91,7 +91,7 @@ function titleFor(t: Target): string {
   return t.kind === "campaign"
     ? campaignEmbedTitle(t.title)
     : t.kind === "legislator"
-      ? `Write to ${t.name} (Democracy.io)`
+      ? `${t.noForm ? "Contact" : "Write to"} ${t.name} (Democracy.io)`
       : t.kind === "topic"
         ? `Write to Congress about ${t.name} (Democracy.io)`
         : "Write to Congress (Democracy.io)";
@@ -154,6 +154,11 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
                 </div>
               ) : (
                 <p className="text-[15px] text-body">A general form: people write their own message about anything.</p>
+              )}
+              {d.target.kind === "legislator" && d.target.noForm && (
+                <p role="status" className="rounded-[6px] border border-alert-line bg-alert-tint px-3.5 py-2.5 text-[15px] text-alert-ink">
+                  {d.target.name}'s office has no contact form we can deliver to right now, so the form will say so and offer the office's phone number.
+                </p>
               )}
               {d.target.kind === "campaign" && !d.target.joinable && (
                 <p role="status" className="rounded-[6px] border border-alert-line bg-alert-tint px-3.5 py-2.5 text-[15px] text-alert-ink">

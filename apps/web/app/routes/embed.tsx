@@ -78,7 +78,9 @@ export async function loader({ request }: Route.LoaderArgs) {
           name: recipientName(l),
           path: legislatorPath(l),
           // The office has no contact form we can use: the form says so up front.
-          noForm: listed ? { why: noFormReasonText(listed.reason, shortTitle(l), l.termEnd), phone: l.phone ?? null } : null,
+          noForm: listed
+            ? { why: noFormReasonText(listed.reason, shortTitle(l), l.termEnd), phone: l.phone ?? null, formUrl: listed.reason === "unavailable" ? (listed.form_url ?? null) : null }
+            : null,
         },
       };
     }
@@ -116,7 +118,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
     d.kind === "campaign"
       ? d.campaign.title
       : d.kind === "legislator"
-        ? `Write to ${d.legislator.name}`
+        ? `${d.legislator.noForm ? "Contact" : "Write to"} ${d.legislator.name}`
         : d.kind === "topic"
           ? `Write to Congress about ${d.topic.name}`
           : "Write to Congress";
@@ -150,8 +152,22 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
             )}
             {d.kind === "legislator" && d.legislator.noForm && (
               <p role="status" className="mt-3 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
-                {d.legislator.noForm.why} Democracy.io can't deliver to {d.legislator.name} right now
-                {d.legislator.noForm.phone ? (
+                {d.legislator.noForm.why} Democracy.io can't deliver there right now
+                {d.legislator.noForm.formUrl ? (
+                  <>
+                    , but you can use the office's{" "}
+                    <a href={d.legislator.noForm.formUrl} {...outside} className="underline">
+                      own form
+                      <NewTab />
+                    </a>
+                    {d.legislator.noForm.phone ? " or call it at " : ""}
+                    {d.legislator.noForm.phone && (
+                      <a href={`tel:${d.legislator.noForm.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">
+                        {d.legislator.noForm.phone}
+                      </a>
+                    )}
+                  </>
+                ) : d.legislator.noForm.phone ? (
                   <>
                     , but you can call the office at{" "}
                     <a href={`tel:${d.legislator.noForm.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">

@@ -136,7 +136,7 @@ export function officeErrors(
     if (form.noForm) {
       errors.push(
         form.noForm === "unavailable"
-          ? `${o.name}'s office changed its contact form, and Democracy.io can't deliver to it yet. You can call the office instead.`
+          ? `Democracy.io can't fill in ${o.name}'s contact form yet. Use the office's own form, or call the office.`
           : `${o.name}'s office doesn't have a web contact form right now, so Democracy.io can't deliver to it. You can call the office instead.`,
       );
       continue;

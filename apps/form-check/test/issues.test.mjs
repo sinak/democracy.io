@@ -109,11 +109,13 @@ describe("offices on the no-contact-form list", () => {
     for (const o of list) expect(o.bioguide).toMatch(/^[A-Z]\d{6}$/);
   });
 
-  it("closes an old Broken form issue once the office is listed", async () => {
-    const c = fakeClient([{ number: 1, title: "Broken form", body: `x\n${marker("S001150")}` }]);
-    const r = await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
-    expect(r.closed).toEqual(["S001150"]);
-    expect(c.issues[0].state).toBe("closed");
+  it("closes an old Broken form issue once the office is listed, whether or not the form passes", async () => {
+    for (const result of [broken(p1), { bioguide: "S001150", status: "ok", problems: [], notes: [] }]) {
+      const c = fakeClient([{ number: 1, title: "Broken form", body: `x\n${marker("S001150")}` }]);
+      const r = await fileIssues({ results: [result] }, c, { noForm: new Set(["S001150"]) });
+      expect(r.closed).toEqual(["S001150"]);
+      expect(c.issues[0].state).toBe("closed");
+    }
   });
 
   it("closes a Form is back issue when the form breaks again or the office leaves the list", async () => {
@@ -128,5 +130,11 @@ describe("offices on the no-contact-form list", () => {
     await fileIssues({ results: [ok] }, c);
     expect(c.issues[0].state).toBe("closed");
     expect(c.issues).toHaveLength(1);
+
+    // Removed from the list and no longer checked at all (left office): still cleaned up.
+    c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [] }, c);
+    expect(c.issues[0].state).toBe("closed");
   });
 });

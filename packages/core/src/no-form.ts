@@ -17,7 +17,7 @@ export interface NoFormOffice {
   reason: NoFormReason;
   /** When the entry was added (YYYY-MM-DD). */
   since: string;
-  /** For `unavailable`: the office's own form, when it isn't the one in the legislator data. */
+  /** The office's own message form. Required for `unavailable`, and only used there. */
   form_url?: string;
 }
 

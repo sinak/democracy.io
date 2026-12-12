@@ -75,20 +75,25 @@ export async function fileIssues(report, client, { runUrl, names = {}, noForm = 
   if (client.isPrivate && !(await client.isPrivate())) throw new Error("The triage repo isn't private; refusing to file issues there.");
   const open = await client.openIssues();
   const done = { created: [], updated: [], closed: [], unchanged: [], listed: [] };
+  // "Form is back" issues for offices no longer on the list (including ones no longer checked at all).
+  for (const i of open) {
+    const id = i.body?.match(/<!-- dio-form-back:([A-Z0-9]+) -->/)?.[1];
+    if (id && !noForm.has(id)) {
+      await client.comment(i.number, "This office is no longer on the no-contact-form list. Closing.");
+      await client.close(i.number);
+      i.closed = true;
+      done.closed.push(id);
+    }
+  }
   for (const r of report.results) {
     // Offices on the no-contact-form list: the site already skips them, so a broken form is
     // expected. Speak up only if the form works again, so the entry can come off the list.
-    const back = open.find((i) => i.body?.includes(backMarker(r.bioguide)));
-    if (back && !noForm.has(r.bioguide)) {
-      await client.comment(back.number, "This office is no longer on the no-contact-form list. Closing.");
-      await client.close(back.number);
-      done.closed.push(r.bioguide);
-    }
+    const back = open.find((i) => !i.closed && i.body?.includes(backMarker(r.bioguide)));
     if (noForm.has(r.bioguide)) {
       const passes = r.status === "ok" || r.status === "warning";
       // A "Broken form" issue from before the office was listed: the list now covers it.
       const stale = open.find((i) => i.body?.includes(marker(r.bioguide)));
-      if (stale && !passes) {
+      if (stale) {
         await client.comment(stale.number, "This office is now on the no-contact-form list (`packages/core/src/no-form-offices.json`), so the site no longer sends to it. Closing; the form check opens a \"Form is back\" issue if the form starts passing again.");
         await client.close(stale.number);
         done.closed.push(r.bioguide);
@@ -158,12 +163,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch {
     /* names are a nicety */
   }
-  let noForm = new Set();
-  try {
-    noForm = new Set(JSON.parse(await readFile(NO_FORM_FILE, "utf8")).map((o) => o.bioguide));
-  } catch (err) {
-    console.warn(`Couldn't read the no-contact-form list: ${err.message}`);
-  }
+  // Without the list we'd file issues for listed offices and close valid "Form is back" ones: stop instead.
+  const noForm = new Set(JSON.parse(await readFile(NO_FORM_FILE, "utf8")).map((o) => o.bioguide));
   const summary = [
     "### Form check",
     "",

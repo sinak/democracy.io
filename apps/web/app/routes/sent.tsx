@@ -97,6 +97,8 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
   return outcomes.map((o) => {
     const status = now.get(o.id);
+    // The office lost its contact form since: its CAPTCHA can't lead anywhere now.
+    if (o.status === "captcha_needed" && status === "captcha_needed" && noFormOffice(o.bioguideId)) return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error") return { ...o, status, captchaUrl: undefined };
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;

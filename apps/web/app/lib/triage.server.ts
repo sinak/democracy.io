@@ -308,7 +308,7 @@ export async function fileErrors(db: D1Database, gh: TriageTarget, { limit = 15 
 }
 
 // Errors that say nothing about the office's form: our relay, the queue, or a CAPTCHA nobody solved.
-const NOT_FORM_ERRORS = ["Relay %", "Delivery relay %", "captcha_after_retry", "captcha_failed", "Form lookup %"];
+const NOT_FORM_ERRORS = ["Relay %", "Delivery relay %", "captcha_after_retry", "captcha_failed", "Form lookup %", "no_contact_form"];
 
 export const FORM_RULES = { days: 7, minFailures: 3, minRate: 0.5, outageRate: 0.8, outageOffices: 5 };
 

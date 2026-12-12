@@ -91,7 +91,7 @@ function titleFor(t: Target): string {
   return t.kind === "campaign"
     ? campaignEmbedTitle(t.title)
     : t.kind === "legislator"
-      ? `Write to ${t.name} (Democracy.io)`
+      ? `${t.noForm ? "Contact" : "Write to"} ${t.name} (Democracy.io)`
       : t.kind === "topic"
         ? `Write to Congress about ${t.name} (Democracy.io)`
         : "Write to Congress (Democracy.io)";

@@ -41,6 +41,13 @@ function fail(text: string): ToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
+/** How the person can reach an office that Democracy.io can't deliver to. */
+function otherWay(l: Legislator): string {
+  const listed = noFormOffice(l.bioguideId);
+  const call = `call ${l.phone ?? "the office"}`;
+  return listed?.reason === "unavailable" && listed.form_url ? `use the office's own form (${listed.form_url}) or ${call}` : call;
+}
+
 function describeLegislator(l: Legislator) {
   const noForm = noFormOffice(l.bioguideId);
   return {
@@ -244,7 +251,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       if (!picked.length) {
         return fail(
           `None of this person's legislators${joined ? " for this campaign" : ""} can take messages through Democracy.io right now. ${skipped
-            .map((l) => `${recipientName(l)}: call ${l.phone ?? "the office"}.`)
+            .map((l) => `${recipientName(l)}: ${otherWay(l)}.`)
             .join(" ")}`.trim(),
         );
       }
@@ -325,7 +332,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         expires_in_hours: PENDING_TTL_HOURS,
       };
       const skippedText = skipped.length
-        ? ` Not sent to ${skipped.map((l) => `${recipientName(l)} (the office can't take messages through Democracy.io; phone ${l.phone ?? "on their website"})`).join(", ")}: tell the person.`
+        ? ` Not sent to ${skipped.map((l) => `${recipientName(l)} (the office can't take messages through Democracy.io; ${otherWay(l)})`).join(", ")}: tell the person.`
         : "";
       return ok(
         `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (the link works for ${PENDING_TTL_HOURS} hours). Ask them to check their inbox and spam folder.${skippedText}`,

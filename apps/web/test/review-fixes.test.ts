@@ -58,7 +58,7 @@ describe("officeErrors", () => {
   it("refuses offices on the no-contact-form list with a reason", () => {
     const listed = { ...form("A", { supported: false }), noForm: "retiring" as const };
     expect(officeErrors([listed], [office("A")], "hi", {})[0]).toMatch(/doesn't have a web contact form/);
-    expect(officeErrors([{ ...listed, noForm: "unavailable" as const }], [office("A")], "hi", {})[0]).toMatch(/changed its contact form/);
+    expect(officeErrors([{ ...listed, noForm: "unavailable" as const }], [office("A")], "hi", {})[0]).toMatch(/own form/);
   });
 
   it("offers only titles every office accepts", () => {

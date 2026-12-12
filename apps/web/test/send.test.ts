@@ -139,6 +139,22 @@ describe("sendMessages", () => {
     expect(row).toEqual({ delivery_status: "error", delivery_error: "no_contact_form" });
   });
 
+  it("ends a CAPTCHA for an office that lost its contact form, without asking Phantom", async () => {
+    const id = crypto.randomUUID();
+    await db
+      .prepare("INSERT INTO message_submissions (id, batch_id, endpoint, bioguide_id, subject, message_body, subject_length, message_length, delivery_status, delivery_uid) VALUES (?, 'b', 'e', 'Z000001', 's', 'm', 1, 1, 'captcha_needed', 'uid-1')")
+      .bind(id)
+      .run();
+    const mustNotCall = (async () => {
+      throw new Error("relay called");
+    }) as unknown as typeof fetch;
+    const res = await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: mustNotCall }, id, "abc");
+    expect(res.status).toBe("error");
+    expect(res.transient).toBeUndefined();
+    const row = await db.prepare("SELECT delivery_status, delivery_error FROM message_submissions WHERE id = ?").bind(id).first();
+    expect(row).toEqual({ delivery_status: "error", delivery_error: "no_contact_form" });
+  });
+
   it("stores a public signature only when the letter is public", async () => {
     const fetchImpl = fakeRelay({ S001150: () => json({ status: "success" }) });
     const [o] = await sendMessages(

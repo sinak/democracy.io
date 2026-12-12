@@ -13,8 +13,9 @@ describe('no-form-offices.json', () => {
       expect(NO_FORM_REASONS).toContain(o.reason);
       expect(o.since).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       for (const k of Object.keys(o)) expect(['bioguide', 'name', 'reason', 'since', 'form_url']).toContain(k);
+      // An office whose form we can't fill must say where its form is; others have none.
+      expect(o.form_url !== undefined).toBe(o.reason === 'unavailable');
       if (o.form_url !== undefined) {
-        expect(o.reason).toBe('unavailable');
         expect(o.form_url).toMatch(/^https:\/\/[a-z0-9.-]+\.(senate|house)\.gov\//);
       }
     }

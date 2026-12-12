@@ -172,10 +172,21 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
           {noForm ? (
             // On phones the card above already says this, with a Call button.
             <p className="hidden text-[17px] leading-relaxed text-body sm:text-[18px] lg:block">
-              {listed?.reason === "unavailable"
-                ? `${pronoun} office changed its web contact form, and Democracy.io can't deliver to the new one yet.`
-                : `${pronoun} office has no web contact form right now, so Democracy.io can't deliver messages to it.`}{" "}
-              You can still call
+              {listed?.reason === "unavailable" ? (
+                <>
+                  Democracy.io can't fill in {pronoun} contact form yet. Use the office's{" "}
+                  {listed.form_url ? (
+                    <a href={listed.form_url} rel="noopener" className="font-medium underline">
+                      own form
+                    </a>
+                  ) : (
+                    "own form"
+                  )}{" "}
+                  instead, or call
+                </>
+              ) : (
+                <>{pronoun} office has no web contact form right now, so Democracy.io can't deliver messages to it. You can still call</>
+              )}
               {l.phone ? (
                 <>
                   {" "}
@@ -327,29 +338,39 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                 </p>
                 <p className="mt-2 text-[15px] leading-relaxed text-body">{noForm}</p>
               </div>
-              {tel && (
-                <a href={tel} className={buttonPrimary + " w-full tabular-nums"}>
-                  Call {l.phone}
-                </a>
-              )}
               {listed?.reason === "unavailable" && listed.form_url ? (
-                <p className="text-[15px] text-body">
-                  Or use the office's{" "}
-                  <a href={listed.form_url} rel="noopener" className="font-medium underline">
-                    own contact form
+                // The office has a form, just not one we can fill: send people there first.
+                <>
+                  <a href={listed.form_url} rel="noopener" className={buttonPrimary + " w-full"}>
+                    Use the office's contact form
                   </a>
-                  .
-                </p>
+                  {tel && (
+                    <p className="text-[15px] text-body">
+                      Or call{" "}
+                      <a href={tel} className="font-medium whitespace-nowrap underline tabular-nums">
+                        {l.phone}
+                      </a>
+                      .
+                    </p>
+                  )}
+                </>
               ) : (
-                l.website && (
-                  <p className="text-[15px] text-body">
-                    Or check the{" "}
-                    <a href={l.website} rel="noopener" className="font-medium underline">
-                      official website
-                    </a>{" "}
-                    for other ways to get in touch.
-                  </p>
-                )
+                <>
+                  {tel && (
+                    <a href={tel} className={buttonPrimary + " w-full tabular-nums"}>
+                      Call {l.phone}
+                    </a>
+                  )}
+                  {l.website && (
+                    <p className="text-[15px] text-body">
+                      Or check the{" "}
+                      <a href={l.website} rel="noopener" className="font-medium underline">
+                        official website
+                      </a>{" "}
+                      for other ways to get in touch.
+                    </p>
+                  )}
+                </>
               )}
               <div className="mt-1 flex flex-col gap-3.5 border-t border-line pt-5">
                 <div>

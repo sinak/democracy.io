@@ -1,4 +1,4 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/confirm";
 import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
@@ -20,17 +20,16 @@ export function headers() {
   return { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const token = new URL(request.url).searchParams.get("t");
-  const state = await readPendingSend(env.DB, token);
-  if (state.status !== "ready") return { state: state.status, token: null, review: null };
-  const p = state.payload;
+/**
+ * Who a prepared message can go to now, the same way for the review page and for Send: this
+ * address's legislators it was prepared for, allowed by the campaign, whose offices take messages.
+ * Everyone else it was prepared for is listed, with why, so the page can show them.
+ */
+async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor>[0]; bioguideIds: string[] }, joined: Awaited<ReturnType<typeof loadCampaign>>) {
   const mine = await legislatorsFor(p.address);
-  const listed = mine.filter((l) => p.bioguideIds.includes(l.bioguideId));
+  const listed = mine.filter((l) => p.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
   const { forms } = await formsFor(listed.map((l) => l.bioguideId));
-  const canTake = (id: string) => forms.find((f) => f.bioguideId === id)?.supported !== false;
-  const recipients = listed.filter((l) => canTake(l.bioguideId));
-  // Offices it was prepared for that can't get it now: the office lost its contact form, or left office.
+  const recipients = listed.filter((l) => forms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false);
   const { index } = await getLegislatorData();
   const dropped = p.bioguideIds
     .filter((id) => !recipients.some((l) => l.bioguideId === id))
@@ -38,16 +37,32 @@ export async function loader({ request }: Route.LoaderArgs) {
       const l = index.byBioguideId(id);
       const reason = noFormOffice(id);
       const name = l ? recipientName(l) : id;
-      const call = l?.phone ? `. Call ${l.phone} instead` : "";
-      if (reason) return `${name}: ${noFormLabel(reason.reason).toLowerCase()}${call}`;
-      return listed.some((x) => x.bioguideId === id) ? `${name}: can't take messages through Democracy.io right now${call}` : `${name}: no longer represents this address`;
+      const call = l?.phone ? `call ${l.phone}` : "call the office";
+      if (reason) return reason.reason === "unavailable" && reason.form_url ? `${name}: ${noFormLabel(reason.reason).toLowerCase()}. Use ${reason.form_url} or ${call}` : `${name}: ${noFormLabel(reason.reason).toLowerCase()}. You can ${call} instead`;
+      if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
+      return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
     });
+  return { recipients, forms: forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId)), dropped };
+}
+
+/** After a 409 (who can receive it changed), reload the review so it shows the new list. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 409 ? true : defaultShouldRevalidate;
+}
+
+export async function loader({ request }: Route.LoaderArgs) {
+  const token = new URL(request.url).searchParams.get("t");
+  const state = await readPendingSend(env.DB, token);
+  if (state.status !== "ready") return { state: state.status, token: null, review: null };
+  const p = state.payload;
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
+  const { recipients, forms, dropped } = await reviewedRecipients(p, campaign);
   return {
     state: "ready" as const,
     token,
     review: {
       to: recipients.map(recipientName),
+      toIds: recipients.map((l) => l.bioguideId),
       dropped,
       from: `${p.sender.firstName} ${p.sender.lastName}`,
       address: p.address.address,
@@ -55,7 +70,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       message: p.message,
       campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
       prefix: p.sender.namePrefix ?? "",
-      prefixes: prefixOptions(forms.filter((f) => f.supported)),
+      prefixes: prefixOptions(forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId))),
       expiresAt: state.expiresAt,
     },
   };
@@ -80,13 +95,15 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
     return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
   }
-  const eligible = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
-  const { forms } = await formsFor(eligible.map((l) => l.bioguideId));
-  // Offices that lost their contact form since this was prepared are shown as not getting it on the review page.
-  const picked = eligible.filter((l) => forms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false);
+  const { recipients: picked, forms } = await reviewedRecipients(pending, joined);
   if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
+  // Send only to the offices the person saw under "To"; if that changed, show them the new list first.
+  const reviewed = new Set(form.getAll("to").map(String));
+  if (reviewed.size !== picked.length || picked.some((l) => !reviewed.has(l.bioguideId))) {
+    return data({ errors: ["Who can receive this message changed since you opened this page. Check the list below and press Send again."] }, { status: 409 });
+  }
   const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
-  const errors = officeErrors(forms.filter((f) => picked.some((l) => l.bioguideId === f.bioguideId)), picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
+  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
   if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
@@ -197,6 +214,9 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       </article>
       <Form method="post" className="mt-6 flex flex-col gap-4">
         <input type="hidden" name="t" value={loaderData.token ?? ""} />
+        {r.toIds.map((id) => (
+          <input key={id} type="hidden" name="to" value={id} />
+        ))}
         {r.prefixes.length > 0 && (
           <label className={labelClass + " max-w-[220px]"}>
             Prefix (offices require one)

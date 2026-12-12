@@ -65,19 +65,24 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
   const to = url.searchParams.get("to")?.toUpperCase() || null;
   // Arrived for an office that can't take messages (no contact form): say so, and leave the others for the person to pick.
-  const toLeg = to ? legislators.find((l) => l.bioguideId === to) : undefined;
+  // (Also when that office doesn't represent this address: nobody gets picked for them.)
+  const toLeg = to ? (legislators.find((l) => l.bioguideId === to) ?? (await getLegislatorData()).index.byBioguideId(to)) : undefined;
   const toForm = toLeg ? forms.find((f) => f.bioguideId === toLeg.bioguideId) : undefined;
+  const toListed = toLeg ? noFormOffice(toLeg.bioguideId) : undefined;
   const toBlocked =
-    toLeg && toForm && !toForm.supported
+    toLeg && (toListed || (toForm && !toForm.supported))
       ? {
           name: recipientName(toLeg),
-          why: toForm.noForm
-            ? noFormReasonText(toForm.noForm, shortTitle(toLeg), toLeg.termEnd)
+          why: toListed
+            ? noFormReasonText(toListed.reason, shortTitle(toLeg), toLeg.termEnd)
             : `${shortTitle(toLeg)}'s office can't take messages through Democracy.io yet.`,
+          phone: toLeg.phone ?? null,
+          formUrl: toListed?.reason === "unavailable" ? (toListed.form_url ?? null) : null,
+          represents: legislators.some((l) => l.bioguideId === toLeg.bioguideId),
         }
       : null;
   // Arrived from a legislator's page, but that legislator doesn't represent this address.
-  const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
+  const toMissing = to && !toBlocked && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
   const topicSlug = url.searchParams.get("topic");
   const topic = topicSlug ? await getIssueBySlug(env.DB, topicSlug) : null;
   // An embedded form never acts as a signed-in visitor: another site's frame
@@ -112,7 +117,7 @@ export async function loader({ request }: Route.LoaderArgs) {
           : (form.contactUrl ?? l.contactUrl),
         phone: l.phone ?? null,
         website: l.website ?? null,
-        checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
+        checked: form.supported && !toBlocked && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
         greeting: greetingFor(l),
@@ -152,8 +157,10 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 /** The writing-help and topic calls are fetchers to /api/*: reloading /write after each one would re-ask the relay for nothing. */
-export function shouldRevalidate({ formAction, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+export function shouldRevalidate({ formAction, actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
   if (formAction?.startsWith("/api/")) return false;
+  // 409: the offices changed under the person; reload them so the page shows the new list.
+  if (actionStatus === 409) return true;
   return defaultShouldRevalidate;
 }
 
@@ -171,6 +178,10 @@ export async function action({ request }: Route.ActionArgs) {
   const legislators = await legislatorsFor(address);
   const chosen = new Set(form.getAll("to").map(String));
   const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
+  // Someone they ticked can't get it any more (the address's legislators changed): never send to fewer people quietly.
+  if (picked.length !== chosen.size) {
+    return data({ errors: ["The offices for this address changed since the page loaded. Check the recipients and send again."], unit: unit.slice(0, 40) }, { status: 409 });
+  }
 
   // A campaign letter is the campaign's text plus, optionally, the person's own story.
   let message = s("message").replace(/\r\n/g, "\n");
@@ -418,9 +429,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     clearTimeout(timer.current);
     const text = `${subject}\n\n${message}`;
     if (text.trim().split(/\s+/).length < 7) return;
+    // Nothing to suggest for: don't send the draft anywhere.
+    if (!d.offices.some((o) => o.supported && o.topics.length)) return;
     timer.current = setTimeout(() => {
       topicFetcher.submit(
-        { message: text, offices: d.offices.filter((o) => o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
+        { message: text, offices: d.offices.filter((o) => o.supported && o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
         { method: "post", action: "/api/topics", encType: "application/json" },
       );
     }, 1200);
@@ -543,14 +556,36 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               )}
               {d.toBlocked && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
-                  {d.toBlocked.why} Democracy.io can't deliver there, but you can call the office (below)
-                  {d.offices.some((o) => o.supported) ? ", or tick your other legislators to write to them instead." : "."}
+                  {d.toBlocked.why} Democracy.io can't deliver there
+                  {d.toBlocked.formUrl ? (
+                    <>
+                      , but you can use the office's{" "}
+                      <a href={d.toBlocked.formUrl} {...(embed ? outside : { rel: "noopener" })} className="underline">
+                        own form{embed && <NewTab />}
+                      </a>
+                      {d.toBlocked.phone ? " or call it" : ""}
+                    </>
+                  ) : d.toBlocked.phone ? (
+                    ", but you can call the office"
+                  ) : null}
+                  {d.toBlocked.phone && (
+                    <>
+                      {" "}at{" "}
+                      <a href={`tel:${d.toBlocked.phone.replace(/[^0-9+]/g, "")}`} className="whitespace-nowrap underline tabular-nums">
+                        {d.toBlocked.phone}
+                      </a>
+                    </>
+                  )}
+                  .{" "}
+                  {d.offices.some((o) => o.supported) &&
+                    (d.toBlocked.represents ? "Tick your other legislators below to write to them instead." : `${d.toBlocked.name} doesn't represent this address anyway; tick your own legislators below to write to them.`)}
                 </p>
               )}
               {d.offices.length > 0 && !d.offices.some((o) => o.supported) && !d.toBlocked && (
                 <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
-                  None of {d.offices.length === 1 ? "the offices" : `these ${d.offices.length} offices`} can take messages through Democracy.io right now.
-                  You can still call them, using the numbers below.
+                  {d.offices.length === 1
+                    ? "This office can't take messages through Democracy.io right now. You can still reach it using the links below."
+                    : `None of these ${d.offices.length} offices can take messages through Democracy.io right now. You can still reach them using the links below.`}
                 </p>
               )}
               {d.relayDown && d.offices.some((o) => o.supported) && (

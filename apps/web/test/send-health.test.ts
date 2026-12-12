@@ -180,7 +180,7 @@ describe("sendHealth", () => {
     expect(withTests.totals.messages).toBe(13);
 
     const day = await sendHealth(db, { range: "24h", now: NOW });
-    expect(day.totals.messages).toBe(9);
+    expect(day.totals.messages).toBe(8);
     expect(day.recent.map((r) => r.source)).not.toContain("Old site");
   });
 

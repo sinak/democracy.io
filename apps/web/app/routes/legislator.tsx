@@ -96,6 +96,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
   const url = SITE_URL + legislatorPath(l);
   // The office took down its contact form (or we can't use the new one): say so, and point to the phone.
   const noForm = noFormNote(l);
+  const listed = noFormOffice(l.bioguideId);
   const tel = l.phone ? `tel:${l.phone.replace(/[^0-9+]/g, "")}` : null;
 
   return (
@@ -169,8 +170,9 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
         <main id="content" tabIndex={-1} className="flex min-w-0 flex-[999_1_560px] flex-col gap-9 outline-none">
           {noForm ? (
-            <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
-              {noFormOffice(l.bioguideId)?.reason === "unavailable"
+            // On phones the card above already says this, with a Call button.
+            <p className="hidden text-[17px] leading-relaxed text-body sm:text-[18px] lg:block">
+              {listed?.reason === "unavailable"
                 ? `${pronoun} office changed its web contact form, and Democracy.io can't deliver to the new one yet.`
                 : `${pronoun} office has no web contact form right now, so Democracy.io can't deliver messages to it.`}{" "}
               You can still call
@@ -178,7 +180,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                 <>
                   {" "}
                   the Washington office at{" "}
-                  <a href={tel!} className="font-medium whitespace-nowrap tabular-nums">
+                  <a href={tel!} className="font-medium whitespace-nowrap underline tabular-nums">
                     {l.phone}
                   </a>
                 </>
@@ -321,7 +323,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                   Contact {shortTitle(l)}
                 </h2>
                 <p className="mt-2 inline-flex rounded-full border border-line bg-sand px-2.5 py-0.5 text-[13px] font-semibold text-muted">
-                  {noFormLabel(noFormOffice(l.bioguideId)!.reason)}
+                  {noFormLabel(listed!.reason)}
                 </p>
                 <p className="mt-2 text-[15px] leading-relaxed text-body">{noForm}</p>
               </div>
@@ -330,14 +332,24 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                   Call {l.phone}
                 </a>
               )}
-              {l.website && (
+              {listed?.reason === "unavailable" && listed.form_url ? (
                 <p className="text-[15px] text-body">
-                  Or check the{" "}
-                  <a href={l.website} rel="noopener" className="font-medium underline">
-                    official website
-                  </a>{" "}
-                  for other ways to get in touch.
+                  Or use the office's{" "}
+                  <a href={listed.form_url} rel="noopener" className="font-medium underline">
+                    own contact form
+                  </a>
+                  .
                 </p>
+              ) : (
+                l.website && (
+                  <p className="text-[15px] text-body">
+                    Or check the{" "}
+                    <a href={l.website} rel="noopener" className="font-medium underline">
+                      official website
+                    </a>{" "}
+                    for other ways to get in touch.
+                  </p>
+                )
               )}
               <div className="mt-1 flex flex-col gap-3.5 border-t border-line pt-5">
                 <div>

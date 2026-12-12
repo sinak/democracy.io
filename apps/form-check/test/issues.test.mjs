@@ -105,7 +105,28 @@ describe("offices on the no-contact-form list", () => {
     const { readFile } = await import("node:fs/promises");
     const { NO_FORM_FILE } = await import("../src/file-issues.mjs");
     const list = JSON.parse(await readFile(NO_FORM_FILE, "utf8"));
-    expect(list.length).toBeGreaterThan(0);
-    expect(list[0].bioguide).toMatch(/^[A-Z]\d{6}$/);
+    expect(Array.isArray(list)).toBe(true);
+    for (const o of list) expect(o.bioguide).toMatch(/^[A-Z]\d{6}$/);
+  });
+
+  it("closes an old Broken form issue once the office is listed", async () => {
+    const c = fakeClient([{ number: 1, title: "Broken form", body: `x\n${marker("S001150")}` }]);
+    const r = await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
+    expect(r.closed).toEqual(["S001150"]);
+    expect(c.issues[0].state).toBe("closed");
+  });
+
+  it("closes a Form is back issue when the form breaks again or the office leaves the list", async () => {
+    const ok = { bioguide: "S001150", status: "ok", problems: [], notes: [] };
+    let c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
+    expect(c.issues[0].state).toBe("closed");
+
+    c = fakeClient();
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    await fileIssues({ results: [ok] }, c);
+    expect(c.issues[0].state).toBe("closed");
+    expect(c.issues).toHaveLength(1);
   });
 });

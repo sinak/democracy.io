@@ -40,6 +40,7 @@ export function displayName(l: Legislator): string {
 }
 
 export function pageTitle(l: Legislator): string {
+  if (noFormOffice(l.bioguideId)) return `Contact ${honorific(l)} ${displayName(l)}: phone and offices`;
   return `Contact ${honorific(l)} ${displayName(l)}: email, phone and offices`;
 }
 
@@ -76,11 +77,16 @@ export function faqFor(l: Legislator): Faq[] {
   const who = `${honorific(l)} ${l.lastName}`;
   const site = l.website ? l.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : null;
   const where = l.chamber === "senate" ? stateName(l) : seatLabel(l);
+  const listed = Boolean(noFormOffice(l.bioguideId));
   const faq: Faq[] = [
     {
       q: `What is ${who}'s email address?`,
       a: noFormNote(l)
-        ? `Members of Congress don't publish a plain email address. ${noFormNote(l)} Call the office instead${l.phone ? ` at ${l.phone}` : ""}${site ? `, or check ${site} for updates` : ""}.`
+        ? `Members of Congress don't publish a plain email address. ${noFormNote(l)} ${
+            noFormOffice(l.bioguideId)?.reason === "unavailable"
+              ? `Use the office's own form${site ? ` on ${site}` : ""}, or call${l.phone ? ` ${l.phone}` : ""}.`
+              : `Call the office instead${l.phone ? ` at ${l.phone}` : ""}${site ? `, or check ${site} for updates` : ""}.`
+          }`
         : `Members of Congress don't publish a plain email address. Messages go through the official contact form${site ? ` on ${site}` : ""}, which is what Democracy.io fills in for you.`,
     },
     {
@@ -95,6 +101,8 @@ export function faqFor(l: Legislator): Faq[] {
       a: "Offices log and tally constituent messages by topic, and staff read them. Personal stories in your own words tend to get more attention than form letters.",
     },
   ];
+  // We can't deliver to an office with no form, so questions about writing through Democracy.io don't apply.
+  if (listed) faq.splice(1, 2);
   if (l.phone) {
     faq.push({
       q: `What is ${who}'s phone number?`,
@@ -116,7 +124,7 @@ export function legislatorCardText(l: Legislator) {
     name: displayName(l),
     role: `U.S. ${honorific(l)} · ${seat}`,
     detail: [l.party, Number.isFinite(since) ? `In office since ${since}` : ""].filter(Boolean).join(" · "),
-    cta: `Write to ${shortTitle(l)}`,
+    cta: noFormOffice(l.bioguideId) ? `Contact ${shortTitle(l)}` : `Write to ${shortTitle(l)}`,
     initials: `${l.firstName[0] ?? ""}${l.lastName[0] ?? ""}`,
   };
 }

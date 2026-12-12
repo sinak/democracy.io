@@ -2,7 +2,7 @@
 // right away (an office may ask for a CAPTCHA they need to solve). If the relay
 // or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
 // retried in the background.
-import { makePOTCMessage, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 
@@ -173,10 +173,17 @@ export async function solveCaptcha(
   answer: string,
 ): Promise<DeliveryResult & { transient?: boolean }> {
   const row = await deps.db
-    .prepare("SELECT delivery_uid, delivery_status FROM message_submissions WHERE id = ?")
+    .prepare("SELECT bioguide_id, delivery_uid, delivery_status FROM message_submissions WHERE id = ?")
     .bind(submissionId)
-    .first<{ delivery_uid: string | null; delivery_status: string }>();
+    .first<{ bioguide_id: string; delivery_uid: string | null; delivery_status: string }>();
   if (!row?.delivery_uid || row.delivery_status !== "captcha_needed") return { status: "error", error: "Nothing to solve." };
+  if (noFormOffice(row.bioguide_id)) {
+    await deps.db
+      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = 'no_contact_form' WHERE id = ?")
+      .bind(submissionId)
+      .run();
+    return { status: "error", error: "This office no longer has a contact form we can deliver to." };
+  }
   let result: DeliveryResult;
   try {
     result = await fillOutCaptcha(deps.relay, { uid: row.delivery_uid, answer: answer.trim() }, deps.fetchImpl);
@@ -219,6 +226,14 @@ export async function processQueuedDelivery(
     .bind(job.submissionId)
     .first<{ delivery_status: string }>();
   if (current && current.delivery_status !== "queued") return "done";
+  // The office lost its contact form while this waited: don't hand it to Phantom.
+  if (noFormOffice(job.potc.bio_id)) {
+    await deps.db
+      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = 'no_contact_form' WHERE id = ?")
+      .bind(job.submissionId)
+      .run();
+    return "done";
+  }
   let result: DeliveryResult;
   try {
     result = await fillOutForm(deps.relay, job.potc, deps.fetchImpl);

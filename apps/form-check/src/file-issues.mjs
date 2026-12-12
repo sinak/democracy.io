@@ -78,12 +78,32 @@ export async function fileIssues(report, client, { runUrl, names = {}, noForm = 
   for (const r of report.results) {
     // Offices on the no-contact-form list: the site already skips them, so a broken form is
     // expected. Speak up only if the form works again, so the entry can come off the list.
+    const back = open.find((i) => i.body?.includes(backMarker(r.bioguide)));
+    if (back && !noForm.has(r.bioguide)) {
+      await client.comment(back.number, "This office is no longer on the no-contact-form list. Closing.");
+      await client.close(back.number);
+      done.closed.push(r.bioguide);
+    }
     if (noForm.has(r.bioguide)) {
-      if ((r.status === "ok" || r.status === "warning") && !open.some((i) => i.body?.includes(backMarker(r.bioguide)))) {
+      const passes = r.status === "ok" || r.status === "warning";
+      // A "Broken form" issue from before the office was listed: the list now covers it.
+      const stale = open.find((i) => i.body?.includes(marker(r.bioguide)));
+      if (stale && !passes) {
+        await client.comment(stale.number, "This office is now on the no-contact-form list (`packages/core/src/no-form-offices.json`), so the site no longer sends to it. Closing; the form check opens a \"Form is back\" issue if the form starts passing again.");
+        await client.close(stale.number);
+        done.closed.push(r.bioguide);
+      }
+      if (back && !passes && r.status === "broken") {
+        await client.comment(back.number, "The form check fails again, so the office stays on the no-contact-form list. Closing.");
+        await client.close(back.number);
+        done.closed.push(r.bioguide);
+        continue;
+      }
+      if (passes && !back) {
         const name = names[r.bioguide] ? `${names[r.bioguide]} (${r.bioguide})` : r.bioguide;
         await client.create({
           title: `Form is back: ${name}`,
-          body: `The daily form check passes for \`members/${r.bioguide}.yaml\`${r.url ? ` on ${r.url}` : ""}${runUrl ? ` ([run](${runUrl}))` : ""}, but this office is on the no-contact-form list (\`packages/core/src/no-form-offices.json\`), so the site won't send to it. If a test message goes through, remove its entry (docs/ai-fixer.md).\n\n${backMarker(r.bioguide)}`,
+          body: `The daily form check passes for \`members/${r.bioguide}.yaml\`${r.url ? ` on ${r.url}` : ""}${runUrl ? ` ([run](${runUrl}))` : ""}, but this office is on the no-contact-form list (\`packages/core/src/no-form-offices.json\`), so the site won't send to it. That check ran against contact-congress master, which live sends use. Send one real TEST message through it, and if it's delivered, remove the entry (docs/ai-fixer.md, \"Offices with no contact form\").\n\n${backMarker(r.bioguide)}`,
           labels: [LABEL],
         });
         done.created.push(r.bioguide);

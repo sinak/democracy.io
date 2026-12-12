@@ -64,7 +64,8 @@ export async function formsFor(ids: string[]): Promise<{ forms: LegislatorForm[]
 
 function withNoForm(form: LegislatorForm): LegislatorForm {
   const listed = noFormOffice(form.bioguideId);
-  return listed ? { ...form, supported: false, noForm: listed.reason } : form;
+  // Drop Phantom's old form too, so a disabled office can't ask the sender for a phone, title or topic.
+  return listed ? { ...form, supported: false, noForm: listed.reason, elements: [] } : form;
 }
 
 export function greetingFor(l: Legislator): string {

@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// A made-up listed office, so these tests don't depend on who is on the real list.
+vi.mock("@dio/core", async (orig) => {
+  const core = await orig<typeof import("@dio/core")>();
+  return {
+    ...core,
+    noFormOffice: (id: string) => (id === "Z000001" ? { bioguide: "Z000001", name: "Sen. Test", reason: "retiring" as const, since: "2026-12-12" } : undefined),
+  };
+});
 import type { Legislator } from "@dio/core";
 import { faqFor, honorific, metaDescription, noFormNote, ordinal, roleLine, seatLabel } from "../app/lib/legislator-page";
 
@@ -43,7 +52,7 @@ describe("legislator page copy", () => {
 describe("offices without a contact form", () => {
   const durbin: Legislator = {
     ...base,
-    bioguideId: "D000563",
+    bioguideId: "Z000001",
     title: "Sen",
     chamber: "senate",
     firstName: "Dick",
@@ -64,5 +73,6 @@ describe("offices without a contact form", () => {
     expect(email).toContain("202-224-2152");
     expect(email).not.toContain("fills in");
     expect(metaDescription(durbin)).not.toMatch(/Write to/);
+    expect(faqFor(durbin).map((f) => f.q).join(" ")).not.toMatch(/Do I have to live|read my message/);
   });
 });

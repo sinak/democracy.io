@@ -1,7 +1,7 @@
 [
-  { "bioguide": "D000563", "name": "Sen. Dick Durbin", "reason": "retiring", "since": "2026-12-12" },
-  { "bioguide": "H001104", "name": "Sen. Jon Husted", "reason": "leaving", "since": "2026-12-12" },
-  { "bioguide": "K000394", "name": "Sen. Andy Kim", "reason": "unavailable", "since": "2026-12-12" },
-  { "bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12" },
-  { "bioguide": "S001217", "name": "Sen. Rick Scott", "reason": "no_form", "since": "2026-12-12" }
+  {"bioguide": "D000563", "name": "Sen. Dick Durbin", "reason": "retiring", "since": "2026-12-12"},
+  {"bioguide": "H001104", "name": "Sen. Jon Husted", "reason": "leaving", "since": "2026-12-12"},
+  {"bioguide": "K000394", "name": "Sen. Andy Kim", "reason": "unavailable", "since": "2026-12-12"},
+  {"bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12"},
+  {"bioguide": "S001217", "name": "Sen. Rick Scott", "reason": "unavailable", "since": "2026-12-12", "form_url": "https://www.rickscott.senate.gov/contact/share-your-opinion"}
 ]

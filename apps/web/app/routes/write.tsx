@@ -25,9 +25,9 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { sendCopy } from "~/lib/message-copy.server";
-import { honorific } from "~/lib/legislator-page";
+import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
-import { legislatorPath, noFormLabel } from "@dio/core";
+import { legislatorPath, noFormLabel, noFormOffice, noFormReasonText } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -63,9 +63,19 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (joined?.campaign.recipients === "house") legislators = legislators.filter((l) => l.chamber === "house");
 
   const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
-  // A `to` office that can't take messages (no contact form) shouldn't leave everyone else unticked.
-  const toParam = url.searchParams.get("to");
-  const to = toParam && forms.some((f) => f.bioguideId === toParam && !f.supported) ? null : toParam;
+  const to = url.searchParams.get("to")?.toUpperCase() || null;
+  // Arrived for an office that can't take messages (no contact form): say so, and leave the others for the person to pick.
+  const toLeg = to ? legislators.find((l) => l.bioguideId === to) : undefined;
+  const toForm = toLeg ? forms.find((f) => f.bioguideId === toLeg.bioguideId) : undefined;
+  const toBlocked =
+    toLeg && toForm && !toForm.supported
+      ? {
+          name: recipientName(toLeg),
+          why: toForm.noForm
+            ? noFormReasonText(toForm.noForm, shortTitle(toLeg), toLeg.termEnd)
+            : `${shortTitle(toLeg)}'s office can't take messages through Democracy.io yet.`,
+        }
+      : null;
   // Arrived from a legislator's page, but that legislator doesn't represent this address.
   const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
   const topicSlug = url.searchParams.get("topic");
@@ -94,7 +104,12 @@ export async function loader({ request }: Route.LoaderArgs) {
         honorific: `${honorific(l)} ${l.lastName}`,
         supported: form.supported,
         noForm: form.noForm ? noFormLabel(form.noForm) : null,
-        contactUrl: form.noForm ? undefined : (form.contactUrl ?? l.contactUrl),
+        // Offices without a form get their website; one whose form Phantom can't fill gets that form.
+        contactUrl: form.noForm
+          ? form.noForm === "unavailable"
+            ? noFormOffice(l.bioguideId)?.form_url
+            : undefined
+          : (form.contactUrl ?? l.contactUrl),
         phone: l.phone ?? null,
         website: l.website ?? null,
         checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
@@ -105,9 +120,11 @@ export async function loader({ request }: Route.LoaderArgs) {
       };
     }),
     relayDown,
-    prefixes: prefixOptions(forms),
-    phoneRequired: phoneRequired(forms),
+    // Only offices the person can pick decide which titles and details are needed.
+    prefixes: prefixOptions(forms.filter((f) => f.supported)),
+    phoneRequired: phoneRequired(forms.filter((f) => f.supported)),
     toMissing: toMissing ? recipientName(toMissing) : null,
+    toBlocked,
     topicName: topic?.status === "active" ? topic.name : null,
     topicSlug: (topic?.status === "active" ? topic.slug : null) ?? campaignTopicSlug,
     restrictedTo: joined && joined.campaign.recipients !== "all" ? joined.campaign.recipients : null,
@@ -524,7 +541,19 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   <Link to={startHref}>Try another address</Link>.
                 </p>
               )}
-              {d.relayDown && (
+              {d.toBlocked && (
+                <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  {d.toBlocked.why} Democracy.io can't deliver there, but you can call the office (below)
+                  {d.offices.some((o) => o.supported) ? ", or tick your other legislators to write to them instead." : "."}
+                </p>
+              )}
+              {d.offices.length > 0 && !d.offices.some((o) => o.supported) && !d.toBlocked && (
+                <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  None of {d.offices.length === 1 ? "the offices" : `these ${d.offices.length} offices`} can take messages through Democracy.io right now.
+                  You can still call them, using the numbers below.
+                </p>
+              )}
+              {d.relayDown && d.offices.some((o) => o.supported) && (
                 <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   The delivery service is slow right now. You can still send: we'll keep trying in the background for a few hours.
                 </p>
@@ -567,20 +596,25 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                             </span>
                           </label>
                           {(o.phone || o.website || o.contactUrl) && (
-                            <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-[14px]">
+                            <span className="flex flex-wrap gap-x-4 text-[14px]">
                               {o.phone && (
-                                <a href={`tel:${o.phone.replace(/[^0-9+]/g, "")}`} className="tabular-nums" aria-label={`Call ${o.name}'s office at ${o.phone}`}>
+                                <a href={`tel:${o.phone.replace(/[^0-9+]/g, "")}`} className="inline-flex min-h-[36px] items-center underline tabular-nums">
                                   Call {o.phone}
+                                  <span className="sr-only"> ({o.name}'s office)</span>
                                 </a>
                               )}
                               {o.contactUrl ? (
-                                <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })} aria-label={`${o.name}'s own contact form`}>
-                                  Use their own form{embed && <NewTab />}
+                                <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })} className="inline-flex min-h-[36px] items-center underline">
+                                  Use their own form
+                                  <span className="sr-only"> ({o.name})</span>
+                                  {embed && <NewTab />}
                                 </a>
                               ) : (
                                 o.website && (
-                                  <a href={o.website} {...(embed ? outside : { rel: "noopener" })} aria-label={`${o.name}'s website`}>
-                                    Website{embed && <NewTab />}
+                                  <a href={o.website} {...(embed ? outside : { rel: "noopener" })} className="inline-flex min-h-[36px] items-center underline">
+                                    Website
+                                    <span className="sr-only"> ({o.name})</span>
+                                    {embed && <NewTab />}
                                   </a>
                                 )
                               )}

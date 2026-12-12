@@ -5,6 +5,8 @@ import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { noFormLabel, noFormOffice } from "@dio/core";
 import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
@@ -24,21 +26,36 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (state.status !== "ready") return { state: state.status, token: null, review: null };
   const p = state.payload;
   const mine = await legislatorsFor(p.address);
-  const recipients = mine.filter((l) => p.bioguideIds.includes(l.bioguideId));
-  const { forms } = await formsFor(recipients.map((l) => l.bioguideId));
+  const listed = mine.filter((l) => p.bioguideIds.includes(l.bioguideId));
+  const { forms } = await formsFor(listed.map((l) => l.bioguideId));
+  const canTake = (id: string) => forms.find((f) => f.bioguideId === id)?.supported !== false;
+  const recipients = listed.filter((l) => canTake(l.bioguideId));
+  // Offices it was prepared for that can't get it now: the office lost its contact form, or left office.
+  const { index } = await getLegislatorData();
+  const dropped = p.bioguideIds
+    .filter((id) => !recipients.some((l) => l.bioguideId === id))
+    .map((id) => {
+      const l = index.byBioguideId(id);
+      const reason = noFormOffice(id);
+      const name = l ? recipientName(l) : id;
+      const call = l?.phone ? `. Call ${l.phone} instead` : "";
+      if (reason) return `${name}: ${noFormLabel(reason.reason).toLowerCase()}${call}`;
+      return listed.some((x) => x.bioguideId === id) ? `${name}: can't take messages through Democracy.io right now${call}` : `${name}: no longer represents this address`;
+    });
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
   return {
     state: "ready" as const,
     token,
     review: {
       to: recipients.map(recipientName),
+      dropped,
       from: `${p.sender.firstName} ${p.sender.lastName}`,
       address: p.address.address,
       subject: p.subject,
       message: p.message,
       campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
       prefix: p.sender.namePrefix ?? "",
-      prefixes: prefixOptions(forms),
+      prefixes: prefixOptions(forms.filter((f) => f.supported)),
       expiresAt: state.expiresAt,
     },
   };
@@ -63,11 +80,13 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
     return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
   }
-  const picked = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  const eligible = (await legislatorsFor(pending.address)).filter((l) => pending.bioguideIds.includes(l.bioguideId) && campaignAllows(joined, l));
+  const { forms } = await formsFor(eligible.map((l) => l.bioguideId));
+  // Offices that lost their contact form since this was prepared are shown as not getting it on the review page.
+  const picked = eligible.filter((l) => forms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false);
   if (!picked.length) return data({ errors: ["None of the offices this was prepared for can receive it now."] }, { status: 409 });
   const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
-  const { forms } = await formsFor(picked.map((l) => l.bioguideId));
-  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
+  const errors = officeErrors(forms.filter((f) => picked.some((l) => l.bioguideId === f.bioguideId)), picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
   if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
@@ -150,7 +169,19 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       <ErrorList errors={actionData && "errors" in actionData ? actionData.errors : null} />
       <dl className="mt-6 grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-[15px]">
         <dt className="text-muted">To</dt>
-        <dd>{r.to.join(", ")}</dd>
+        <dd>{r.to.join(", ") || "Nobody: none of these offices can take it now"}</dd>
+        {r.dropped.length > 0 && (
+          <>
+            <dt className="text-muted">Not sent to</dt>
+            <dd>
+              <ul className="flex flex-col gap-1">
+                {r.dropped.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
         <dt className="text-muted">From</dt>
         <dd>{r.from}, {r.address}</dd>
         {r.campaign && (
@@ -176,7 +207,7 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
           </label>
         )}
         <div className="flex flex-wrap gap-3">
-          <button name="intent" value="send" className={buttonPrimary} disabled={busy}>
+          <button name="intent" value="send" className={buttonPrimary} disabled={busy || r.to.length === 0}>
             {busy && nav.formData?.get("intent") === "send" ? "Sending…" : `Send to ${r.to.length === 1 ? r.to[0] : `${r.to.length} offices`}`}
           </button>
           <button name="intent" value="cancel" formNoValidate className={buttonOutline} disabled={busy}>Don't send</button>

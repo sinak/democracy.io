@@ -50,8 +50,16 @@ function describeLegislator(l: Legislator) {
     party: l.party ?? null,
     seat: districtLabel(l),
     phone: l.phone ?? null,
+    website: l.website ?? null,
     page: siteUrl() + legislatorPath(l),
-    ...(noForm ? { can_receive_messages: false, note: `${noFormReasonText(noForm.reason, recipientName(l), l.termEnd)} Democracy.io can't deliver to this office; suggest calling instead.` } : {}),
+    ...(noForm
+      ? {
+          can_receive_messages: false,
+          note: `${noFormReasonText(noForm.reason, recipientName(l), l.termEnd)} Democracy.io can't deliver to this office. ${
+            noForm.reason === "unavailable" ? `The person can use the office's own form${noForm.form_url ? ` (${noForm.form_url})` : ""} or call.` : "Suggest calling the office instead."
+          }`,
+        }
+      : {}),
   };
 }
 
@@ -220,11 +228,25 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const joined = input.campaign_slug ? await loadCampaign(input.campaign_slug) : null;
       if (input.campaign_slug && !joined) return fail("No open campaign with that slug.");
       if (joined) legislators = legislators.filter((l) => campaignAllows(joined, l));
-      const wanted = input.recipients?.length ? new Set(input.recipients) : null;
-      // By default, everyone who can take a message (offices without a contact form can't).
-      const picked = wanted ? legislators.filter((l) => wanted.has(l.bioguideId)) : legislators.filter((l) => !noFormOffice(l.bioguideId));
-      if (wanted && picked.length !== wanted.size) {
-        return fail(`Some recipients aren't this person's legislators${joined ? " for this campaign" : ""}. Valid: ${legislators.map((l) => `${l.bioguideId} (${recipientName(l)})`).join(", ")}.`);
+      if (input.recipients && input.recipients.length === 0) return fail("recipients is empty. Leave it out to write to all of the person's legislators who can take messages.");
+      const wanted = input.recipients ? new Set(input.recipients.map((r) => r.toUpperCase())) : null;
+      const valid = () =>
+        legislators.map((l) => `${l.bioguideId} (${recipientName(l)}${noFormOffice(l.bioguideId) ? ", can't take messages" : ""})`).join(", ");
+      if (wanted && legislators.filter((l) => wanted.has(l.bioguideId)).length !== wanted.size) {
+        return fail(`Some recipients aren't this person's legislators${joined ? " for this campaign" : ""}. Valid: ${valid()}.`);
+      }
+      // By default, everyone whose office can take a message; say who was left out and why.
+      const candidates = wanted ? legislators.filter((l) => wanted.has(l.bioguideId)) : legislators;
+      const { forms: candidateForms } = await formsFor(candidates.map((l) => l.bioguideId));
+      const canTake = (l: Legislator) => candidateForms.find((f) => f.bioguideId === l.bioguideId)?.supported !== false;
+      const skipped = wanted ? [] : candidates.filter((l) => !canTake(l));
+      const picked = wanted ? candidates : candidates.filter(canTake);
+      if (!picked.length) {
+        return fail(
+          `None of this person's legislators${joined ? " for this campaign" : ""} can take messages through Democracy.io right now. ${skipped
+            .map((l) => `${recipientName(l)}: call ${l.phone ?? "the office"}.`)
+            .join(" ")}`.trim(),
+        );
       }
 
       let subject = (input.subject ?? "").trim();
@@ -244,7 +266,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       };
       const errors = validateSend({ subject, message, recipients: picked, sender });
       if (input.phone && !phone.phone) errors.push("Phone numbers need 10 digits.");
-      const { forms } = await formsFor(picked.map((l) => l.bioguideId));
+      const forms = candidateForms.filter((f) => picked.some((l) => l.bioguideId === f.bioguideId));
       // The person picks a title on the confirmation page if the assistant didn't give an accepted one.
       errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { checkPrefix: false }));
       if (errors.length) return fail(errors.join(" "));
@@ -295,9 +317,18 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       } catch {
         return fail("Democracy.io couldn't send the confirmation email just now. Try again in a few minutes.");
       }
-      const data = { status: "awaiting_confirmation", emailed: maskEmail(sender.email), recipients: picked.map(describeLegislator), expires_in_hours: PENDING_TTL_HOURS };
+      const data = {
+        status: "awaiting_confirmation",
+        emailed: maskEmail(sender.email),
+        recipients: picked.map(describeLegislator),
+        ...(skipped.length ? { not_sent_to: skipped.map(describeLegislator) } : {}),
+        expires_in_hours: PENDING_TTL_HOURS,
+      };
+      const skippedText = skipped.length
+        ? ` Not sent to ${skipped.map((l) => `${recipientName(l)} (the office can't take messages through Democracy.io; phone ${l.phone ?? "on their website"})`).join(", ")}: tell the person.`
+        : "";
       return ok(
-        `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (the link works for ${PENDING_TTL_HOURS} hours). Ask them to check their inbox and spam folder.`,
+        `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (the link works for ${PENDING_TTL_HOURS} hours). Ask them to check their inbox and spam folder.${skippedText}`,
         data,
       );
     },

@@ -1,3 +1,4 @@
+import { noFormOffice } from "@dio/core";
 import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
@@ -68,7 +69,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
       const l = index.byBioguideId(o.bioguideId);
-      return [o.bioguideId, { contactUrl: l?.contactUrl ?? l?.website ?? null, phone: l?.phone ?? null }];
+      // An office with no contact form gets only its phone (or, if Phantom can't fill its form, a link to that form).
+      const listed = noFormOffice(o.bioguideId);
+      const contactUrl = listed ? (listed.reason === "unavailable" ? (listed.form_url ?? null) : null) : (l?.contactUrl ?? l?.website ?? null);
+      return [o.bioguideId, { contactUrl, phone: l?.phone ?? null }];
     }),
   );
   const retry = new URL(request.url).searchParams.get("retry");

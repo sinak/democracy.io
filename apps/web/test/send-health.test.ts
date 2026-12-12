@@ -90,7 +90,7 @@ describe("sendHealth", () => {
       bioguide_id: "K000394",
       delivery_status: "captcha_needed",
       endpoint: "/write",
-      submitted_at: "2026-12-11T10:00:00.000Z",
+      submitted_at: "2026-12-10T10:00:00.000Z",
     });
     // Old-site statuses: capitalized, "failed", and "submitted" (no known outcome).
     await insertSubmission(db, {
@@ -164,15 +164,17 @@ describe("sendHealth", () => {
     expect(json).not.toContain('"OR"');
 
     const sources = Object.fromEntries(h.sources.map((s) => [s.source, s]));
-    expect(sources["Democracy.io"]).toMatchObject({ sends: 5, messages: 7, delivered: 2, failed: 3, waiting: 1 });
+    // The unfinished CAPTCHA (K000394, from /write) counts as failed here too, like the headline.
+    expect(sources["Democracy.io"]).toMatchObject({ sends: 5, messages: 7, delivered: 2, failed: 4, waiting: 1 });
     expect(sources["Embedded forms"]).toMatchObject({ sends: 1, failed: 1 });
     expect(sources["AI assistants"]).toMatchObject({ sends: 1, messages: 1, waiting: 1 });
     expect(sources["Old site"]).toMatchObject({ sends: 3, messages: 3, failed: 2 });
 
-    expect(h.slots.find((x) => x.slot === "2026-12-12T01:00")).toEqual({ slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0 });
-    expect(h.slots.find((x) => x.slot === "2026-12-12T05:45")).toEqual({ slot: "2026-12-12T05:45", delivered: 0, failed: 0, waiting: 1 });
-    // The CAPTCHA nobody finished draws as failed.
-    expect(h.slots.find((x) => x.slot === "2026-12-11T10:00")).toEqual({ slot: "2026-12-11T10:00", delivered: 0, failed: 1, waiting: 0 });
+    expect(h.slots.find((x) => x.slot === "2026-12-12T01:00")).toEqual({ slot: "2026-12-12T01:00", delivered: 2, failed: 1, waiting: 0, unknown: 0 });
+    expect(h.slots.find((x) => x.slot === "2026-12-12T05:45")).toEqual({ slot: "2026-12-12T05:45", delivered: 0, failed: 0, waiting: 1, unknown: 0 });
+    // The CAPTCHA nobody finished in a day draws as failed; the old site's "submitted" as unknown.
+    expect(h.slots.find((x) => x.slot === "2026-12-10T10:00")).toEqual({ slot: "2026-12-10T10:00", delivered: 0, failed: 1, waiting: 0, unknown: 0 });
+    expect(h.slots.find((x) => x.slot === "2026-12-10T14:00")).toEqual({ slot: "2026-12-10T14:00", delivered: 0, failed: 0, waiting: 0, unknown: 1 });
 
     const withTests = await sendHealth(db, { range: "7d", now: NOW, includeTests: true });
     expect(withTests.totals.messages).toBe(13);
@@ -231,6 +233,7 @@ describe("labels and verdicts", () => {
   it("builds details from field names and status codes only, never the error's own words", () => {
     expect(safeDetail("form_fill", FORM_ERR)).toBeNull();
     expect(safeDetail("missing_fields", "Missing parameters ($PHONE, $NAME_PREFIX) for Jane Doe")).toBe("Missing: PHONE, NAME_PREFIX");
+    expect(safeDetail("missing_fields", "Missing parameters ($PHONE) while processing payment handle $JANE_DOE")).toBe("Missing: PHONE");
     expect(safeDetail("relay", "Relay returned 502")).toBe("Status 502");
     expect(safeDetail("relay", "Relay unreachable: TypeError")).toBe("Unreachable");
     expect(safeDetail("other", "Jane Doe wrote: please vote no")).toBeNull();

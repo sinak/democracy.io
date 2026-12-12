@@ -10,8 +10,11 @@ export const SEND_RANGES = {
 
 /** A queued delivery older than this should have been retried by now. */
 export const STUCK_AFTER_MINUTES = 30;
-/** How long a receipt link (and so a CAPTCHA) stays usable: sent.tsx signs it for 6 hours. */
-export const CAPTCHA_LINK_HOURS = 6;
+/**
+ * After this, a CAPTCHA nobody finished counts as not delivered. A receipt link lasts
+ * 6 hours (sent.tsx), but each try issues a fresh one, so allow a day.
+ */
+export const CAPTCHA_GIVE_UP_HOURS = 24;
 
 export type SendRange = keyof typeof SEND_RANGES;
 type Grain = (typeof SEND_RANGES)[SendRange]["grain"];
@@ -20,8 +23,11 @@ export interface Counts {
   delivered: number;
   failed: number;
   waiting: number;
+  /** Old-site messages with no recorded outcome. */
+  unknown?: number;
 }
 export interface Bucket extends Counts {
+  unknown: number;
   key: string;
   /** Full label for the readout and table, e.g. "Thu, Dec 11, 4–8 PM". */
   label: string;
@@ -117,7 +123,15 @@ export function bucketSlots(rows: Array<Counts & { slot: string }>, opts: { rang
       // The fall-back hour happens twice: tell the two bars apart by zone name.
       const dup = repeated.has(b.label);
       repeated.add(b.label);
-      bar = { key: b.key, label: dup ? `${b.label} ${l.abbr}` : b.label, tick: tickFor(grain, b.date, b.h, out.length), delivered: 0, failed: 0, waiting: 0 };
+      bar = {
+        key: b.key,
+        label: dup ? `${b.label} ${l.abbr}` : b.label,
+        tick: tickFor(grain, b.date, b.h, out.length),
+        delivered: 0,
+        failed: 0,
+        waiting: 0,
+        unknown: 0,
+      };
       index.set(b.key, bar);
       out.push(bar);
     }
@@ -126,6 +140,7 @@ export function bucketSlots(rows: Array<Counts & { slot: string }>, opts: { rang
       bar.delivered += row.delivered;
       bar.failed += row.failed;
       bar.waiting += row.waiting;
+      bar.unknown += row.unknown ?? 0;
     }
   }
   return out;

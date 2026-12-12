@@ -7,7 +7,7 @@ import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 import { parseRange, sendHealth } from "~/lib/send-health.server";
-import { bucketSlots, CAPTCHA_LINK_HOURS, deliveredPct, SEND_RANGES, STUCK_AFTER_MINUTES, verdict, type Bucket, type SendRange } from "~/lib/send-health";
+import { bucketSlots, CAPTCHA_GIVE_UP_HOURS, deliveredPct, SEND_RANGES, STUCK_AFTER_MINUTES, verdict, type Bucket, type SendRange } from "~/lib/send-health";
 
 export function meta() {
   return [{ title: "Sends · Democracy.io admin" }, { name: "robots", content: "noindex" }];
@@ -474,7 +474,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
   );
   const [active, setActive] = useState<number | null>(null);
   const n = bars.length;
-  const total = (b: Bucket) => b.delivered + b.failed + b.waiting;
+  const total = (b: Bucket) => b.delivered + b.failed + b.waiting + b.unknown;
   const max = Math.max(1, ...bars.map(total));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -483,6 +483,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
   const bar = bars[index];
   const grain = SEND_RANGES[d.range].grain;
   const anyWaiting = bars.some((b) => b.waiting > 0);
+  const anyUnknown = bars.some((b) => b.unknown > 0);
 
   const track = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== "mouse" && e.type === "pointermove" && e.buttons === 0) return;
@@ -497,7 +498,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
     setActive(Math.min(n - 1, Math.max(0, to)));
   };
   const readout = (b: Bucket) =>
-    `${b.label}: ${plural(total(b), "office message")}, ${fmt(b.delivered)} delivered, ${fmt(b.failed)} failed${b.waiting ? `, ${fmt(b.waiting)} waiting` : ""}`;
+    `${b.label}: ${plural(total(b), "office message")}, ${fmt(b.delivered)} delivered, ${fmt(b.failed)} failed${b.waiting ? `, ${fmt(b.waiting)} waiting` : ""}${b.unknown ? `, ${fmt(b.unknown)} with no recorded outcome` : ""}`;
 
   return (
     <section aria-labelledby="chart-h" className="flex flex-col gap-3">
@@ -520,6 +521,12 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
               Waiting
             </li>
           )}
+          {anyUnknown && (
+            <li className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="inline-block h-3 w-3 rounded-[3px] border border-field bg-sand-2" />
+              No recorded outcome
+            </li>
+          )}
         </ul>
       </div>
 
@@ -532,6 +539,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
             <span className="block text-[15px] sm:ml-2 sm:inline">
               {fmt(bar.delivered)} delivered, <span className={bar.failed ? "font-semibold text-danger" : undefined}>{fmt(bar.failed)} failed</span>
               {bar.waiting ? `, ${fmt(bar.waiting)} waiting` : ""}
+              {bar.unknown ? `, ${fmt(bar.unknown)} unknown` : ""}
               {bar.delivered + bar.failed ? ` (${deliveredPct(bar)} delivered)` : ""}
             </span>
           </>
@@ -622,6 +630,11 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                   Waiting
                 </th>
+                {anyUnknown && (
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    Unknown
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -633,6 +646,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
                   <td className="px-3 py-1.5 text-right">{fmt(b.delivered)}</td>
                   <td className={`px-3 py-1.5 text-right ${b.failed ? "font-semibold text-danger" : ""}`}>{fmt(b.failed)}</td>
                   <td className="px-3 py-1.5 text-right">{fmt(b.waiting)}</td>
+                  {anyUnknown && <td className="px-3 py-1.5 text-right">{fmt(b.unknown)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -640,8 +654,8 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
         </div>
       </details>
       <p className="text-[14px] text-muted">
-        Waiting means queued for a retry, or a CAPTCHA the sender can still finish (for {CAPTCHA_LINK_HOURS} hours). Older unfinished CAPTCHAs count under
-        Failed above.
+        Waiting means queued for a retry, or a CAPTCHA the sender may still finish (we wait {CAPTCHA_GIVE_UP_HOURS} hours). Older unfinished CAPTCHAs count
+        under Failed above.
       </p>
     </section>
   );
@@ -653,9 +667,10 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
  * with a 2px paper-colored border between them.
  */
 function Stack({ b, top }: { b: Bucket; top: number }) {
-  const sum = b.delivered + b.waiting + b.failed;
+  const sum = b.delivered + b.waiting + b.failed + b.unknown;
   if (!sum) return null;
   const parts: Array<{ n: number; className: string; style?: CSSProperties }> = [
+    { n: b.unknown, className: "bg-sand-2 ring-1 ring-field ring-inset" },
     { n: b.delivered, className: "bg-field" },
     { n: b.waiting, className: "ring-1 ring-warn ring-inset", style: { background: WAITING_FILL } },
     { n: b.failed, className: "", style: { background: FAILED_FILL } },

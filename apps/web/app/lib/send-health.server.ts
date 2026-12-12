@@ -8,7 +8,7 @@
 // hold field names or our own wording, or that we can't place, and then only
 // after scrub() and a length cap.
 import { noFormLabel, noFormOffice } from "@dio/core";
-import { CAPTCHA_LINK_HOURS, SEND_RANGES, STUCK_AFTER_MINUTES, type SendRange } from "./send-health";
+import { CAPTCHA_GIVE_UP_HOURS, SEND_RANGES, STUCK_AFTER_MINUTES, type SendRange } from "./send-health";
 
 export { SEND_RANGES, type SendRange };
 
@@ -20,7 +20,7 @@ const FAILED = "lower(delivery_status) IN ('error', 'failed', 'failure')";
 /**
  * Every stored status, sorted into one outcome. The old site also wrote "failed",
  * "failure", "submitted" and "unknown", and capitalized some. A CAPTCHA nobody solved
- * within the receipt link's life (?3 is that cutoff) is "unsolved", not waiting.
+ * for a day (?3 is that cutoff; each try gives a fresh 6-hour receipt, so 6 hours isn't enough) is "unsolved", not waiting.
  */
 const OUTCOME = `CASE
   WHEN lower(delivery_status) = 'success' THEN 'delivered'
@@ -66,7 +66,12 @@ export const REASONS: Record<string, string> = {
 export function safeDetail(category: string, raw: string | null): string | null {
   if (!raw) return null;
   if (category === "missing_fields") {
-    const fields = [...raw.matchAll(/\$([A-Z][A-Z0-9_]{0,40})\b/g)].map((m) => m[1]);
+    // Only the parenthesized list right after "Missing parameters", and only $FIELD-shaped names in it.
+    const list = raw.match(/^\s*missing parameters?\s*\(([^)]{0,300})\)/i)?.[1] ?? "";
+    const fields = list
+      .split(/[,\s]+/)
+      .filter((f) => /^\$[A-Z][A-Z0-9_]{0,30}$/.test(f))
+      .map((f) => f.slice(1));
     return fields.length ? `Missing: ${[...new Set(fields)].slice(0, 8).join(", ")}` : null;
   }
   if (category === "relay") {
@@ -91,9 +96,9 @@ export interface Totals {
   failedNoForm: number;
   queued: number;
   stuck: number;
-  /** CAPTCHAs still inside the receipt link's life: the person can still finish. */
+  /** CAPTCHAs under a day old: the person may still finish. */
   captcha: number;
-  /** New-site CAPTCHAs nobody finished within the receipt link's life. Old-site ones count as unknown: it never recorded a solve. */
+  /** New-site CAPTCHAs nobody finished within a day. Old-site ones count as unknown: it never recorded a solve. */
   unsolved: number;
   /** Old-site statuses like "submitted" or "unknown". */
   unknown: number;
@@ -105,6 +110,8 @@ export interface SlotRow extends Record<string, unknown> {
   delivered: number;
   failed: number;
   waiting: number;
+  /** Old-site statuses with no known outcome. */
+  unknown: number;
 }
 
 export interface OfficeRow {
@@ -195,7 +202,7 @@ export async function sendHealth(
   const until = new Date(now).toISOString();
   const since = new Date(now - hours * 3600_000).toISOString();
   const prevSince = new Date(now - 2 * hours * 3600_000).toISOString();
-  const captchaSince = new Date(now - CAPTCHA_LINK_HOURS * 3600_000).toISOString();
+  const captchaSince = new Date(now - CAPTCHA_GIVE_UP_HOURS * 3600_000).toISOString();
   const stuckBefore = new Date(now - STUCK_AFTER_MINUTES * 60_000).toISOString();
   const tests = (m = "") => (opts.includeTests ? "" : ` AND ${m}subject NOT LIKE '${TEST_SUBJECT}'`);
   const where = (m = "") => `${m}submitted_at >= ?1 AND ${m}submitted_at <= ?2${tests(m)}`;
@@ -226,7 +233,8 @@ export async function sendHealth(
     // Quarter hours, so zones with a :30 or :45 offset still get their own day boundaries.
     // Unfinished CAPTCHAs draw as failed: those messages didn't get through.
     q(`SELECT substr(submitted_at, 1, 14) || printf('%02d', (CAST(substr(submitted_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
-         sum(outcome = 'delivered') AS delivered, sum(outcome IN ('failed', 'unsolved')) AS failed, sum(outcome = 'waiting') AS waiting
+         sum(outcome = 'delivered') AS delivered, sum(outcome IN ('failed', 'unsolved')) AS failed, sum(outcome = 'waiting') AS waiting,
+         sum(outcome = 'unknown') AS unknown
        FROM (${outcomes}) GROUP BY 1 ORDER BY 1`),
     // Offices with a failure or a CAPTCHA nobody solved: most problems first.
     q(`SELECT bioguide_id AS bioguideId, max(recipient_name) AS name, sum(outcome = 'delivered') AS delivered, sum(outcome = 'failed') AS failed,
@@ -239,7 +247,7 @@ export async function sendHealth(
     q(`SELECT category, delivery_error AS raw, count(*) AS n FROM (${failures})
        WHERE category IN ('other', 'missing_fields', 'relay') GROUP BY 1, 2 ORDER BY n DESC LIMIT 40`),
     q(`SELECT ${SOURCE_SQL} AS source, count(DISTINCT batch_id) AS sends, count(*) AS messages, sum(outcome = 'delivered') AS delivered,
-         sum(outcome = 'failed') AS failed, sum(outcome = 'waiting') AS waiting
+         sum(outcome IN ('failed', 'unsolved')) AS failed, sum(outcome = 'waiting') AS waiting
        FROM (${outcomes}) GROUP BY 1 ORDER BY messages DESC`),
     q(`SELECT m.id, m.submitted_at AS at, m.bioguide_id AS bioguideId, coalesce(m.recipient_name, m.bioguide_id) AS name,
          m.delivery_error AS raw, ${CATEGORY.replace(/delivery_error/g, "m.delivery_error")} AS category, m.topic, m.endpoint,
@@ -305,7 +313,13 @@ export async function sendHealth(
       unknown: num(t.unknown),
     },
     previous: { delivered: num(p.delivered), failed: num(p.failed), messages: num(p.messages) },
-    slots: (slots.results as SlotRow[]).map((h) => ({ slot: h.slot, delivered: num(h.delivered), failed: num(h.failed), waiting: num(h.waiting) })),
+    slots: (slots.results as SlotRow[]).map((h) => ({
+      slot: h.slot,
+      delivered: num(h.delivered),
+      failed: num(h.failed),
+      waiting: num(h.waiting),
+      unknown: num(h.unknown),
+    })),
     offices: (offices.results as Array<Record<string, unknown>>).map((o) => {
       const id = String(o.bioguideId);
       const nf = noFormOffice(id);

@@ -108,6 +108,12 @@ describe("small helpers", () => {
     expect(isClientNoise("TypeError: Failed to fetch")).toBe(true);
     expect(isClientNoise("TypeError: x.map is not a function")).toBe(false);
   });
+  it("drops errors from scripts that in-app browsers inject", () => {
+    expect(isClientNoise("Can't find variable: __gCrWeb", "global code@https://democracy.io/:1:9")).toBe(true);
+    expect(isClientNoise("undefined is not an object (evaluating 'window.ethereum.selectedAddress = undefined')")).toBe(true);
+    expect(isClientNoise("Can't find variable: _AutofillCallbackHandler")).toBe(true);
+    expect(isClientNoise("Can't find variable: dioState")).toBe(false);
+  });
 });
 
 describe("error grouping", () => {

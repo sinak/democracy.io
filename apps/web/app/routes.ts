@@ -28,6 +28,7 @@ export default [
   route("topics/:slug", "routes/topic.tsx"),
   route("admin/issues", "routes/admin.issues.tsx"),
   route("admin/feedback", "routes/admin.feedback.tsx"),
+  route("admin/sends", "routes/admin.sends.tsx"),
   // Accounts and profiles
   route("sign-in", "routes/sign-in.tsx"),
   route("auth/verify", "routes/auth.verify.tsx"),

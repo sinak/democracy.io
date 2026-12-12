@@ -1,5 +1,6 @@
 import { data, Form, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.issues";
+import { AdminNav } from "~/components/admin-nav";
 import { Page, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
@@ -57,6 +58,9 @@ export default function AdminIssues({ loaderData, actionData }: Route.ComponentP
   return (
     <Page>
       <main className="mx-auto max-w-[1180px] px-6 pt-10 pb-20">
+        <div className="mb-4">
+          <AdminNav />
+        </div>
         <h1 className="font-display text-3xl font-bold">Suggested issues</h1>
         <p className="mt-2 max-w-2xl text-body">
           The AI names specific issues from recent messages. Approve one to give it a public topic page, merge duplicates

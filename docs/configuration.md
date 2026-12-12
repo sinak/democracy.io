@@ -14,7 +14,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `OPENROUTER_API_KEY` | OpenRouter key for topic suggestions, the "Find your words" editor, issue tagging and moderation. Without it these fall back (keywords) or switch off. |
 | `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. At least 32 random characters. Rotating it signs everyone out and voids in-flight tokens. |
 | `IP_SALT` | Salt for hashing IP addresses before they're used for rate limits. IPs are never stored raw. |
-| `ADMIN_EMAIL` | Comma-separated emails that can open `/admin/issues` and `/admin/feedback` and receive the weekly digest. Not secret, but kept out of the public repo. |
+| `ADMIN_EMAIL` | Comma-separated emails that can open `/admin/sends`, `/admin/issues` and `/admin/feedback` and receive the weekly digest. Not secret, but kept out of the public repo. |
 | `TRIAGE_GITHUB_TOKEN` | Optional. Fine-grained GitHub token with Issues read/write on the private triage repo only. Feedback, errors and failing forms are filed there. See docs/feedback-loop.md. |
 | `TRIAGE_REPO` | Optional. `owner/name` of the private triage repo. |
 | `SENTRY_AUTH_TOKEN` | Build time only, not a Worker secret. Sentry organization token (scope `org:ci`) that uploads source maps when `apps/web` is built. A GitHub Actions secret for CI, and in the gitignored `apps/web/.dev.vars` for builds on Sina's Mac (`vite.config.ts` reads it from there). Without it, builds skip the upload. See docs/feedback-loop.md, "Sentry". |
@@ -51,5 +51,6 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 
 - `/mcp`: the remote MCP server (no auth). Rate limits: 300 requests per IP per hour; message preparation 20 per IP per hour, 3 per email per hour and 10 per email per day. Every prepared message needs the person's click on an emailed link.
 - `/admin/issues`: review AI-suggested issues. Only `ADMIN_EMAIL` accounts; everyone else gets a 404.
+- `/admin/sends`: whether messages reach Congress: delivered share against the period before, people/sends/office messages, a chart per hour, 4 hours, day or week (24 hours, 7, 30 or 90 days), failures grouped by reason and by office, where sends came from, and the latest 50 failed messages (no message text or sender details). Test sends (subject "TEST - please ignore…") are left out unless `?tests=1`. The hourly delivery alert email links here. Same access rule.
 - `/admin/feedback`: feedback, grouped errors and offices with failing forms (same access rule). Its "Send a test error" button sends one error from the Worker and one from the browser straight to Sentry.
 - `/api/diag`: the browser's Sentry reports, passed on to Sentry without the visitor's IP address. Only envelopes for our own DSN, at most 256 KB, 60 per IP per hour.

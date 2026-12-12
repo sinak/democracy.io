@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { data, Form, Link, useNavigation } from "react-router";
 import { captureException } from "@sentry/cloudflare";
 import type { Route } from "./+types/admin.feedback";
+import { AdminNav } from "~/components/admin-nav";
 import { Page, buttonOutline } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
@@ -115,11 +116,14 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
     <Page>
       <main className="mx-auto flex max-w-[1180px] flex-col gap-10 px-6 pt-10 pb-20">
         <div>
+          <div className="mb-4">
+            <AdminNav />
+          </div>
           <h1 className="font-display text-3xl font-bold">Feedback and errors</h1>
           <p className="mt-2 max-w-2xl text-body">
             Every hour, AI sorts new feedback and files bugs and ideas{repo ? <> in <a href={`https://github.com/${repo}/issues`}>{repo}</a></> : " on GitHub"}, along with
             new errors and offices whose forms keep failing. The AI fixer works through those issues. Nothing here needs action; use it to answer
-            questions or to see what's going on. <Link to="/admin/issues">Suggested topics</Link> are on a separate page.
+            questions or to see what's going on. Whether sends reach Congress is on <Link to="/admin/sends">Sends</Link>.
           </p>
           {!repo && (
             <p className="mt-3 rounded-lg bg-tint px-4 py-3 text-ink">

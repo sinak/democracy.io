@@ -1,5 +1,5 @@
 import { data, Link, redirect } from "react-router";
-import { legislatorPath, slugify, stateByCode, stateBySlug, type Legislator } from "@dio/core";
+import { legislatorPath, noFormLabel, noFormOffice, slugify, stateByCode, stateBySlug, type Legislator } from "@dio/core";
 import { LegislatorPhoto } from "~/components/legislator-photo";
 import type { Route } from "./+types/legislators-state";
 import { Breadcrumbs, SITE_URL, SiteFooter, SiteHeader } from "~/components/site";
@@ -49,6 +49,7 @@ export function meta({ loaderData: data, matches }: Route.MetaArgs) {
 }
 
 function MemberCard({ m }: { m: Legislator }) {
+  const noForm = noFormOffice(m.bioguideId);
   return (
     <li>
       <Link
@@ -64,6 +65,7 @@ function MemberCard({ m }: { m: Legislator }) {
             {m.chamber === "house" ? seatLabel(m).replace(/^.*'s /, "") : "Senate"}
             {m.party ? ` · ${m.party}` : ""}
           </span>
+          {noForm && <span className="text-[13px] font-semibold text-muted">{noFormLabel(noForm.reason)}</span>}
         </span>
       </Link>
     </li>

@@ -3,7 +3,7 @@
 // person gets an email and has to open it and press Send themselves.
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { legislatorPath, stateByCode, type Legislator } from "@dio/core";
+import { legislatorPath, noFormOffice, noFormReasonText, stateByCode, type Legislator } from "@dio/core";
 import { AddressError } from "./address.server";
 import { browseCampaigns, campaignCount } from "./campaigns.server";
 import { env, siteUrl } from "./config.server";
@@ -42,6 +42,7 @@ function fail(text: string): ToolResult {
 }
 
 function describeLegislator(l: Legislator) {
+  const noForm = noFormOffice(l.bioguideId);
   return {
     bioguide_id: l.bioguideId,
     name: recipientName(l),
@@ -50,6 +51,7 @@ function describeLegislator(l: Legislator) {
     seat: districtLabel(l),
     phone: l.phone ?? null,
     page: siteUrl() + legislatorPath(l),
+    ...(noForm ? { can_receive_messages: false, note: `${noFormReasonText(noForm.reason, recipientName(l), l.termEnd)} Democracy.io can't deliver to this office; suggest calling instead.` } : {}),
   };
 }
 
@@ -198,7 +200,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       ].join(" "),
       inputSchema: z.object({
         address_token: z.string().max(2000),
-        recipients: z.array(z.string().max(10)).max(3).optional().describe("bioguide_ids to write to; defaults to all of the person's legislators"),
+        recipients: z.array(z.string().max(10)).max(3).optional().describe("bioguide_ids to write to; defaults to all of the person's legislators who can receive messages"),
         subject: z.string().max(MAX_SUBJECT).optional(),
         message: z.string().max(MAX_MESSAGE).optional(),
         campaign_slug: z.string().max(80).optional(),
@@ -219,7 +221,8 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       if (input.campaign_slug && !joined) return fail("No open campaign with that slug.");
       if (joined) legislators = legislators.filter((l) => campaignAllows(joined, l));
       const wanted = input.recipients?.length ? new Set(input.recipients) : null;
-      const picked = wanted ? legislators.filter((l) => wanted.has(l.bioguideId)) : legislators;
+      // By default, everyone who can take a message (offices without a contact form can't).
+      const picked = wanted ? legislators.filter((l) => wanted.has(l.bioguideId)) : legislators.filter((l) => !noFormOffice(l.bioguideId));
       if (wanted && picked.length !== wanted.size) {
         return fail(`Some recipients aren't this person's legislators${joined ? " for this campaign" : ""}. Valid: ${legislators.map((l) => `${l.bioguideId} (${recipientName(l)})`).join(", ")}.`);
       }

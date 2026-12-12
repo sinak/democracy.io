@@ -1,6 +1,6 @@
 // Calls to Action Network's Phantom of the Capitol (POTC), always through the
 // fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
-import { parseFormElements, signRelayRequest, type FormElement, type POTCMessage } from "@dio/core";
+import { parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 
 export interface RelayConfig {
   url?: string;
@@ -37,6 +37,8 @@ export interface LegislatorForm {
   /** false when POTC has no form for this office yet ("coming soon"). */
   supported: boolean;
   defunct: boolean;
+  /** Set when the office is on our no-contact-form list (packages/core/src/no-form-offices.json). */
+  noForm?: NoFormReason;
   contactUrl?: string;
   elements: FormElement[];
 }
@@ -131,6 +133,14 @@ export function officeErrors(
   for (const o of offices) {
     const form = forms.find((f) => f.bioguideId === o.bioguideId);
     if (!form) continue;
+    if (form.noForm) {
+      errors.push(
+        form.noForm === "unavailable"
+          ? `${o.name}'s office changed its contact form, and Democracy.io can't deliver to it yet. You can call the office instead.`
+          : `${o.name}'s office doesn't have a web contact form right now, so Democracy.io can't deliver to it. You can call the office instead.`,
+      );
+      continue;
+    }
     if (!form.supported) {
       errors.push(`${o.name}'s office can't receive messages through Democracy.io yet. Use their own contact form instead.`);
       continue;

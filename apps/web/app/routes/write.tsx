@@ -27,7 +27,7 @@ import { hit } from "~/lib/rate-limit.server";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
-import { legislatorPath } from "@dio/core";
+import { legislatorPath, noFormLabel } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -63,7 +63,9 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (joined?.campaign.recipients === "house") legislators = legislators.filter((l) => l.chamber === "house");
 
   const { forms, relayDown } = await formsFor(legislators.map((l) => l.bioguideId));
-  const to = url.searchParams.get("to");
+  // A `to` office that can't take messages (no contact form) shouldn't leave everyone else unticked.
+  const toParam = url.searchParams.get("to");
+  const to = toParam && forms.some((f) => f.bioguideId === toParam && !f.supported) ? null : toParam;
   // Arrived from a legislator's page, but that legislator doesn't represent this address.
   const toMissing = to && !legislators.some((l) => l.bioguideId === to) ? (await getLegislatorData()).index.byBioguideId(to) : undefined;
   const topicSlug = url.searchParams.get("topic");
@@ -91,7 +93,10 @@ export async function loader({ request }: Route.LoaderArgs) {
         label: `${recipientName(l)} (${districtLabel(l)})`,
         honorific: `${honorific(l)} ${l.lastName}`,
         supported: form.supported,
-        contactUrl: form.contactUrl ?? l.contactUrl,
+        noForm: form.noForm ? noFormLabel(form.noForm) : null,
+        contactUrl: form.noForm ? undefined : (form.contactUrl ?? l.contactUrl),
+        phone: l.phone ?? null,
+        website: l.website ?? null,
         checked: form.supported && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
@@ -545,18 +550,44 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         {o.label}
                       </label>
                     ) : (
-                      <span
-                        key={o.bioguideId}
-                        className="flex min-h-[46px] items-center gap-2 bg-sand/60 px-3.5 py-2 text-[15px] text-muted"
-                      >
-                        {o.label}: {o.contactUrl ? (
-                          <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })}>
-                            use their own form{embed && <NewTab />}
-                          </a>
-                        ) : (
-                          "not available yet"
-                        )}
-                      </span>
+                      <div key={o.bioguideId} className="flex min-h-[46px] items-start gap-3 bg-sand/60 px-3.5 py-2.5 text-[15px] text-muted">
+                        <input
+                          type="checkbox"
+                          id={`off-${o.bioguideId}`}
+                          disabled
+                          checked={false}
+                          readOnly
+                          className="mt-[3px] size-4 shrink-0 cursor-not-allowed"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <label htmlFor={`off-${o.bioguideId}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-body">
+                            <span>{o.label}</span>
+                            <span className="rounded-full border border-line bg-paper px-2 py-px text-[12.5px] font-semibold whitespace-nowrap text-muted">
+                              {o.noForm ?? "Not available yet"}
+                            </span>
+                          </label>
+                          {(o.phone || o.website || o.contactUrl) && (
+                            <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-[14px]">
+                              {o.phone && (
+                                <a href={`tel:${o.phone.replace(/[^0-9+]/g, "")}`} className="tabular-nums" aria-label={`Call ${o.name}'s office at ${o.phone}`}>
+                                  Call {o.phone}
+                                </a>
+                              )}
+                              {o.contactUrl ? (
+                                <a href={o.contactUrl} {...(embed ? outside : { rel: "noopener" })} aria-label={`${o.name}'s own contact form`}>
+                                  Use their own form{embed && <NewTab />}
+                                </a>
+                              ) : (
+                                o.website && (
+                                  <a href={o.website} {...(embed ? outside : { rel: "noopener" })} aria-label={`${o.name}'s website`}>
+                                    Website{embed && <NewTab />}
+                                  </a>
+                                )
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     ),
                   )}
                 </div>

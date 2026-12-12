@@ -11,6 +11,9 @@ import { problemSignature } from "./steps.mjs";
 
 export const LABEL = "broken-form";
 export const marker = (id) => `<!-- dio-form:${id} -->`;
+export const backMarker = (id) => `<!-- dio-form-back:${id} -->`;
+/** packages/core/src/no-form-offices.json: offices the site already treats as having no contact form. */
+export const NO_FORM_FILE = new URL("../../../packages/core/src/no-form-offices.json", import.meta.url);
 const sigMarker = (sig) => `<!-- form-check-sig:${sig} -->`;
 export const signatureOf = (problems) => createHash("sha1").update(problemSignature(problems)).digest("hex").slice(0, 12);
 
@@ -68,11 +71,25 @@ export function createClient({ token, repo, fetchImpl = fetch }) {
 }
 
 /** Applies a report to GitHub. Returns what it did, for the job summary. */
-export async function fileIssues(report, client, { runUrl, names = {} } = {}) {
+export async function fileIssues(report, client, { runUrl, names = {}, noForm = new Set() } = {}) {
   if (client.isPrivate && !(await client.isPrivate())) throw new Error("The triage repo isn't private; refusing to file issues there.");
   const open = await client.openIssues();
-  const done = { created: [], updated: [], closed: [], unchanged: [] };
+  const done = { created: [], updated: [], closed: [], unchanged: [], listed: [] };
   for (const r of report.results) {
+    // Offices on the no-contact-form list: the site already skips them, so a broken form is
+    // expected. Speak up only if the form works again, so the entry can come off the list.
+    if (noForm.has(r.bioguide)) {
+      if ((r.status === "ok" || r.status === "warning") && !open.some((i) => i.body?.includes(backMarker(r.bioguide)))) {
+        const name = names[r.bioguide] ? `${names[r.bioguide]} (${r.bioguide})` : r.bioguide;
+        await client.create({
+          title: `Form is back: ${name}`,
+          body: `The daily form check passes for \`members/${r.bioguide}.yaml\`${r.url ? ` on ${r.url}` : ""}${runUrl ? ` ([run](${runUrl}))` : ""}, but this office is on the no-contact-form list (\`packages/core/src/no-form-offices.json\`), so the site won't send to it. If a test message goes through, remove its entry (docs/ai-fixer.md).\n\n${backMarker(r.bioguide)}`,
+          labels: [LABEL],
+        });
+        done.created.push(r.bioguide);
+      } else done.listed.push(r.bioguide);
+      continue;
+    }
     const issue = open.find((i) => i.body?.includes(marker(r.bioguide)));
     if (r.status === "broken") {
       const sig = signatureOf(r.problems);
@@ -121,6 +138,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch {
     /* names are a nicety */
   }
+  let noForm = new Set();
+  try {
+    noForm = new Set(JSON.parse(await readFile(NO_FORM_FILE, "utf8")).map((o) => o.bioguide));
+  } catch (err) {
+    console.warn(`Couldn't read the no-contact-form list: ${err.message}`);
+  }
   const summary = [
     "### Form check",
     "",
@@ -128,13 +151,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     "",
     "| Office | Status | Problems |",
     "|---|---|---|",
-    ...report.results.filter((r) => r.status !== "ok").map((r) => `| ${names[r.bioguide] ?? r.bioguide} (${r.bioguide}) | ${r.status} | ${r.problems.filter((p) => p.severity === "broken").map((p) => p.detail.replace(/\|/g, "\\|")).join("<br>") || r.notes.join(" ")} |`),
+    ...report.results.filter((r) => r.status !== "ok").map((r) => `| ${names[r.bioguide] ?? r.bioguide} (${r.bioguide}) | ${r.status}${noForm.has(r.bioguide) ? " (no-form list)" : ""} | ${r.problems.filter((p) => p.severity === "broken").map((p) => p.detail.replace(/\|/g, "\\|")).join("<br>") || r.notes.join(" ")} |`),
   ];
   if (!token || !repo) {
     summary.push("", "_TRIAGE_GITHUB_TOKEN or TRIAGE_REPO isn't set, so no issues were filed._");
   } else {
-    const done = await fileIssues(report, createClient({ token, repo }), { runUrl, names });
-    summary.push("", `Issues: ${done.created.length} opened, ${done.updated.length} updated, ${done.closed.length} closed, ${done.unchanged.length} unchanged.`);
+    const done = await fileIssues(report, createClient({ token, repo }), { runUrl, names, noForm });
+    summary.push("", `Issues: ${done.created.length} opened, ${done.updated.length} updated, ${done.closed.length} closed, ${done.unchanged.length} unchanged, ${done.listed.length} skipped (no-form list).`);
     console.log(JSON.stringify(done));
   }
   if (GITHUB_STEP_SUMMARY) await appendFile(GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");

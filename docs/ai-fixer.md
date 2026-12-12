@@ -66,6 +66,23 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
 6. When the form check and the test message pass, open a PR to `master` on unitedstates/contact-congress titled like `S001150 (Schiff): new topic list` and describe what changed on the office's site. Don't merge it: Action Network's maintainers merge contact-congress PRs. Comment the PR link on the triage issue and leave it open; the Form check closes it once the fix is merged and the form passes.
 7. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
 
+## Offices with no contact form
+
+Some offices take down their web contact form, most often when the member is retiring or has lost an election, and some replace it with one Phantom can't fill. No YAML change fixes that, so the site keeps a list of these offices in `packages/core/src/no-form-offices.json`. The write page shows them unticked and greyed out with a short label, their phone number and their website; their legislator page says why and offers the phone number; every send path (the write page, assistant confirmations, `prepare_message`) refuses them. The Form check skips them, and opens a `Form is back: …` issue if a listed office's form starts passing again.
+
+Each entry is `{ "bioguide", "name", "reason", "since" }`, kept sorted by bioguide id. `name` is only for people reading the file. `reason` is one of:
+
+| reason | label on the site | when |
+|---|---|---|
+| `retiring` | No form – retiring | Not seeking re-election (or announced retirement) and the form is gone. The page gives the term's end date. |
+| `leaving` | No form – leaving office | Lost an election, resigned, or an appointee whose successor is coming; the form is gone. |
+| `no_form` | No contact form | The office has no web form for messages, for no known reason. |
+| `unavailable` | Form unavailable | The office has a form, but Phantom can't fill it yet (for example a new reCAPTCHA form nobody has mapped). |
+
+**Adding an office.** Only after you've checked the office's own site (on Sina's Mac: senate.gov blocks this container and runners) and found no message form anywhere: not under /contact, not in the sitemap, not a moved URL. A casework ("help with a federal agency") or newsletter form doesn't count as a message form, and never point people at one. Confirm `retiring` or `leaving` from news coverage or the office's own site, not from guesswork; if unsure, use `no_form`. Then open a PR that only adds the entry (small diff, inside the merge guardrails), merge it when CI is green, comment on the office's broken-form triage issue what you did, and close it as *completed* with `Fixed in sinak/democracy.io@<sha>`. Close a visitor's report about failed sends to that office as *not planned* instead, with a one-line comment: their send still can't be delivered, so they shouldn't get an "it's fixed" email. Messages already queued for the office aren't affected.
+
+**Removing an office.** When a `Form is back` issue opens, or you see the office has a working form again: fix the YAML if needed, send the usual one real TEST message (Broken forms, step 5), and once it's delivered open a PR that removes the entry. Entries for people no longer in office do nothing (the site only lists current members); remove them when you notice, in any PR.
+
 ## When there's nothing to do
 
 If no issue qualifies, end the run without comments.

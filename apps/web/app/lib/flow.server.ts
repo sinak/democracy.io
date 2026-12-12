@@ -1,5 +1,5 @@
 // Shared pieces of the address → write → send flow.
-import type { Legislator } from "@dio/core";
+import { noFormOffice, type Legislator } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { verifyAddress } from "./address.server";
 import { env, required } from "./config.server";
@@ -45,13 +45,26 @@ export async function legislatorsFor(address: VerifiedAddress): Promise<Legislat
     .sort((a, b) => (a.chamber === b.chamber ? a.lastName.localeCompare(b.lastName) : a.chamber === "house" ? -1 : 1));
 }
 
-/** Office forms from Phantom; if the relay is down we still let people write (and queue). */
+/**
+ * Office forms from Phantom; if the relay is down we still let people write (and queue).
+ * Offices on the no-contact-form list are never "supported", whatever Phantom says,
+ * so every send path (write, confirm, assistants) refuses them.
+ */
 export async function formsFor(ids: string[]): Promise<{ forms: LegislatorForm[]; relayDown: boolean }> {
+  let forms: LegislatorForm[];
+  let relayDown = false;
   try {
-    return { forms: await getForms({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids), relayDown: false };
+    forms = await getForms({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids);
   } catch {
-    return { forms: ids.map((id) => ({ bioguideId: id, supported: true, defunct: false, elements: [] })), relayDown: true };
+    forms = ids.map((id) => ({ bioguideId: id, supported: true, defunct: false, elements: [] }));
+    relayDown = true;
   }
+  return { forms: forms.map(withNoForm), relayDown };
+}
+
+function withNoForm(form: LegislatorForm): LegislatorForm {
+  const listed = noFormOffice(form.bioguideId);
+  return listed ? { ...form, supported: false, noForm: listed.reason } : form;
 }
 
 export function greetingFor(l: Legislator): string {

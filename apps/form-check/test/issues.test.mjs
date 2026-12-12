@@ -82,3 +82,30 @@ describe("fileIssues", () => {
     expect(c.issues[0].comments).toHaveLength(0);
   });
 });
+
+describe("offices on the no-contact-form list", () => {
+  it("files nothing while the form stays broken", async () => {
+    const c = fakeClient();
+    const r = await fileIssues({ results: [broken(p1)] }, c, { noForm: new Set(["S001150"]) });
+    expect(r.listed).toEqual(["S001150"]);
+    expect(c.issues).toHaveLength(0);
+  });
+
+  it("opens one 'Form is back' issue when the form passes again", async () => {
+    const c = fakeClient();
+    const ok = { bioguide: "S001150", status: "ok", problems: [], notes: [] };
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]), names: { S001150: "Sen. Adam Schiff" } });
+    await fileIssues({ results: [ok] }, c, { noForm: new Set(["S001150"]) });
+    expect(c.issues).toHaveLength(1);
+    expect(c.issues[0].title).toBe("Form is back: Sen. Adam Schiff (S001150)");
+    expect(c.issues[0].body).toContain("no-form-offices.json");
+  });
+
+  it("can read the list the site uses", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { NO_FORM_FILE } = await import("../src/file-issues.mjs");
+    const list = JSON.parse(await readFile(NO_FORM_FILE, "utf8"));
+    expect(list.length).toBeGreaterThan(0);
+    expect(list[0].bioguide).toMatch(/^[A-Z]\d{6}$/);
+  });
+});

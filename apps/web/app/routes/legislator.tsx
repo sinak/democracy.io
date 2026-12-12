@@ -1,9 +1,9 @@
 import { LegislatorPhoto } from "~/components/legislator-photo";
 import { env } from "cloudflare:workers";
 import { data, Form, Link, redirect } from "react-router";
-import { legislatorPath, legislatorPhotoUrl, officesFor, stateByCode } from "@dio/core";
+import { legislatorPath, legislatorPhotoUrl, noFormLabel, noFormOffice, officesFor, stateByCode } from "@dio/core";
 import type { Route } from "./+types/legislator";
-import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
 import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
 import { getLegislatorData } from "~/lib/legislators.server";
@@ -17,6 +17,7 @@ import {
   legislatorCardText,
   honorific,
   metaDescription,
+  noFormNote,
   pageTitle,
   roleLine,
   seatLabel,
@@ -78,7 +79,9 @@ export function meta({ loaderData: data, matches }: Route.MetaArgs) {
       type: "profile",
       title: `Contact ${honorific(l)} ${displayName(l)}`,
       // Shorter than the meta description: previews cut off around 200 characters.
-      description: `Write to ${honorific(l)} ${displayName(l)} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan.`,
+      description:
+        noFormNote(l) ??
+        `Write to ${honorific(l)} ${displayName(l)} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan.`,
       image: ogImagePath("legislator", l.bioguideId, ogVersion(l.bioguideId, t.name, t.role, t.detail, t.cta)),
       imageAlt: `${honorific(l)} ${displayName(l)}, ${seatLabel(l)}. ${t.cta} on Democracy.io.`,
     }),
@@ -91,6 +94,9 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
   const faq = faqFor(l);
   const pronoun = `${shortTitle(l)}'s`;
   const url = SITE_URL + legislatorPath(l);
+  // The office took down its contact form (or we can't use the new one): say so, and point to the phone.
+  const noForm = noFormNote(l);
+  const tel = l.phone ? `tel:${l.phone.replace(/[^0-9+]/g, "")}` : null;
 
   return (
     <div className="min-h-screen font-sans text-ink">
@@ -162,16 +168,39 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
 
       <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
         <main id="content" tabIndex={-1} className="flex min-w-0 flex-[999_1_560px] flex-col gap-9 outline-none">
-          <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
-            The fastest way to email {shortTitle(l)} is through the official contact form. Democracy.io fills it in for you and
-            delivers your message to the office's inbox
-            {l.chamber === "senate"
-              ? `, along with your House representative and ${stateName(l)}'s other senator if you like.`
-              : ", along with your two senators if you like."}
-          </p>
-          <a href="#write-h" className="-mt-5 inline-flex min-h-[44px] items-center gap-1.5 self-start text-[16px] font-semibold underline lg:hidden">
-            Write to {shortTitle(l)} <span aria-hidden="true">↑</span>
-          </a>
+          {noForm ? (
+            <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
+              {noFormOffice(l.bioguideId)?.reason === "unavailable"
+                ? `${pronoun} office changed its web contact form, and Democracy.io can't deliver to the new one yet.`
+                : `${pronoun} office has no web contact form right now, so Democracy.io can't deliver messages to it.`}{" "}
+              You can still call
+              {l.phone ? (
+                <>
+                  {" "}
+                  the Washington office at{" "}
+                  <a href={tel!} className="font-medium whitespace-nowrap tabular-nums">
+                    {l.phone}
+                  </a>
+                </>
+              ) : (
+                " one of the offices below"
+              )}
+              {offices.some((o) => o.city !== "Washington, DC" && o.phone) ? " or a local office listed below" : ""}.
+            </p>
+          ) : (
+            <>
+              <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
+                The fastest way to email {shortTitle(l)} is through the official contact form. Democracy.io fills it in for you and
+                delivers your message to the office's inbox
+                {l.chamber === "senate"
+                  ? `, along with your House representative and ${stateName(l)}'s other senator if you like.`
+                  : ", along with your two senators if you like."}
+              </p>
+              <a href="#write-h" className="-mt-5 inline-flex min-h-[44px] items-center gap-1.5 self-start text-[16px] font-semibold underline lg:hidden">
+                Write to {shortTitle(l)} <span aria-hidden="true">↑</span>
+              </a>
+            </>
+          )}
 
           {topics.length > 0 && (
             <section className="flex flex-col gap-3.5 border-t border-line pt-7" aria-labelledby="topics-h">
@@ -285,36 +314,85 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
           className="capitol-top order-first flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
           aria-labelledby="write-h"
         >
-          <div className="flex flex-col gap-4 p-5 sm:p-7">
-            <div>
-              <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
-                Email {shortTitle(l)}
-              </h2>
-              <p className="mt-1.5 text-[15px] leading-relaxed text-body">
-                {l.chamber === "senate"
-                  ? `Senators answer mail from their own state, so we check your address first.`
-                  : `Representatives answer mail from their own district, so we check your address first.`}
-              </p>
+          {noForm ? (
+            <div className="flex flex-col gap-4 p-5 sm:p-7">
+              <div>
+                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
+                  Contact {shortTitle(l)}
+                </h2>
+                <p className="mt-2 inline-flex rounded-full border border-line bg-sand px-2.5 py-0.5 text-[13px] font-semibold text-muted">
+                  {noFormLabel(noFormOffice(l.bioguideId)!.reason)}
+                </p>
+                <p className="mt-2 text-[15px] leading-relaxed text-body">{noForm}</p>
+              </div>
+              {tel && (
+                <a href={tel} className={buttonPrimary + " w-full tabular-nums"}>
+                  Call {l.phone}
+                </a>
+              )}
+              {l.website && (
+                <p className="text-[15px] text-body">
+                  Or check the{" "}
+                  <a href={l.website} rel="noopener" className="font-medium underline">
+                    official website
+                  </a>{" "}
+                  for other ways to get in touch.
+                </p>
+              )}
+              <div className="mt-1 flex flex-col gap-3.5 border-t border-line pt-5">
+                <div>
+                  <h3 className="font-display text-[19px] font-semibold text-ink">Write to your other members of Congress</h3>
+                  <p className="mt-1 text-[14.5px] leading-relaxed text-body">
+                    {l.chamber === "senate"
+                      ? "Your House representative and other senator may still take messages. Enter your address to find them."
+                      : "Your two senators may still take messages. Enter your address to find them."}
+                  </p>
+                </div>
+                <Form method="post" action="/?index" className="flex flex-col gap-3.5">
+                  <AddressRow>
+                    <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
+                    <ZipField labelClassName={labelClass} inputClassName={inputClass} />
+                  </AddressRow>
+                  <button type="submit" className={buttonOutline + " w-full"}>
+                    Find my legislators <span aria-hidden="true" className="ml-2">→</span>
+                  </button>
+                </Form>
+              </div>
             </div>
-            <Form method="post" action="/?index" className="flex flex-col gap-3.5">
-              <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
-              <AddressRow>
-                <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
-                <ZipField labelClassName={labelClass} inputClassName={inputClass} />
-              </AddressRow>
-              <button type="submit" className={buttonPrimary + " mt-1 w-full"}>
-                Start my message <span aria-hidden="true" className="ml-2">→</span>
-              </button>
-            </Form>
-          </div>
-          {l.contactUrl && (
-            <div className="rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3.5 text-[14px] text-muted sm:px-7">
-              Prefer to go direct? Use {pronoun}{" "}
-              <a href={l.contactUrl} rel="noopener" className="font-medium underline">
-                official contact form
-              </a>
-              .
+          ) : (
+            <>
+            <div className="flex flex-col gap-4 p-5 sm:p-7">
+              <div>
+                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
+                  Email {shortTitle(l)}
+                </h2>
+                <p className="mt-1.5 text-[15px] leading-relaxed text-body">
+                  {l.chamber === "senate"
+                    ? `Senators answer mail from their own state, so we check your address first.`
+                    : `Representatives answer mail from their own district, so we check your address first.`}
+                </p>
+              </div>
+              <Form method="post" action="/?index" className="flex flex-col gap-3.5">
+                <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
+                <AddressRow>
+                  <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
+                  <ZipField labelClassName={labelClass} inputClassName={inputClass} />
+                </AddressRow>
+                <button type="submit" className={buttonPrimary + " mt-1 w-full"}>
+                  Start my message <span aria-hidden="true" className="ml-2">→</span>
+                </button>
+              </Form>
             </div>
+            {l.contactUrl && (
+              <div className="rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3.5 text-[14px] text-muted sm:px-7">
+                Prefer to go direct? Use {pronoun}{" "}
+                <a href={l.contactUrl} rel="noopener" className="font-medium underline">
+                  official contact form
+                </a>
+                .
+              </div>
+            )}
+            </>
           )}
         </aside>
       </div>

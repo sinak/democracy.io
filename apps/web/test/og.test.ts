@@ -87,6 +87,7 @@ describe("link preview tags", () => {
       district: 40,
       slug: "young-kim",
       servingSince: "2021-01-03",
+      termEnd: "2027-01-03",
     };
     expect(legislatorCardText(l)).toEqual({
       name: "Young Kim",

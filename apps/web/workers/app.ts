@@ -1,6 +1,7 @@
 import { createRequestHandler } from "react-router";
 import * as Sentry from "@sentry/cloudflare";
 import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.server";
+import { pickTopicFromForm } from "../app/lib/deliver.server";
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
@@ -84,7 +85,11 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     for (const msg of batch.messages) {
       const job = msg.body as QueuedDelivery;
       try {
-        const r = await processQueuedDelivery({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, job, msg.attempts);
+        const r = await processQueuedDelivery(
+          { db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET }, topicFor: pickTopicFromForm },
+          job,
+          msg.attempts,
+        );
         if (r === "retry") msg.retry({ delaySeconds: Math.min(60 * 2 ** msg.attempts, 3600) });
         else msg.ack();
       } catch (err) {

@@ -6,10 +6,18 @@ import type { Legislator, MessageSender } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { env } from "./config.server";
 import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "./campaigns.server";
-import { formsFor, greetingFor, recipientName } from "./flow.server";
+import { formsFor, greetingFor, recipientName, type FormLookup } from "./flow.server";
 import { countyChoice, topicOptions } from "./potc.server";
 import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
-import { suggestTopics } from "./topics.server";
+import { chooseTopic, suggestTopics, topicAfterMissing } from "./topics.server";
+
+/**
+ * Reads an office's form again and picks its topic option for the message. Throws a
+ * retryable error when the form can't be read now, so the send waits in the queue.
+ */
+export async function pickTopicFromForm(bioguideId: string, text: string): Promise<string | undefined> {
+  return topicAfterMissing(await formsFor([bioguideId]), bioguideId, text);
+}
 
 export async function loadCampaign(slug: string | null | undefined) {
   if (!slug) return null;
@@ -36,6 +44,8 @@ export interface DeliverInput {
   subject: string;
   message: string;
   joined: JoinedCampaign | null;
+  /** The form lookup the caller already did for these offices, so a send doesn't wait for a second one. */
+  lookup?: FormLookup;
   /** Topic option values the person chose, by bioguide id; empty means "suggest one". */
   chosenTopics?: Record<string, string>;
   userId: string | null;
@@ -46,7 +56,9 @@ export interface DeliverInput {
 }
 
 export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
-  const { forms } = await formsFor(i.picked.map((l) => l.bioguideId));
+  const ids = i.picked.map((l) => l.bioguideId);
+  const covered = i.lookup && ids.every((id) => i.lookup!.forms.some((f) => f.bioguideId === id));
+  const { forms, failed } = covered ? i.lookup! : await formsFor(ids);
   const areas = (await env.DB.prepare("SELECT id, name FROM issues WHERE kind = 'policy_area'").all<{ id: string; name: string }>()).results;
   const campaignArea = i.joined?.campaign.issue_id ? areas.find((a) => a.id === i.joined!.campaign.issue_id)?.name : undefined;
   const suggestion = await suggestTopics(
@@ -76,9 +88,12 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       subject: i.subject,
       message: i.message,
       recipients: i.picked.map((l) => {
-        const chosen = i.chosenTopics?.[l.bioguideId];
-        const opts = topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!);
-        const topic = chosen && opts.some((o) => o.value === chosen) ? chosen : suggestion.perOffice[l.bioguideId];
+        const topic = chooseTopic({
+          chosen: i.chosenTopics?.[l.bioguideId],
+          options: topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!),
+          suggested: suggestion.perOffice[l.bioguideId],
+          formUnread: failed.includes(l.bioguideId),
+        });
         return { bioguideId: l.bioguideId, recipientName: recipientName(l), greeting: greetingFor(l), topic };
       }),
       campaign: campaignRef,
@@ -93,6 +108,9 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       db: env.DB,
       relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
       queue: env.DELIVERY_QUEUE as never,
+      // Phantom said the office needs a topic we didn't send (its form couldn't be read
+      // when we picked topics): read it again and pick one from the message.
+      topicFor: pickTopicFromForm,
       defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
     },
   );

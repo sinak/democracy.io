@@ -5,7 +5,7 @@ import { verifyAddress } from "./address.server";
 import { env, required } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { getLegislatorData } from "./legislators.server";
-import { getForms, type LegislatorForm } from "./potc.server";
+import { d1FormCache, getFormsResilient, type LegislatorForm } from "./potc.server";
 import { honorific } from "./legislator-page";
 
 export const ADDRESS_TTL = 6 * 3600;
@@ -47,19 +47,26 @@ export async function legislatorsFor(address: VerifiedAddress): Promise<Legislat
 
 /**
  * Office forms from Phantom; if the relay is down we still let people write (and queue).
+ * A failed lookup falls back to each office's last known form (office_forms in D1),
+ * so a send can still pick the topic an office requires. `failed` lists the offices
+ * we have no form for at all; `relayDown` means there is at least one.
  * Offices on the no-contact-form list are never "supported", whatever Phantom says,
  * so every send path (write, confirm, assistants) refuses them.
  */
-export async function formsFor(ids: string[]): Promise<{ forms: LegislatorForm[]; relayDown: boolean }> {
-  let forms: LegislatorForm[];
-  let relayDown = false;
-  try {
-    forms = await getForms({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids);
-  } catch {
-    forms = ids.map((id) => ({ bioguideId: id, supported: true, defunct: false, elements: [] }));
-    relayDown = true;
-  }
-  return { forms: forms.map(withNoForm), relayDown };
+export async function formsFor(ids: string[]): Promise<FormLookup> {
+  const { forms, failed, cached, retryable } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
+  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed, cached, retryable };
+}
+
+export interface FormLookup {
+  forms: LegislatorForm[];
+  relayDown: boolean;
+  /** Offices we have no form for at all. */
+  failed: string[];
+  /** Offices whose form is a kept copy, because the live lookup failed. */
+  cached: string[];
+  /** False when the lookup failed in a way waiting won't fix (relay not configured, 4xx). */
+  retryable: boolean;
 }
 
 function withNoForm(form: LegislatorForm): LegislatorForm {

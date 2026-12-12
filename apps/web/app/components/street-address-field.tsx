@@ -34,6 +34,21 @@ function looksAutofilled(input: HTMLInputElement, e: InputEvent | Event, before:
   return kind === "insertReplacementText" && before.trim() === "" && input.value.length > 12;
 }
 
+/**
+ * A pasted multi-line address as one line, joined with commas, or null to let the
+ * paste through untouched: one line, or a paste event without clipboard data (some
+ * browsers and extensions fire those).
+ */
+export function joinPastedLines(data: Pick<DataTransfer, "getData"> | null | undefined): string | null {
+  const text = data?.getData("text/plain") ?? "";
+  if (!/[\r\n]/.test(text)) return null;
+  return text
+    .split(/[\r\n]+/)
+    .map((l) => l.trim().replace(/,$/, ""))
+    .filter(Boolean)
+    .join(", ");
+}
+
 // What may follow a picked street and still be the same address: a unit ("Apt 4",
 // "#4", "Ste 300"), or the start of one while it's being typed ("A", "Ap").
 const DESIGNATORS = ["apt", "apartment", "unit", "ste", "suite", "fl", "floor", "rm", "room", "bldg", "building", "lot", "spc", "space", "trlr", "dept", "ph", "frnt", "rear", "lowr", "uppr"];
@@ -235,14 +250,9 @@ export function StreetAddressField({
   // A pasted multi-line address would lose its line breaks ("123 Main StApt 4"):
   // join the lines with commas instead.
   function onPaste(e: React.ClipboardEvent<HTMLInputElement>) {
-    const text = e.clipboardData.getData("text/plain");
-    if (!/[\r\n]/.test(text)) return;
+    const joined = joinPastedLines(e.clipboardData);
+    if (joined === null) return;
     e.preventDefault();
-    const joined = text
-      .split(/[\r\n]+/)
-      .map((l) => l.trim().replace(/,$/, ""))
-      .filter(Boolean)
-      .join(", ");
     // insertText keeps undo working and fires a normal input event.
     if (!document.execCommand("insertText", false, joined)) {
       const input = e.currentTarget;

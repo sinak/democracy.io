@@ -43,7 +43,14 @@ async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor
       if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
       return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
     });
-  return { recipients, forms: forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId)), dropped, lookup };
+  const kept = (id: string) => recipients.some((l) => l.bioguideId === id);
+  return {
+    recipients,
+    forms: forms.filter((f) => kept(f.bioguideId)),
+    dropped,
+    // Only the offices it goes to, so a dropped office's form (county options) can't shape the send.
+    lookup: { ...lookup, forms: forms.filter((f) => kept(f.bioguideId)), failed: lookup.failed.filter(kept), cached: lookup.cached.filter(kept) },
+  };
 }
 
 /** After a 409 (who can receive it changed), reload the review so it shows the new list. */

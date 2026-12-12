@@ -2,6 +2,7 @@
 // our own topic tracking. AI first; a keyword match is the fallback so sending
 // never depends on the AI being up.
 import { arr, chatJson, obj, str, type LlmConfig } from "./openrouter.server";
+import { RelayUnavailableError, topicOptions, type LegislatorForm } from "./potc.server";
 
 const TOPICS_SCHEMA = { name: "topics", schema: obj({ topics: arr(obj({ bioguideId: str, option: str })), policyArea: str }) };
 
@@ -105,4 +106,17 @@ export function topicFromForm(options: Array<{ label: string; value: string }>, 
     .filter((line) => !/^dear\b.*,$/i.test(line.trim()))
     .join("\n");
   return keywordPick(body, options);
+}
+
+/**
+ * Picks the topic for an office Phantom just said needs one. A form we couldn't read,
+ * or a kept copy with no topic options (the office may have added one since), throws a
+ * retryable error so the send waits in the queue instead of failing.
+ */
+export function topicAfterMissing(lookup: { forms: LegislatorForm[]; failed: string[]; cached: string[] }, bioguideId: string, text: string): string | undefined {
+  const form = lookup.forms.find((f) => f.bioguideId === bioguideId);
+  if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed");
+  const options = form.supported ? topicOptions(form) : [];
+  if (!options.length && lookup.cached.includes(bioguideId)) throw new RelayUnavailableError("Kept form has no topic options");
+  return topicFromForm(options, text);
 }

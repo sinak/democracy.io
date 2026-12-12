@@ -47,21 +47,24 @@ export async function legislatorsFor(address: VerifiedAddress): Promise<Legislat
 
 /**
  * Office forms from Phantom; if the relay is down we still let people write (and queue).
- * A failed lookup falls back to each office's last good form (office_forms in D1),
+ * A failed lookup falls back to each office's last known form (office_forms in D1),
  * so a send can still pick the topic an office requires. `failed` lists the offices
  * we have no form for at all; `relayDown` means there is at least one.
  * Offices on the no-contact-form list are never "supported", whatever Phantom says,
  * so every send path (write, confirm, assistants) refuses them.
  */
 export async function formsFor(ids: string[]): Promise<FormLookup> {
-  const { forms, failed } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
-  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed };
+  const { forms, failed, cached } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
+  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed, cached };
 }
 
 export interface FormLookup {
   forms: LegislatorForm[];
   relayDown: boolean;
+  /** Offices we have no form for at all. */
   failed: string[];
+  /** Offices whose form is a kept copy, because the live lookup failed. */
+  cached: string[];
 }
 
 function withNoForm(form: LegislatorForm): LegislatorForm {

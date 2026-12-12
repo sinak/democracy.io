@@ -7,18 +7,16 @@ import type { VerifiedAddress } from "./address.server";
 import { env } from "./config.server";
 import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "./campaigns.server";
 import { formsFor, greetingFor, recipientName, type FormLookup } from "./flow.server";
-import { countyChoice, RelayUnavailableError, topicOptions } from "./potc.server";
+import { countyChoice, topicOptions } from "./potc.server";
 import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
-import { chooseTopic, suggestTopics, topicFromForm } from "./topics.server";
+import { chooseTopic, suggestTopics, topicAfterMissing } from "./topics.server";
 
 /**
  * Reads an office's form again and picks its topic option for the message. Throws a
  * retryable error when the form can't be read now, so the send waits in the queue.
  */
 export async function pickTopicFromForm(bioguideId: string, text: string): Promise<string | undefined> {
-  const { forms, failed } = await formsFor([bioguideId]);
-  if (failed.length) throw new RelayUnavailableError("Form lookup failed");
-  return topicFromForm(topicOptions(forms[0]), text);
+  return topicAfterMissing(await formsFor([bioguideId]), bioguideId, text);
 }
 
 export async function loadCampaign(slug: string | null | undefined) {

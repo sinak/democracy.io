@@ -48,13 +48,11 @@ export interface LegislatorForm {
 
 export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImpl: typeof fetch = fetch): Promise<LegislatorForm[]> {
   const res = await relayPost(cfg, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
-  // A 4xx (bad signature, bad request) won't fix itself on a second try.
-  if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`, res.status >= 500);
-  const data = (await res.json().catch(() => null)) as Record<string, { defunct?: boolean; contact_url?: string; required_actions?: unknown[] }> | null;
-  // An error answer with a 200 status is a failed lookup, not "no office has a form".
-  if (!data || typeof data !== "object" || Array.isArray(data) || "error" in data || "message" in data) {
-    throw new RelayUnavailableError("Form lookup returned no forms");
-  }
+  // A 4xx (bad signature, bad request) won't fix itself on a second try; a timeout or rate limit may.
+  if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
+  const data = await res.json().catch(() => null);
+  // Anything but a map of bioguide ids to form entries is a failed lookup, never "no office has a form".
+  if (!validFormsAnswer(data)) throw new RelayUnavailableError("Form lookup returned no forms");
   return bioguideIds.map((id) => {
     const entry = data[id];
     return {
@@ -67,51 +65,72 @@ export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImp
   });
 }
 
+type FormEntry = { defunct?: boolean; contact_url?: string; required_actions?: unknown[] };
+
+const BIOGUIDE_ID = /^[A-Z]\d{6}$/;
+
+/** Every key a bioguide id, and every entry either defunct or carrying its list of form steps. */
+export function validFormsAnswer(data: unknown): data is Record<string, FormEntry> {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  return Object.entries(data).every(
+    ([k, v]) =>
+      BIOGUIDE_ID.test(k) &&
+      Boolean(v) &&
+      typeof v === "object" &&
+      ((v as FormEntry).defunct === true ||
+        (Array.isArray((v as FormEntry).required_actions) &&
+          (v as FormEntry).required_actions!.every((a) => Boolean(a) && typeof (a as { value?: unknown }).value === "string"))),
+  );
+}
+
+function validCachedForm(v: unknown, id: string): v is LegislatorForm {
+  const f = v as LegislatorForm | null;
+  return Boolean(f) && f!.bioguideId === id && typeof f!.supported === "boolean" && Array.isArray(f!.elements);
+}
+
 /** Keeps the last form Phantom gave for each office, for when a later lookup fails. */
 export interface FormCache {
   get(bioguideId: string): Promise<LegislatorForm | null>;
+  /** Also kept when Phantom says the office has no form, so an outage can't bring the office back. */
   put(form: LegislatorForm): Promise<void>;
-  /** Phantom says the office has no form now: forget the old one. */
-  drop(bioguideId: string): Promise<void>;
 }
 
 /**
- * getForms, tried twice. If both tries fail, each office's last good form is used
- * when we have one: without it a send can't pick the topic an office requires.
- * `failed` lists the offices we have no form for at all.
+ * getForms, tried twice. If both tries fail, each office's last known form is used
+ * when we have one (`cached` lists those): without it a send can't pick the topic an
+ * office requires. `failed` lists the offices we have no form for at all.
  */
 export async function getFormsResilient(
   cfg: RelayConfig,
   bioguideIds: string[],
   { cache, fetchImpl = fetch, log = console.warn }: { cache?: FormCache | null; fetchImpl?: typeof fetch; log?: (...a: unknown[]) => void } = {},
-): Promise<{ forms: LegislatorForm[]; failed: string[] }> {
+): Promise<{ forms: LegislatorForm[]; failed: string[]; cached: string[] }> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const forms = await getForms(cfg, bioguideIds, fetchImpl);
-      if (cache) {
-        await Promise.all(
-          forms.map((f) => (f.supported && f.elements.length ? cache.put(f) : cache.drop(f.bioguideId)).catch(() => undefined)),
-        );
-      }
-      return { forms, failed: [] };
+      if (cache) await Promise.all(forms.map((f) => cache.put(f).catch(() => undefined)));
+      return { forms, failed: [], cached: [] };
     } catch (err) {
       lastError = err;
-      // A relay that isn't configured won't start working on a second try.
       if (err instanceof RelayUnavailableError && !err.retryable) break;
     }
   }
   log("Form lookup failed", { ids: bioguideIds, error: (lastError as Error)?.message });
   const failed: string[] = [];
+  const cached: string[] = [];
   const forms = await Promise.all(
     bioguideIds.map(async (id) => {
-      const cached = cache ? await cache.get(id).catch(() => null) : null;
-      if (cached) return cached;
+      const kept = cache ? await cache.get(id).catch(() => null) : null;
+      if (kept) {
+        cached.push(id);
+        return kept;
+      }
       failed.push(id);
       return { bioguideId: id, supported: true, defunct: false, elements: [] } satisfies LegislatorForm;
     }),
   );
-  return { forms, failed };
+  return { forms, failed, cached };
 }
 
 /** A kept form older than this isn't trusted for a send. */
@@ -128,7 +147,9 @@ export function d1FormCache(db: D1Database, now = () => new Date()): FormCache {
         .prepare("SELECT form FROM office_forms WHERE bioguide_id = ? AND updated_at >= ?")
         .bind(id, ago(FORM_KEEP_DAYS * 86400_000))
         .first<{ form: string }>();
-      return row ? (JSON.parse(row.form) as LegislatorForm) : null;
+      if (!row) return null;
+      const form: unknown = JSON.parse(row.form);
+      return validCachedForm(form, id) ? form : null;
     },
     async put(form) {
       await db
@@ -139,9 +160,6 @@ export function d1FormCache(db: D1Database, now = () => new Date()): FormCache {
         )
         .bind(form.bioguideId, JSON.stringify(form), now().toISOString(), ago(FORM_TOUCH_HOURS * 3600_000))
         .run();
-    },
-    async drop(id) {
-      await db.prepare("DELETE FROM office_forms WHERE bioguide_id = ?").bind(id).run();
     },
   };
 }

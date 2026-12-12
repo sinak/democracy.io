@@ -47,45 +47,76 @@ export interface LegislatorForm {
 }
 
 export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImpl: typeof fetch = fetch): Promise<LegislatorForm[]> {
+  const { forms, bad } = await getFormsChecked(cfg, bioguideIds, fetchImpl);
+  if (bad.length) throw new RelayUnavailableError(`Form lookup returned a malformed form for ${bad.join(", ")}`);
+  return forms;
+}
+
+/** getForms, but an office whose entry is malformed is listed in `bad` instead of failing the others. */
+export async function getFormsChecked(
+  cfg: RelayConfig,
+  bioguideIds: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ forms: LegislatorForm[]; bad: string[] }> {
   const res = await relayPost(cfg, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
   // A 4xx (bad signature, bad request) won't fix itself on a second try; a timeout or rate limit may.
   if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
   const data = await res.json().catch(() => null);
-  // Anything but a map of bioguide ids to form entries is a failed lookup, never "no office has a form".
-  if (!validFormsAnswer(data)) throw new RelayUnavailableError("Form lookup returned no forms");
-  return bioguideIds.map((id) => {
-    const entry = data[id];
+  // Anything but a map of bioguide ids is a failed lookup, never "no office has a form".
+  if (!validFormsEnvelope(data)) throw new RelayUnavailableError("Form lookup returned no forms");
+  const bad = bioguideIds.filter((id) => id in data && !validFormEntry(data[id]));
+  const forms = bioguideIds.map((id) => {
+    const entry = data[id] as FormEntry | undefined;
     return {
       bioguideId: id,
       supported: Boolean(entry) && !entry?.defunct,
       defunct: entry?.defunct ?? false,
       contactUrl: entry?.contact_url,
-      elements: entry ? parseFormElements(entry) : [],
+      elements: entry && !bad.includes(id) ? parseFormElements(entry) : [],
     };
   });
+  return { forms, bad };
 }
 
 type FormEntry = { defunct?: boolean; contact_url?: string; required_actions?: unknown[] };
 
 const BIOGUIDE_ID = /^[A-Z]\d{6}$/;
 
-/** Every key a bioguide id, and every entry either defunct or carrying its list of form steps. */
-export function validFormsAnswer(data: unknown): data is Record<string, FormEntry> {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-  return Object.entries(data).every(
-    ([k, v]) =>
-      BIOGUIDE_ID.test(k) &&
-      Boolean(v) &&
-      typeof v === "object" &&
-      ((v as FormEntry).defunct === true ||
-        (Array.isArray((v as FormEntry).required_actions) &&
-          (v as FormEntry).required_actions!.every((a) => Boolean(a) && typeof (a as { value?: unknown }).value === "string"))),
+/** A map keyed by bioguide ids (an error body like {"status":"error"} isn't one). */
+export function validFormsEnvelope(data: unknown): data is Record<string, unknown> {
+  return Boolean(data) && typeof data === "object" && !Array.isArray(data) && Object.keys(data as object).every((k) => BIOGUIDE_ID.test(k));
+}
+
+/** Options are a list of strings or a map of labels to string values. */
+function validOptions(o: unknown): boolean {
+  if (o == null) return true;
+  if (Array.isArray(o)) return o.every((x) => typeof x === "string");
+  return typeof o === "object" && Object.values(o as object).every((x) => typeof x === "string");
+}
+
+/** Defunct, or carrying its form steps, each with a field name and well-formed options. */
+export function validFormEntry(v: unknown): boolean {
+  if (!v || typeof v !== "object") return false;
+  const e = v as FormEntry;
+  if (e.defunct === true) return true;
+  return (
+    Array.isArray(e.required_actions) &&
+    e.required_actions.every((a) => {
+      const x = a as { value?: unknown; options_hash?: unknown } | null;
+      return Boolean(x) && typeof x!.value === "string" && validOptions(x!.options_hash);
+    })
   );
 }
 
 function validCachedForm(v: unknown, id: string): v is LegislatorForm {
   const f = v as LegislatorForm | null;
-  return Boolean(f) && f!.bioguideId === id && typeof f!.supported === "boolean" && Array.isArray(f!.elements);
+  return (
+    Boolean(f) &&
+    f!.bioguideId === id &&
+    typeof f!.supported === "boolean" &&
+    Array.isArray(f!.elements) &&
+    f!.elements.every((e) => Boolean(e) && typeof e.value === "string" && validOptions(e.optionsHash))
+  );
 }
 
 /** Keeps the last form Phantom gave for each office, for when a later lookup fails. */
@@ -104,23 +135,31 @@ export async function getFormsResilient(
   cfg: RelayConfig,
   bioguideIds: string[],
   { cache, fetchImpl = fetch, log = console.warn }: { cache?: FormCache | null; fetchImpl?: typeof fetch; log?: (...a: unknown[]) => void } = {},
-): Promise<{ forms: LegislatorForm[]; failed: string[]; cached: string[] }> {
+): Promise<{ forms: LegislatorForm[]; failed: string[]; cached: string[]; retryable: boolean }> {
+  const live = new Map<string, LegislatorForm>();
+  let pending = bioguideIds;
   let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
     try {
-      const forms = await getForms(cfg, bioguideIds, fetchImpl);
-      if (cache) await Promise.all(forms.map((f) => cache.put(f).catch(() => undefined)));
-      return { forms, failed: [], cached: [] };
+      const { forms, bad } = await getFormsChecked(cfg, pending, fetchImpl);
+      const good = forms.filter((f) => !bad.includes(f.bioguideId));
+      for (const f of good) live.set(f.bioguideId, f);
+      if (cache) await Promise.all(good.map((f) => cache.put(f).catch(() => undefined)));
+      if (bad.length) lastError = new RelayUnavailableError(`Malformed form for ${bad.join(", ")}`);
+      pending = bad;
     } catch (err) {
       lastError = err;
       if (err instanceof RelayUnavailableError && !err.retryable) break;
     }
   }
-  log("Form lookup failed", { ids: bioguideIds, error: (lastError as Error)?.message });
+  if (!pending.length) return { forms: bioguideIds.map((id) => live.get(id)!), failed: [], cached: [], retryable: true };
+  log("Form lookup failed", { ids: pending, error: (lastError as Error)?.message });
   const failed: string[] = [];
   const cached: string[] = [];
   const forms = await Promise.all(
     bioguideIds.map(async (id) => {
+      const got = live.get(id);
+      if (got) return got;
       const kept = cache ? await cache.get(id).catch(() => null) : null;
       if (kept) {
         cached.push(id);
@@ -130,7 +169,9 @@ export async function getFormsResilient(
       return { bioguideId: id, supported: true, defunct: false, elements: [] } satisfies LegislatorForm;
     }),
   );
-  return { forms, failed, cached };
+  // A relay that isn't configured or refuses us (4xx) won't recover by waiting.
+  const retryable = !(lastError instanceof RelayUnavailableError && !lastError.retryable);
+  return { forms, failed, cached, retryable };
 }
 
 /** A kept form older than this isn't trusted for a send. */
@@ -200,8 +241,9 @@ export async function fillOutCaptcha(
 export function topicOptions(form: LegislatorForm): Array<{ label: string; value: string }> {
   const el = form.elements.find((e) => e.value === "$TOPIC");
   if (!el?.optionsHash) return [];
-  if (Array.isArray(el.optionsHash)) return el.optionsHash.map((o) => ({ label: o, value: o }));
-  return Object.entries(el.optionsHash).map(([label, value]) => ({ label, value }));
+  // A blank value is a "Please select" placeholder, never a topic.
+  const all = Array.isArray(el.optionsHash) ? el.optionsHash.map((o) => ({ label: o, value: o })) : Object.entries(el.optionsHash).map(([label, value]) => ({ label, value }));
+  return all.filter((o) => typeof o.value === "string" && o.value.trim() !== "");
 }
 
 function officePrefixes(form: LegislatorForm): string[] | null {

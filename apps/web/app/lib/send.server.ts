@@ -276,20 +276,34 @@ export async function processQueuedDelivery(
   // A topic an earlier attempt picked is on the row (the queue message itself can't change).
   const f = job.potc.fields;
   const potc = !f.$TOPIC && current?.topic ? { ...job.potc, fields: { ...f, $TOPIC: current.topic } } : job.potc;
-  try {
-    result = await fillOutForm(deps.relay, potc, deps.fetchImpl);
-    // Nothing was sent (Phantom checks required fields first); pick the topic and try again.
-    // A form we can't read right now throws a retryable error: the queue tries again later.
-    if (result.status === "error" && !potc.fields.$TOPIC && deps.topicFor && missingTopic(result.error)) {
-      topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`);
-      if (topic) {
-        await deps.db.prepare("UPDATE message_submissions SET topic = ? WHERE id = ?").bind(topic, job.submissionId).run();
-        result = await fillOutForm(deps.relay, { ...potc, fields: { ...potc.fields, $TOPIC: topic } }, deps.fetchImpl);
-      }
+  const fill = async (msg: POTCMessage): Promise<DeliveryResult | "retry"> => {
+    try {
+      return await fillOutForm(deps.relay, msg, deps.fetchImpl);
+    } catch (err) {
+      if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
+      return { status: "error", error: (err as Error).message };
     }
-  } catch (err) {
-    if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
-    result = { status: "error", error: (err as Error).message };
+  };
+  const first = await fill(potc);
+  if (first === "retry") return "retry";
+  result = first;
+  // Nothing was sent (Phantom checks required fields first); pick the topic and try again.
+  if (result.status === "error" && !potc.fields.$TOPIC && deps.topicFor && missingTopic(result.error)) {
+    try {
+      topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`);
+    } catch (err) {
+      // Anything but an unreadable form (a D1 hiccup, say) goes to the Worker's own retry.
+      if (!(err instanceof RelayUnavailableError)) throw err;
+      // The form can't be read right now: the queue tries again later.
+      if (err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
+    }
+    if (topic) {
+      // Outside any catch: if this write fails, the Worker retries the whole job, and nothing has been sent yet.
+      await deps.db.prepare("UPDATE message_submissions SET topic = ? WHERE id = ?").bind(topic, job.submissionId).run();
+      const second = await fill({ ...potc, fields: { ...potc.fields, $TOPIC: topic } });
+      if (second === "retry") return "retry";
+      result = second;
+    }
   }
   // Nobody is there to solve a CAPTCHA in the background; record it so the
   // sender can be told to use the office's own form.

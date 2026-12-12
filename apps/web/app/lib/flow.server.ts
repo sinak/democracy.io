@@ -54,8 +54,8 @@ export async function legislatorsFor(address: VerifiedAddress): Promise<Legislat
  * so every send path (write, confirm, assistants) refuses them.
  */
 export async function formsFor(ids: string[]): Promise<FormLookup> {
-  const { forms, failed, cached } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
-  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed, cached };
+  const { forms, failed, cached, retryable } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
+  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed, cached, retryable };
 }
 
 export interface FormLookup {
@@ -65,6 +65,8 @@ export interface FormLookup {
   failed: string[];
   /** Offices whose form is a kept copy, because the live lookup failed. */
   cached: string[];
+  /** False when the lookup failed in a way waiting won't fix (relay not configured, 4xx). */
+  retryable: boolean;
 }
 
 function withNoForm(form: LegislatorForm): LegislatorForm {

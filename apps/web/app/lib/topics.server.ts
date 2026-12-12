@@ -113,10 +113,16 @@ export function topicFromForm(options: Array<{ label: string; value: string }>, 
  * or a kept copy with no topic options (the office may have added one since), throws a
  * retryable error so the send waits in the queue instead of failing.
  */
-export function topicAfterMissing(lookup: { forms: LegislatorForm[]; failed: string[]; cached: string[] }, bioguideId: string, text: string): string | undefined {
+export function topicAfterMissing(
+  lookup: { forms: LegislatorForm[]; failed: string[]; cached: string[]; retryable?: boolean },
+  bioguideId: string,
+  text: string,
+): string | undefined {
   const form = lookup.forms.find((f) => f.bioguideId === bioguideId);
-  if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed");
-  const options = form.supported ? topicOptions(form) : [];
+  if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed", lookup.retryable !== false);
+  // An office with no form now: nothing to pick, and nothing to wait for.
+  if (!form.supported) return undefined;
+  const options = topicOptions(form);
   if (!options.length && lookup.cached.includes(bioguideId)) throw new RelayUnavailableError("Kept form has no topic options");
   return topicFromForm(options, text);
 }

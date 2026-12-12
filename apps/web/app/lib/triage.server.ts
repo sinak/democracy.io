@@ -226,7 +226,9 @@ export const MAX_NEW_ERROR_ISSUES = 5;
 
 /**
  * Files new error groups (at most a few per run), comments when a filed error
- * keeps growing, and reopens an issue when its error comes back after it was closed.
+ * keeps growing, and reopens an issue when its error comes back after it was closed
+ * as fixed. One closed as not planned (not ours: extensions, other sites framing us,
+ * dropped connections) stays closed and only gets the "still happening" comment.
  */
 export async function fileErrors(db: D1Database, gh: TriageTarget, { limit = 15 }: { limit?: number } = {}) {
   if (!(await canFile(gh))) return { filed: 0, updated: 0 };
@@ -289,14 +291,16 @@ export async function fileErrors(db: D1Database, gh: TriageTarget, { limit = 15 
   ).results;
   for (const e of active) {
     const issue = await getIssue(gh, e.github_issue!);
-    const cameBack = issue.state === "closed" && issue.closed_at !== null && e.last_seen > issue.closed_at;
+    const declined = issue.state === "closed" && (issue.state_reason === "not_planned" || issue.state_reason === "duplicate");
+    const cameBack = !declined && issue.state === "closed" && issue.closed_at !== null && e.last_seen > issue.closed_at;
     const grew = e.count >= e.filed_count * 2 && e.count - e.filed_count >= 5;
     if (cameBack) {
       await commentOnIssue(gh, e.github_issue!, `This error happened again after the issue was closed (${e.count - e.filed_count} more time(s), last ${e.last_seen}). Reopening.`);
       await setIssueState(gh, e.github_issue!, "open", "reopened");
       updated++;
-    } else if (grew && issue.state === "open") {
-      await commentOnIssue(gh, e.github_issue!, `Still happening: ${e.count} times in total (${e.count - e.filed_count} since the last update), last ${e.last_seen}.`);
+    } else if (grew && (issue.state === "open" || declined)) {
+      const note = declined ? " Closed as not planned, so it stays closed: reopen it if this now looks like ours." : "";
+      await commentOnIssue(gh, e.github_issue!, `Still happening: ${e.count} times in total (${e.count - e.filed_count} since the last update), last ${e.last_seen}.${note}`);
       updated++;
     }
     await db

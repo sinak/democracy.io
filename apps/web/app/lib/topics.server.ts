@@ -78,3 +78,19 @@ export async function suggestTopics(
     return fallback();
   }
 }
+
+/** Longest topic value we pass on from the write page without checking it against the form. */
+const MAX_TOPIC_VALUE = 120;
+
+/**
+ * The topic option to send an office: the person's pick if the form has it, else the
+ * suggestion. When we couldn't read the form just now but the write page could, the
+ * person's pick is trusted as is (Phantom checks it against the form anyway).
+ */
+export function chooseTopic(o: { chosen?: string; options: Array<{ value: string }>; suggested?: string; formUnread: boolean }): string | undefined {
+  const chosen = o.chosen?.trim();
+  if (chosen && o.options.some((x) => x.value === chosen)) return chosen;
+  if (o.suggested) return o.suggested;
+  if (o.formUnread && chosen && chosen.length <= MAX_TOPIC_VALUE) return chosen;
+  return undefined;
+}

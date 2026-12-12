@@ -9,7 +9,13 @@ import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from ".
 import { formsFor, greetingFor, recipientName } from "./flow.server";
 import { countyChoice, topicOptions } from "./potc.server";
 import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
-import { suggestTopics } from "./topics.server";
+import { chooseTopic, keywordPick, suggestTopics } from "./topics.server";
+
+/** Reads an office's form again and picks its topic option for the message by keywords. */
+export async function pickTopicFromForm(bioguideId: string, text: string): Promise<string | undefined> {
+  const { forms } = await formsFor([bioguideId]);
+  return keywordPick(text, topicOptions(forms[0]));
+}
 
 export async function loadCampaign(slug: string | null | undefined) {
   if (!slug) return null;
@@ -46,7 +52,7 @@ export interface DeliverInput {
 }
 
 export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
-  const { forms } = await formsFor(i.picked.map((l) => l.bioguideId));
+  const { forms, failed } = await formsFor(i.picked.map((l) => l.bioguideId));
   const areas = (await env.DB.prepare("SELECT id, name FROM issues WHERE kind = 'policy_area'").all<{ id: string; name: string }>()).results;
   const campaignArea = i.joined?.campaign.issue_id ? areas.find((a) => a.id === i.joined!.campaign.issue_id)?.name : undefined;
   const suggestion = await suggestTopics(
@@ -76,9 +82,12 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       subject: i.subject,
       message: i.message,
       recipients: i.picked.map((l) => {
-        const chosen = i.chosenTopics?.[l.bioguideId];
-        const opts = topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!);
-        const topic = chosen && opts.some((o) => o.value === chosen) ? chosen : suggestion.perOffice[l.bioguideId];
+        const topic = chooseTopic({
+          chosen: i.chosenTopics?.[l.bioguideId],
+          options: topicOptions(forms.find((f) => f.bioguideId === l.bioguideId)!),
+          suggested: suggestion.perOffice[l.bioguideId],
+          formUnread: failed.includes(l.bioguideId),
+        });
         return { bioguideId: l.bioguideId, recipientName: recipientName(l), greeting: greetingFor(l), topic };
       }),
       campaign: campaignRef,
@@ -93,6 +102,9 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       db: env.DB,
       relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
       queue: env.DELIVERY_QUEUE as never,
+      // Phantom said the office needs a topic we didn't send (its form couldn't be read
+      // when we picked topics): read it again and pick one from the message.
+      topicFor: pickTopicFromForm,
       defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
     },
   );

@@ -1,0 +1,187 @@
+// Sends that reached an office with no topic (Murray, Jayapal, Baldwin, Fitzgerald on
+// 2026-12-11/12): the form lookup failed at send time, so no topic was picked, and
+// Phantom answered "Missing parameters ($TOPIC)".
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getFormsResilient, RelayUnavailableError, type FormCache, type LegislatorForm } from "../app/lib/potc.server";
+import { missingTopic, processQueuedDelivery, sendMessages, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
+import { chooseTopic } from "../app/lib/topics.server";
+import { freshDb } from "./helpers/d1";
+
+const SECRET = "x".repeat(40);
+const relay = { url: "http://relay.test", secret: SECRET };
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+
+let db: D1Database;
+let dispose: () => Promise<void>;
+beforeAll(async () => ({ db, dispose } = await freshDb()));
+afterAll(() => dispose());
+
+const murrayEntry = {
+  required_actions: [
+    { value: "$NAME_FIRST", maxlength: null },
+    { value: "$TOPIC", maxlength: null, options_hash: ["Health care", "Immigration", "Other"] },
+  ],
+};
+
+function memoryCache(seed: Record<string, LegislatorForm> = {}): FormCache & { store: Record<string, LegislatorForm> } {
+  const store = { ...seed };
+  return { store, get: async (id) => store[id] ?? null, put: async (id, f) => void (store[id] = f) };
+}
+
+describe("missingTopic", () => {
+  it("recognizes Phantom's missing-topic answers only", () => {
+    expect(missingTopic("Missing parameters ($TOPIC). See /senate/SWA03/fields for required parameters.")).toBe(true);
+    expect(missingTopic("Missing parameters ($PHONE, $TOPIC). See /cwc/HWA07/fields for required parameters.")).toBe(true);
+    expect(missingTopic("Missing parameters ($PHONE). See /cwc/HWA07/fields for required parameters.")).toBe(false);
+    expect(missingTopic("An error has occurred while filling out the remote form.")).toBe(false);
+    expect(missingTopic(undefined)).toBe(false);
+  });
+});
+
+describe("getFormsResilient", () => {
+  it("tries the lookup a second time before giving up", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => (++calls === 1 ? new Response("", { status: 502 }) : json({ M001111: murrayEntry }))) as unknown as typeof fetch;
+    const cache = memoryCache();
+    const out = await getFormsResilient(relay, ["M001111"], { cache, fetchImpl, log: () => {} });
+    expect(calls).toBe(2);
+    expect(out.failed).toEqual([]);
+    expect(out.forms[0].elements.map((e) => e.value)).toContain("$TOPIC");
+    // A good lookup is kept for next time.
+    expect(cache.store.M001111.elements).toHaveLength(2);
+  });
+
+  it("falls back to each office's last good form, and lists the offices it has none for", async () => {
+    const fetchImpl = (async () => {
+      throw new TypeError("network down");
+    }) as unknown as typeof fetch;
+    const cached: LegislatorForm = { bioguideId: "M001111", supported: true, defunct: false, elements: [{ value: "$TOPIC", maxLength: null, optionsHash: ["Health care"] }] };
+    const logs: unknown[] = [];
+    const out = await getFormsResilient(relay, ["M001111", "J000298"], { cache: memoryCache({ M001111: cached }), fetchImpl, log: (...a) => logs.push(a) });
+    expect(out.forms[0]).toEqual(cached);
+    expect(out.forms[1]).toEqual({ bioguideId: "J000298", supported: true, defunct: false, elements: [] });
+    expect(out.failed).toEqual(["J000298"]);
+    expect(logs).toHaveLength(1);
+  });
+
+  it("doesn't retry when the relay isn't configured", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return json({});
+    }) as unknown as typeof fetch;
+    const out = await getFormsResilient({}, ["M001111"], { fetchImpl, log: () => {} });
+    expect(calls).toBe(0);
+    expect(out.failed).toEqual(["M001111"]);
+    expect(new RelayUnavailableError("x", false).retryable).toBe(false);
+  });
+});
+
+const base: SendRequest = {
+  address: {
+    address: "1 Main St, Seattle WA 98101",
+    district: "7",
+    state: "WA",
+    county: "King",
+    components: { primaryNumber: "1", streetName: "Main", streetSuffix: "St", cityName: "Seattle", stateAbbreviation: "WA", zipcode: "98101" },
+  },
+  sender: { namePrefix: "Ms.", firstName: "Jo", lastName: "Rivera", email: "jo@example.com" },
+  subject: "Protect immigration courts",
+  message: "Please fund immigration courts so cases move faster.",
+  recipients: [
+    { bioguideId: "M001111", recipientName: "Sen. Patty Murray", greeting: "Dear Senator Murray," },
+    { bioguideId: "J000293", recipientName: "Sen. Ron Johnson", greeting: "Dear Senator Johnson," },
+    { bioguideId: "W000802", recipientName: "Sen. Sheldon Whitehouse", greeting: "Dear Senator Whitehouse,", topic: "Health" },
+  ],
+  endpoint: "/write",
+};
+
+// Murray's form needs a topic; Johnson's doesn't; Whitehouse rejects for another reason.
+function phantom(seen: any[]) {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    seen.push(body);
+    if (body.bio_id === "M001111")
+      return body.fields.$TOPIC ? json({ status: "success" }) : json({ status: "error", message: "Missing parameters ($TOPIC). See /senate/SWA03/fields for required parameters." });
+    if (body.bio_id === "W000802") return json({ status: "error", message: "Missing parameters ($TOPIC). See /senate/SRI02/fields for required parameters." });
+    return json({ status: "success" });
+  }) as typeof fetch;
+}
+
+describe("a send that reaches an office without the topic it needs", () => {
+  it("reads the office's form again, picks a topic and tries once more", async () => {
+    const seen: any[] = [];
+    const asked: Array<[string, string]> = [];
+    const out = await sendMessages(base, {
+      db,
+      relay,
+      defaultCampaignTag: "democracy.io",
+      fetchImpl: phantom(seen),
+      topicFor: async (id, text) => {
+        asked.push([id, text]);
+        return "Immigration";
+      },
+    });
+    expect(out.map((o) => [o.bioguideId, o.status])).toEqual([
+      ["M001111", "success"],
+      ["J000293", "success"],
+      // We did send a topic here, so the answer stands: no second try.
+      ["W000802", "error"],
+    ]);
+    expect(asked).toEqual([["M001111", "Protect immigration courts\n\nPlease fund immigration courts so cases move faster."]]);
+    const murray = seen.filter((b) => b.bio_id === "M001111");
+    expect(murray).toHaveLength(2);
+    expect(murray[1].fields.$TOPIC).toBe("Immigration");
+    // Same message both times, under one campaign tag.
+    expect(murray[1].campaign_tag).toBe(murray[0].campaign_tag);
+    expect(seen.filter((b) => b.bio_id === "W000802")).toHaveLength(1);
+    const row = await db
+      .prepare("SELECT topic, delivery_status, delivery_error FROM message_submissions WHERE id = ?")
+      .bind(out[0].submissionId)
+      .first();
+    expect(row).toEqual({ topic: "Immigration", delivery_status: "success", delivery_error: null });
+  });
+
+  it("keeps Phantom's answer when no topic can be found", async () => {
+    const seen: any[] = [];
+    const out = await sendMessages(
+      { ...base, recipients: [base.recipients[0]] },
+      { db, relay, defaultCampaignTag: "democracy.io", fetchImpl: phantom(seen), topicFor: async () => undefined },
+    );
+    expect(out[0].status).toBe("error");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("does the same for a delivery that waited in the queue", async () => {
+    const job: QueuedDelivery = {
+      kind: "deliver",
+      submissionId: crypto.randomUUID(),
+      potc: { bio_id: "M001111", fields: { $SUBJECT: "Courts", $MESSAGE: "Dear Senator Murray,\n\nImmigration courts." }, campaign_tag: "t" },
+    };
+    await db
+      .prepare("INSERT INTO message_submissions (id, batch_id, endpoint, bioguide_id, subject, message_body, subject_length, message_length, delivery_status) VALUES (?, 'b', 'e', 'M001111', 's', 'm', 1, 1, 'queued')")
+      .bind(job.submissionId)
+      .run();
+    const seen: any[] = [];
+    const r = await processQueuedDelivery({ db, relay, fetchImpl: phantom(seen), topicFor: async () => "Immigration" }, job, 1);
+    expect(r).toBe("done");
+    expect(seen.map((b) => b.fields.$TOPIC)).toEqual([undefined, "Immigration"]);
+    const row = await db.prepare("SELECT topic, delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first();
+    expect(row).toEqual({ topic: "Immigration", delivery_status: "success" });
+  });
+});
+
+describe("chooseTopic", () => {
+  const options = [{ value: "HEALTH" }, { value: "IMM" }];
+  it("prefers the person's pick, then the suggestion", () => {
+    expect(chooseTopic({ chosen: "IMM", options, suggested: "HEALTH", formUnread: false })).toBe("IMM");
+    expect(chooseTopic({ chosen: "", options, suggested: "HEALTH", formUnread: false })).toBe("HEALTH");
+    expect(chooseTopic({ chosen: "NOPE", options, suggested: "HEALTH", formUnread: false })).toBe("HEALTH");
+  });
+  it("uses the person's pick from the write page when the office's form couldn't be read", () => {
+    expect(chooseTopic({ chosen: "IMM", options: [], formUnread: true })).toBe("IMM");
+    expect(chooseTopic({ chosen: "IMM", options: [], formUnread: false })).toBeUndefined();
+    expect(chooseTopic({ chosen: "x".repeat(121), options: [], formUnread: true })).toBeUndefined();
+    expect(chooseTopic({ options: [], formUnread: true })).toBeUndefined();
+  });
+});

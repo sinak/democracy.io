@@ -59,6 +59,19 @@ export interface SendDeps {
   queue?: { send(body: QueuedDelivery, opts?: { delaySeconds?: number }): Promise<void> };
   defaultCampaignTag: string;
   fetchImpl?: typeof fetch;
+  /**
+   * Picks a topic for an office whose form turned out to need one we didn't send
+   * (Phantom answers "Missing parameters ($TOPIC)"). One more try is made with it.
+   */
+  topicFor?: TopicPicker;
+}
+
+/** Picks an office's topic option for a message, from a fresh look at its form. */
+export type TopicPicker = (bioguideId: string, text: string) => Promise<string | undefined>;
+
+/** Phantom's answer when a required field wasn't sent, e.g. "Missing parameters ($TOPIC). See /senate/SWA03/fields ...". */
+export function missingTopic(error: string | undefined): boolean {
+  return Boolean(error && /^Missing parameters \([^)]*\$TOPIC\b/.test(error));
 }
 
 export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sender"> & { recipients: unknown[] }): string[] {
@@ -87,28 +100,40 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
   await Promise.all(
     req.recipients.map(async (r) => {
       const body = `${r.greeting}\n\n${req.message.trim()}`;
-      const potc = makePOTCMessage(
-        {
-          bioguideId: r.bioguideId,
-          topic: r.topic,
-          subject: req.subject.trim(),
-          message: body,
-          sender: req.sender,
-          canonicalAddress: req.address,
-        },
-        req.campaign ?? null,
-        `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`,
-      );
+      const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
+      let topic = r.topic;
+      const build = () =>
+        makePOTCMessage(
+          {
+            bioguideId: r.bioguideId,
+            topic,
+            subject: req.subject.trim(),
+            message: body,
+            sender: req.sender,
+            canonicalAddress: req.address,
+          },
+          req.campaign ?? null,
+          campaignTag,
+        );
+      let potc = build();
       const submissionId = crypto.randomUUID();
-      let result: DeliveryResult | { status: "queued" };
-      try {
-        result = await fillOutForm(deps.relay, potc, deps.fetchImpl);
-      } catch (err) {
-        if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
-          await deps.queue.send({ kind: "deliver", submissionId, potc }, { delaySeconds: 60 });
-          result = { status: "queued" };
-        } else {
-          result = { status: "error", error: (err as Error).message };
+      const attempt = async (): Promise<DeliveryResult | { status: "queued" }> => {
+        try {
+          return await fillOutForm(deps.relay, potc, deps.fetchImpl);
+        } catch (err) {
+          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
+            await deps.queue.send({ kind: "deliver", submissionId, potc }, { delaySeconds: 60 });
+            return { status: "queued" };
+          }
+          return { status: "error", error: (err as Error).message };
+        }
+      };
+      let result = await attempt();
+      if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
+        topic = await deps.topicFor(r.bioguideId, `${req.subject}\n\n${req.message}`).catch(() => undefined);
+        if (topic) {
+          potc = build();
+          result = await attempt();
         }
       }
       await deps.db
@@ -127,7 +152,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           req.requestIpHash ?? null,
           r.bioguideId,
           r.recipientName,
-          r.topic ?? null,
+          topic ?? null,
           req.subject.trim(),
           body,
           req.subject.trim().length,
@@ -216,7 +241,7 @@ export const MAX_QUEUE_ATTEMPTS = 8;
 
 /** Queue consumer step for one delivery. Returns "retry" to ask the queue to try again later. */
 export async function processQueuedDelivery(
-  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl">,
+  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl" | "topicFor">,
   job: QueuedDelivery,
   attempt: number,
 ): Promise<"done" | "retry"> {
@@ -237,6 +262,14 @@ export async function processQueuedDelivery(
   let result: DeliveryResult;
   try {
     result = await fillOutForm(deps.relay, job.potc, deps.fetchImpl);
+    const f = job.potc.fields;
+    if (result.status === "error" && !f.$TOPIC && deps.topicFor && missingTopic(result.error)) {
+      const topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`).catch(() => undefined);
+      if (topic) {
+        result = await fillOutForm(deps.relay, { ...job.potc, fields: { ...f, $TOPIC: topic } }, deps.fetchImpl);
+        await deps.db.prepare("UPDATE message_submissions SET topic = ? WHERE id = ?").bind(topic, job.submissionId).run();
+      }
+    }
   } catch (err) {
     if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
     result = { status: "error", error: (err as Error).message };

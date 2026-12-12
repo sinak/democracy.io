@@ -59,6 +59,47 @@ export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImp
   });
 }
 
+/** Keeps the last form Phantom gave for each office, for when a later lookup fails. */
+export interface FormCache {
+  get(bioguideId: string): Promise<LegislatorForm | null>;
+  put(bioguideId: string, form: LegislatorForm): Promise<void>;
+}
+
+/**
+ * getForms, tried twice. If both tries fail, each office's last good form is used
+ * when we have one: without it a send can't pick the topic an office requires.
+ * `failed` lists the offices we have no form for at all.
+ */
+export async function getFormsResilient(
+  cfg: RelayConfig,
+  bioguideIds: string[],
+  { cache, fetchImpl = fetch, log = console.warn }: { cache?: FormCache | null; fetchImpl?: typeof fetch; log?: (...a: unknown[]) => void } = {},
+): Promise<{ forms: LegislatorForm[]; failed: string[] }> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const forms = await getForms(cfg, bioguideIds, fetchImpl);
+      if (cache) await Promise.all(forms.filter((f) => f.elements.length).map((f) => cache.put(f.bioguideId, f).catch(() => undefined)));
+      return { forms, failed: [] };
+    } catch (err) {
+      lastError = err;
+      // A relay that isn't configured won't start working on a second try.
+      if (err instanceof RelayUnavailableError && !err.retryable) break;
+    }
+  }
+  log("Form lookup failed", { ids: bioguideIds, error: (lastError as Error)?.message });
+  const failed: string[] = [];
+  const forms = await Promise.all(
+    bioguideIds.map(async (id) => {
+      const cached = cache ? await cache.get(id).catch(() => null) : null;
+      if (cached) return cached;
+      failed.push(id);
+      return { bioguideId: id, supported: true, defunct: false, elements: [] } satisfies LegislatorForm;
+    }),
+  );
+  return { forms, failed };
+}
+
 export interface DeliveryResult {
   status: "success" | "captcha_needed" | "error";
   captchaUrl?: string;

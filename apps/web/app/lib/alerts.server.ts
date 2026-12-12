@@ -132,7 +132,7 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
         env,
         "delivery",
         "Democracy.io: messages to Congress are failing",
-        [problem, `Failing offices: ${site.replace(/\/$/, "")}/admin/feedback`, "Relay check: https://relay.democracy.io/health"].join("\n\n"),
+        [problem, `Which offices and why: ${site.replace(/\/$/, "")}/admin/sends?range=24h&tests=1`, "Relay check: https://relay.democracy.io/health"].join("\n\n"),
         ALERT_RULES.repeatHours,
       );
     }

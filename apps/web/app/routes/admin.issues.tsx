@@ -1,12 +1,13 @@
 import { data, Form, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.issues";
+import { AdminNav } from "~/components/admin-nav";
 import { Page, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { activeIssues, approveIssue, isAdmin, mergeIssue, rejectIssue, suggestedIssues } from "~/lib/issues.server";
 
 export function meta() {
-  return [{ title: "Suggested issues · Democracy.io admin" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Suggested topics · Democracy.io admin" }, { name: "robots", content: "noindex" }];
 }
 
 async function requireAdmin(request: Request) {
@@ -57,7 +58,10 @@ export default function AdminIssues({ loaderData, actionData }: Route.ComponentP
   return (
     <Page>
       <main className="mx-auto max-w-[1180px] px-6 pt-10 pb-20">
-        <h1 className="font-display text-3xl font-bold">Suggested issues</h1>
+        <div className="mb-4">
+          <AdminNav />
+        </div>
+        <h1 className="font-display text-3xl font-bold">Suggested topics</h1>
         <p className="mt-2 max-w-2xl text-body">
           The AI names specific issues from recent messages. Approve one to give it a public topic page, merge duplicates
           into an approved issue, or reject it. Until then its messages count toward the policy area.

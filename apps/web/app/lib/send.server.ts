@@ -142,6 +142,8 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         } catch (err) {
           // The office's form can't be read right now: let the queue pick the topic later.
           if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = await enqueue();
+          // Otherwise record why we couldn't pick one, so triage doesn't blame the office's form.
+          else if (err instanceof RelayUnavailableError) result = { status: "error", error: err.message.startsWith("Form lookup") ? err.message : `Form lookup failed: ${err.message}` };
         }
         if (topic) {
           potc = build();
@@ -296,6 +298,8 @@ export async function processQueuedDelivery(
       if (!(err instanceof RelayUnavailableError)) throw err;
       // The form can't be read right now: the queue tries again later.
       if (err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
+      // Out of tries: record the lookup failure, not Phantom's "missing topic", which would blame the office's form.
+      result = { status: "error", error: err.message.startsWith("Form lookup") ? err.message : `Form lookup failed: ${err.message}` };
     }
     if (topic) {
       // Outside any catch: if this write fails, the Worker retries the whole job, and nothing has been sent yet.

@@ -72,7 +72,8 @@ export async function getFormsChecked(
       supported: Boolean(entry) && !entry?.defunct,
       defunct: entry?.defunct ?? false,
       contactUrl: entry?.contact_url,
-      elements: entry && !bad.includes(id) ? parseFormElements(entry) : [],
+      // A defunct office has no form to fill, whatever else its entry holds.
+      elements: entry && !entry.defunct && !bad.includes(id) ? parseFormElements(entry) : [],
     };
   });
   return { forms, bad };
@@ -98,12 +99,18 @@ function validOptions(o: unknown): boolean {
 export function validFormEntry(v: unknown): boolean {
   if (!v || typeof v !== "object") return false;
   const e = v as FormEntry;
+  if (e.defunct !== undefined && typeof e.defunct !== "boolean") return false;
   if (e.defunct === true) return true;
   return (
     Array.isArray(e.required_actions) &&
     e.required_actions.every((a) => {
-      const x = a as { value?: unknown; options_hash?: unknown } | null;
-      return Boolean(x) && typeof x!.value === "string" && validOptions(x!.options_hash);
+      const x = a as { value?: unknown; options_hash?: unknown; maxlength?: unknown } | null;
+      return (
+        Boolean(x) &&
+        typeof x!.value === "string" &&
+        validOptions(x!.options_hash) &&
+        (x!.maxlength == null || (typeof x!.maxlength === "number" && x!.maxlength > 0))
+      );
     })
   );
 }
@@ -115,7 +122,7 @@ function validCachedForm(v: unknown, id: string): v is LegislatorForm {
     f!.bioguideId === id &&
     typeof f!.supported === "boolean" &&
     Array.isArray(f!.elements) &&
-    f!.elements.every((e) => Boolean(e) && typeof e.value === "string" && validOptions(e.optionsHash))
+    f!.elements.every((e) => Boolean(e) && typeof e.value === "string" && validOptions(e.optionsHash) && (e.maxLength == null || typeof e.maxLength === "number"))
   );
 }
 

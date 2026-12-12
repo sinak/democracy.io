@@ -122,6 +122,18 @@ describe("getFormsResilient", () => {
     expect(validFormsEnvelope({})).toBe(true);
     expect(validFormEntry(murrayEntry)).toBe(true);
     expect(validFormEntry({ defunct: true })).toBe(true);
+    expect(validFormEntry({ defunct: "false", required_actions: [] })).toBe(false);
+    expect(validFormEntry({ required_actions: [{ value: "$MESSAGE", maxlength: "500" }] })).toBe(false);
+    // A defunct office's other fields don't matter, and never break the lookup.
+    expect(validFormEntry({ defunct: true, required_actions: [null] })).toBe(true);
+  });
+
+  it("reads a defunct office with junk steps as no form, without losing the others", async () => {
+    const fetchImpl = (async () => json({ X000001: { defunct: true, required_actions: [null] }, M001111: murrayEntry })) as unknown as typeof fetch;
+    const out = await getFormsResilient(relay, ["X000001", "M001111"], { fetchImpl, log: () => {} });
+    expect(out.failed).toEqual([]);
+    expect(out.forms[0]).toMatchObject({ supported: false, elements: [] });
+    expect(out.forms[1].elements).toHaveLength(2);
   });
 
   it("keeps the good offices when one office's entry is malformed", async () => {
@@ -380,6 +392,26 @@ describe("a send that reaches an office without the topic it needs", () => {
     expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first()).toEqual({ delivery_status: "queued" });
   });
 
+  it("records a lookup failure, not the office's form, when the queue runs out of tries", async () => {
+    const job: QueuedDelivery = {
+      kind: "deliver",
+      submissionId: crypto.randomUUID(),
+      potc: { bio_id: "M001111", fields: { $SUBJECT: "Courts", $MESSAGE: "Immigration courts." }, campaign_tag: "t" },
+    };
+    await db
+      .prepare("INSERT INTO message_submissions (id, batch_id, endpoint, bioguide_id, subject, message_body, subject_length, message_length, delivery_status) VALUES (?, 'b', 'e', 'M001111', 's', 'm', 1, 1, 'queued')")
+      .bind(job.submissionId)
+      .run();
+    const down = async () => {
+      throw new RelayUnavailableError("Form lookup failed");
+    };
+    expect(await processQueuedDelivery({ db, relay, fetchImpl: phantom([]), topicFor: down }, job, 8)).toBe("done");
+    expect(await db.prepare("SELECT delivery_status, delivery_error FROM message_submissions WHERE id = ?").bind(job.submissionId).first()).toEqual({
+      delivery_status: "error",
+      delivery_error: "Form lookup failed",
+    });
+  });
+
   it("does the same for a delivery that waited in the queue", async () => {
     const job: QueuedDelivery = {
       kind: "deliver",
@@ -437,9 +469,13 @@ describe("topicAfterMissing", () => {
     expect(retryable(() => topicAfterMissing({ forms: [{ ...form, elements: [] }], failed: ["J000298"], cached: [] }, "J000298", "x"))).toBe(true);
     expect(retryable(() => topicAfterMissing({ forms: [noTopic], failed: [], cached: ["J000298"] }, "J000298", "x"))).toBe(true);
     expect(topicAfterMissing({ forms: [form], failed: [], cached: ["J000298"] }, "J000298", "Fund immigration courts")).toBe("IMM");
-    // Not worth waiting for: an office with no form, or a relay that refuses us.
-    expect(topicAfterMissing({ forms: [{ ...noTopic, supported: false }], failed: [], cached: ["J000298"] }, "J000298", "x")).toBeUndefined();
+    // A kept "no form" may be out of date (Phantom just asked for a topic): wait for a live look.
+    expect(retryable(() => topicAfterMissing({ forms: [{ ...noTopic, supported: false }], failed: [], cached: ["J000298"] }, "J000298", "x"))).toBe(true);
+    // A live "no form": nothing to wait for.
+    expect(topicAfterMissing({ forms: [{ ...noTopic, supported: false }], failed: [], cached: [] }, "J000298", "x")).toBeUndefined();
+    // A relay that refuses us won't recover by waiting, cached copy or not.
     expect(retryable(() => topicAfterMissing({ forms: [noTopic], failed: ["J000298"], cached: [], retryable: false }, "J000298", "x"))).toBe(false);
+    expect(retryable(() => topicAfterMissing({ forms: [noTopic], failed: [], cached: ["J000298"], retryable: false }, "J000298", "x"))).toBe(false);
   });
 });
 

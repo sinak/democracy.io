@@ -119,10 +119,16 @@ export function topicAfterMissing(
   text: string,
 ): string | undefined {
   const form = lookup.forms.find((f) => f.bioguideId === bioguideId);
-  if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed", lookup.retryable !== false);
-  // An office with no form now: nothing to pick, and nothing to wait for.
-  if (!form.supported) return undefined;
+  const wait = lookup.retryable !== false;
+  if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed", wait);
+  const kept = lookup.cached.includes(bioguideId);
+  // Phantom just said the office needs a topic, so a kept copy that says otherwise (no form,
+  // or no topic options) may be out of date: wait for a live look rather than give up.
+  if (!form.supported) {
+    if (kept) throw new RelayUnavailableError("Form lookup failed (kept form says the office has no form)", wait);
+    return undefined;
+  }
   const options = topicOptions(form);
-  if (!options.length && lookup.cached.includes(bioguideId)) throw new RelayUnavailableError("Kept form has no topic options");
+  if (!options.length && kept) throw new RelayUnavailableError("Form lookup failed (kept form has no topic options)", wait);
   return topicFromForm(options, text);
 }

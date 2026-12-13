@@ -36,10 +36,10 @@ export async function action({ request }: Route.ActionArgs) {
   if (v !== "private") {
     // What was chosen and typed comes back, so the form is still filled in without JavaScript.
     const values = { visibility: v, handle: typed };
-    if (!handle) return data({ errors: ["Pick a profile address so your page has a link, or choose \"Private\"."], values }, { status: 400 });
-    if (!/^[a-z0-9-]{3,30}$/.test(handle)) return data({ errors: ["Profile address: 3 to 30 lowercase letters, numbers or dashes."], values }, { status: 400 });
+    if (!handle) return data({ errors: ["Pick a profile link so your page has a web address, or choose \"Private\"."], values }, { status: 400 });
+    if (!/^[a-z0-9-]{3,30}$/.test(handle)) return data({ errors: ["Profile link: 3 to 30 lowercase letters, numbers or dashes."], values }, { status: 400 });
     const taken = await env.DB.prepare("SELECT 1 FROM profiles WHERE handle = ? AND user_id <> ?").bind(handle, user.id).first();
-    if (taken) return data({ errors: ["That profile address is taken. Try another."], values }, { status: 400 });
+    if (taken) return data({ errors: ["That profile link is taken. Try another."], values }, { status: 400 });
   }
   await env.DB.prepare("UPDATE profiles SET visibility = ?, handle = ?, updated_at = ? WHERE user_id = ?")
     .bind(v, handle, new Date().toISOString(), user.id)
@@ -85,7 +85,10 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
           {/* Not shown (or checked, or sent) for Private, which needs no address. */}
           {!loaderData.handle && choice !== "private" && (
             <label className={labelClass}>
-              Profile address <span className="font-normal text-muted">{choice ? "(letters, numbers or dashes)" : "(letters, numbers or dashes; needed unless you choose Private)"}</span>
+              Profile link
+              <span className="text-sm font-normal text-muted">
+                The web address of your profile page, not your home address. Letters, numbers or dashes{choice ? "." : "; needed unless you choose Private."}
+              </span>
               <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                 democracy.io/u/
                 <input name="handle" {...HANDLE_INPUT} defaultValue={values?.handle} required={choice !== null} autoComplete="off" className={inputClass} />

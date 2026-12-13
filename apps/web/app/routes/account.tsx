@@ -59,13 +59,13 @@ export async function action({ request }: Route.ActionArgs) {
     const bio = s("bio") || null;
     const errors: string[] = [];
     if (!["private", "selective", "public"].includes(visibility)) errors.push("Choose who can see your profile.");
-    if (handle && !/^[a-z0-9-]{3,30}$/.test(handle)) errors.push("Profile address: 3 to 30 lowercase letters, numbers or dashes.");
+    if (handle && !/^[a-z0-9-]{3,30}$/.test(handle)) errors.push("Profile link: 3 to 30 lowercase letters, numbers or dashes.");
     if (displayName && displayName.length > 60) errors.push("Keep your display name under 60 characters.");
     if (bio && bio.length > 500) errors.push("Keep your bio under 500 characters.");
-    if (visibility !== "private" && !handle) errors.push("Pick a profile address so your public page has a link.");
+    if (visibility !== "private" && !handle) errors.push("Pick a profile link so your public page has a web address.");
     if (handle) {
       const taken = await env.DB.prepare("SELECT 1 FROM profiles WHERE handle = ? AND user_id <> ?").bind(handle, user.id).first();
-      if (taken) errors.push("That profile address is taken.");
+      if (taken) errors.push("That profile link is taken.");
     }
     if (errors.length) return data({ intent, errors }, { status: 400 });
     await env.DB.prepare(
@@ -241,7 +241,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             </fieldset>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
               <label className={labelClass}>
-                <span>Profile address <span className="font-normal text-muted">(letters, numbers or dashes)</span></span>
+                <span>Profile link <span className="block text-sm font-normal text-muted">Your profile page's web address, not your home address. Letters, numbers or dashes.</span></span>
                 <span className="flex items-center gap-1 text-[15px] font-normal text-muted">
                   democracy.io/u/
                   <input name="handle" defaultValue={d.profile.handle ?? ""} {...HANDLE_INPUT} className={inputClass} />

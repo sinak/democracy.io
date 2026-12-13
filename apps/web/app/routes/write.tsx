@@ -99,7 +99,14 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   return {
     token: token!,
-    address: { label: address.address, state: address.state, hasUnit: hasUnit(address) },
+    // The unit field: none once the address has a unit; tucked behind a link for what the
+    // Postal Service lists as one delivery point (houses, but also some duplexes); else shown.
+    address: {
+      label: address.address,
+      state: address.state,
+      unit: hasUnit(address) ? ("none" as const) : address.units === false ? ("offer" as const) : ("ask" as const),
+      units: address.units === true,
+    },
     offices: legislators.map((l) => {
       const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
       return {
@@ -519,30 +526,24 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     Change address
                   </Link>
                 </div>
-                {!d.address.hasUnit && (
+                {d.address.unit !== "none" &&
                   // Not on the address form (every unit is in the same district), but
                   // offices use the full address to write back by post.
-                  <div className="mt-3 flex flex-col gap-1">
-                    <label htmlFor="unit" className="text-[14.5px] font-semibold text-ink">
-                      Apartment or unit <span className="font-normal text-muted">(optional)</span>
-                    </label>
-                    <p id="unit-hint" className="text-[14px] text-muted">
-                      Leave it blank for a house. If you have one, add it so replies by mail reach you.
-                    </p>
-                    <input
-                      id="unit"
-                      name="unit"
-                      // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
-                      autoComplete="section-unit address-line2"
-                      enterKeyHint="done"
-                      maxLength={40}
-                      // No placeholder: on a phone a grey "Apt 4B" reads as a unit we added.
-                      defaultValue={typedUnit}
-                      aria-describedby="unit-hint"
-                      className={`${inputClass} max-w-[14rem]`}
+                  (d.address.unit === "offer" ? (
+                    <details className="mt-3" open={Boolean(typedUnit)}>
+                      <summary className="w-fit cursor-pointer list-none text-[15px] font-medium underline [&::-webkit-details-marker]:hidden">Add an apartment or unit</summary>
+                      <UnitField typedUnit={typedUnit} hint="If you have one, add it so replies by mail reach you." />
+                    </details>
+                  ) : (
+                    <UnitField
+                      typedUnit={typedUnit}
+                      hint={
+                        d.address.units
+                          ? "This address has more than one unit. Add yours so replies by mail reach you."
+                          : "Leave it blank for a house. If you have one, add it so replies by mail reach you."
+                      }
                     />
-                  </div>
-                )}
+                  ))}
               </div>
 
               <div ref={errorsRef} className="empty:hidden focus:outline-none">
@@ -966,4 +967,30 @@ async function siteStartHref(start: { c: string | null; to: string | null; topic
 function greetingHelp(offices: { greeting: string }[]): string {
   if (offices.length === 1) return `Start with your message. We'll add "${offices[0].greeting}" for you.`;
   return "Start with your message. We'll add each office's greeting for you.";
+}
+
+/** The optional apartment or unit, added to the verified address on send (withUnit). */
+function UnitField({ typedUnit, hint }: { typedUnit?: string; hint: string }) {
+  return (
+    <div className="mt-3 flex flex-col gap-1">
+      <label htmlFor="unit" className="text-[14.5px] font-semibold text-ink">
+        Apartment or unit <span className="font-normal text-muted">(optional)</span>
+      </label>
+      <p id="unit-hint" className="text-[14px] text-muted">
+        {hint}
+      </p>
+      <input
+        id="unit"
+        name="unit"
+        // Its own autofill section, so filling in "Your details" below can't drop an old address line in here.
+        autoComplete="section-unit address-line2"
+        enterKeyHint="done"
+        maxLength={40}
+        // No placeholder: on a phone a grey "Apt 4B" reads as a unit we added.
+        defaultValue={typedUnit}
+        aria-describedby="unit-hint"
+        className={`${inputClass} max-w-[14rem]`}
+      />
+    </div>
+  );
 }

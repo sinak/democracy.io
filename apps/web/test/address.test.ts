@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AddressError, verifyAddress } from "../app/lib/address.server";
+import { AddressError, fromSmarty, unitsAt, verifyAddress } from "../app/lib/address.server";
 
 const cfg = { authId: "id", authToken: "token" };
 const input = { street: "1 Dr Carlton B Goodlett Pl", city: "San Francisco", zip: "94102" };
@@ -33,5 +33,33 @@ describe("verifyAddress", () => {
     expect(log).toHaveBeenCalledWith("Smarty address lookup failed with HTTP 402");
     expect(String(log.mock.calls)).not.toContain("token");
     log.mockRestore();
+  });
+});
+
+describe("unitsAt", () => {
+  const md = { county_name: "X", congressional_district: "1" };
+  it("knows a building with units from Smarty's delivery point check", () => {
+    // Apartment building, no unit given.
+    expect(unitsAt({ metadata: { ...md, record_type: "H" }, analysis: { dpv_match_code: "D", dpv_footnotes: "AAN1" } })).toBe(true);
+    expect(unitsAt({ metadata: { ...md, record_type: "S" }, analysis: { dpv_match_code: "D" } })).toBe(true);
+    // Unit given and confirmed: still a building with units.
+    expect(unitsAt({ metadata: { ...md, record_type: "H" }, analysis: { dpv_match_code: "Y", dpv_footnotes: "AABB" } })).toBe(true);
+  });
+  it("knows a single home", () => {
+    expect(unitsAt({ metadata: { ...md, record_type: "S" }, analysis: { dpv_match_code: "Y", dpv_footnotes: "AABB" } })).toBe(false);
+  });
+  it("can't tell without a delivery point match", () => {
+    expect(unitsAt({ metadata: md })).toBeUndefined();
+    expect(unitsAt({ metadata: md, analysis: { dpv_match_code: "N" } })).toBeUndefined();
+  });
+  it("keeps the answer on the verified address", () => {
+    const a = fromSmarty({
+      delivery_line_1: "12 Elm St",
+      last_line: "Hilo HI 96720-1234",
+      components: { state_abbreviation: "HI", zipcode: "96720" },
+      metadata: { ...md, record_type: "S" },
+      analysis: { dpv_match_code: "Y" },
+    });
+    expect(a?.units).toBe(false);
   });
 });

@@ -212,6 +212,8 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
     .bind(iso(now - STUCK_MINUTES * 60_000))
     .run();
 
+  // A backstop: nothing outlives its expiry by more than a week, even a row whose message record is gone.
+  await deps.db.prepare("DELETE FROM held_letters WHERE expires_at < ?").bind(iso(now - 7 * 86400_000)).run();
   let gaveUp = 0;
   const expired = (await deps.db.prepare(`${ROW_SQL} WHERE h.state = 'waiting' AND (h.expires_at < ?) LIMIT 50`).bind(ts).all<HeldRow>()).results;
   for (const row of expired) {

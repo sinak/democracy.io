@@ -527,7 +527,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       Apartment or unit <span className="font-normal text-muted">(optional)</span>
                     </label>
                     <p id="unit-hint" className="text-[14px] text-muted">
-                      Add it so replies by mail reach you.
+                      Leave it blank for a house. If you have one, add it so replies by mail reach you.
                     </p>
                     <input
                       id="unit"
@@ -536,7 +536,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       autoComplete="section-unit address-line2"
                       enterKeyHint="done"
                       maxLength={40}
-                      placeholder="Apt 4B"
+                      // No placeholder: on a phone a grey "Apt 4B" reads as a unit we added.
                       defaultValue={typedUnit}
                       aria-describedby="unit-hint"
                       className={`${inputClass} max-w-[14rem]`}

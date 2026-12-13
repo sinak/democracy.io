@@ -72,7 +72,7 @@ Every error that lands in `error_groups` also goes to [Sentry](https://taskforce
 `runTriage` in `app/lib/scheduled.server.ts`:
 
 1. **Feedback**: an AI model classifies each item as bug, idea, question, praise or spam, writes a title and a summary *without personal details*, and spots duplicates of open issues. Bugs and ideas become issues labelled `from-site` + `bug`/`idea` (duplicates become comments). Anything the AI calls spam stays on /admin/feedback as "Not filed" so a misjudged report isn't lost; only the hidden honeypot field and the admin Spam button hide feedback. The original text and any reply email never leave D1.
-2. **Errors**: each new error group becomes an `error` issue. Issues get a comment only when the count at least doubles (and by 5+). An error that comes back after its issue was closed reopens it.
+2. **Errors**: each new error group becomes an `error` issue. Issues get a comment only when the count at least doubles (and by 5+). An error that comes back after its issue was closed as fixed reopens it; one closed as *not planned* (not ours) stays closed and only gets those growth comments.
 3. **Failing forms**: an office with 3+ failures and a 50%+ failure rate over 7 days (ignoring relay outages and unsolved CAPTCHAs) gets a `broken-form` issue, or a comment on the one the Form check already opened. If nearly every office fails at once, one `delivery-outage` issue is filed instead: that's Phantom or its credentials, not a form.
 
 Nothing is filed until `TRIAGE_REPO` and `TRIAGE_GITHUB_TOKEN` are set; until then everything is still visible at `/admin/feedback`. The weekly digest email now includes feedback counts, ideas, and failing forms.

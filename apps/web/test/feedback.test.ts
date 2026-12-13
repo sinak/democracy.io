@@ -19,7 +19,7 @@ afterAll(() => dispose());
 
 /** An in-memory GitHub Issues API that records every call. */
 function fakeGitHub() {
-  const issues: Array<{ number: number; title: string; body: string; labels: Array<{ name: string }>; state: "open" | "closed"; closed_at: string | null; comments: string[] }> = [];
+  const issues: Array<{ number: number; title: string; body: string; labels: Array<{ name: string }>; state: "open" | "closed"; state_reason?: string | null; closed_at: string | null; comments: string[] }> = [];
   const calls: string[] = [];
   const state = { private: true };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -252,6 +252,21 @@ describe("fileErrors", () => {
     expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
     expect(gh.issues[0].state).toBe("open");
     expect(gh.issues[0].comments[1]).toContain("Reopening");
+  });
+
+  it("leaves an error closed as not planned closed, and only comments when it keeps growing", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 3; i++) await crash();
+    expect((await fileErrors(db, gh.cfg)).filed).toBe(1);
+    Object.assign(gh.issues[0], { state: "closed", state_reason: "not_planned", closed_at: new Date(Date.now() - 1000).toISOString() });
+    await crash();
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 0 });
+    expect(gh.issues[0].state).toBe("closed");
+    expect(gh.issues[0].comments).toHaveLength(0);
+    for (let i = 0; i < 5; i++) await crash();
+    expect(await fileErrors(db, gh.cfg)).toEqual({ filed: 0, updated: 1 });
+    expect(gh.issues[0].state).toBe("closed");
+    expect(gh.issues[0].comments[0]).toMatch(/Still happening: 9 times.*stays closed/);
   });
 
   it("files server errors right away, a few at a time", async () => {

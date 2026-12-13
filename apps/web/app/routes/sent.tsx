@@ -11,6 +11,7 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { hashIp } from "~/lib/crypto.server";
 import { hit } from "~/lib/rate-limit.server";
 import { solveCaptcha } from "~/lib/send.server";
+import { cancelHeld, heldIds } from "~/lib/held-letters.server";
 import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
 import { EmbedFrame, NewTab, outside, useEmbed } from "~/components/embed";
@@ -20,7 +21,7 @@ import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 interface Outcome {
   id: string;
   name: string;
-  status: "success" | "captcha_needed" | "queued" | "error";
+  status: "success" | "captcha_needed" | "queued" | "held" | "error";
   captchaUrl?: string;
   bioguideId: string;
 }
@@ -95,6 +96,9 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
+  // A letter the office's form rejected and that we're keeping to send again (lib/held-letters.server.ts).
+  const held = rows.length ? await heldIds(env.DB, ids).catch(() => null) : null;
+  if (held) for (const id of held) if (now.get(id) === "error") now.set(id, "held");
   // A CAPTCHA still pending for an office that has since lost its contact form: record it as final.
   const dead = outcomes.filter((o) => now.get(o.id) === "captcha_needed" && noFormOffice(o.bioguideId)).map((o) => o.id);
   if (dead.length) {
@@ -110,7 +114,7 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     const status = now.get(o.id);
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
-    if (status === "success" || status === "error") return { ...o, status, captchaUrl: undefined };
+    if (status === "success" || status === "error" || status === "held") return { ...o, status, captchaUrl: undefined };
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;
   });
@@ -125,6 +129,13 @@ export async function action({ request }: Route.ActionArgs) {
   // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
   if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
+  if (form.get("intent") === "cancel-held") {
+    // Only a letter on this receipt. Once it's being resent it can't be stopped.
+    if (!result.outcomes.some((o) => o.id === id)) return data({ error: "That message isn't on this page.", id }, { status: 400 });
+    const cancelled = await cancelHeld(env.DB, id);
+    if (!cancelled) return data({ error: "We're sending this one right now, so it can't be stopped. Check back in a few minutes.", id }, { status: 409 });
+    throw redirect(receiptHref(url, embed, r));
+  }
   const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
   if (!outcome) return data({ error: "That message is already delivered.", id }, { status: 400 });
   const answer = String(form.get("answer") ?? "").trim();
@@ -155,6 +166,7 @@ export async function action({ request }: Route.ActionArgs) {
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
   success: { text: "Delivered", tone: "text-success" },
   queued: { text: "Sending: we'll keep trying for you", tone: "text-body" },
+  held: { text: "Waiting for a form fix", tone: "text-body" },
   captcha_needed: { text: "Needs one more step", tone: "text-link" },
   error: { text: "Didn't go through", tone: "text-danger" },
 };
@@ -167,6 +179,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
   const allDone = captchas.length === 0;
   const delivered = result.outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const held = result.outcomes.filter((o) => o.status === "held");
+  // Offices that have it, or will: what the share and thank-you sections are about.
+  const onItsWay = delivered + held.length;
   const failed = result.outcomes.filter((o) => o.status === "error").map((o) => o.bioguideId);
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
   const failedKey = failed.join(",");
@@ -216,28 +231,26 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
         )}
         <div>
           <h1 className={`font-display leading-tight font-bold text-balance ${embed?.compact ? "text-[24px]" : "text-[clamp(2rem,5vw,2.75rem)]"}`}>
-            {allDone
-              ? delivered === 0
-                ? "Your message didn't go through."
-                : failed.length > 0
-                  ? `Your message is on its way to ${delivered} of ${result.outcomes.length} offices.`
-                  : "Your message is on its way."
-              : "Almost there."}
+            {allDone ? headline(delivered, held.length, failed.length, result.outcomes.length) : "Almost there."}
           </h1>
           <p className="mt-3 text-lg text-body">
-            {allDone
-              ? delivered === 0
-                ? "Some offices' forms are temporarily broken. You can use their official contact form instead."
-                : failed.length > 0
-                  ? `${failed.length === 1 ? "One office's form" : `${failed.length} offices' forms`} didn't accept it. ${
-                      failed.some((id) => loaderData.offices[id]?.contactUrl || loaderData.offices[id]?.phone)
-                        ? `You can still reach ${failed.length === 1 ? "that office" : "them"} directly: see below.`
-                        : "See each office's status below."
-                    } Thank you for speaking up.`
-                  : "Offices log every constituent message by topic. Thank you for speaking up."
-              : captchas.length === 1
-                ? "One office asks you to prove you're a person before it accepts your message."
-                : `${captchas.length} offices ask you to prove you're a person before they accept your message.`}
+            {allDone && held.length > 0
+              ? `${held.length === 1 ? `${held[0].name}'s contact form isn't` : `${held.length} offices' contact forms aren't`} working right now, so we've saved your message. We usually fix broken forms within a day or two. Then we'll send it and email you when it's delivered.${
+                  failed.length > 0 ? ` ${failed.length === 1 ? "One more office" : `${failed.length} more offices`} didn't accept it: see below.` : ""
+                }`
+              : allDone
+                ? onItsWay === 0
+                  ? "Some offices' forms are temporarily broken. You can use their official contact form instead."
+                  : failed.length > 0
+                    ? `${failed.length === 1 ? "One office's form" : `${failed.length} offices' forms`} didn't accept it. ${
+                        failed.some((id) => loaderData.offices[id]?.contactUrl || loaderData.offices[id]?.phone)
+                          ? `You can still reach ${failed.length === 1 ? "that office" : "them"} directly: see below.`
+                          : "See each office's status below."
+                      } Thank you for speaking up.`
+                    : "Offices log every constituent message by topic. Thank you for speaking up."
+                : captchas.length === 1
+                  ? "One office asks you to prove you're a person before it accepts your message."
+                  : `${captchas.length} offices ask you to prove you're a person before they accept your message.`}
           </p>
         </div>
 
@@ -272,6 +285,28 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                   </p>
                 </Form>
               )}
+              {o.status === "held" && (
+                <div className="flex flex-col gap-2 text-sm text-body">
+                  {(!allDone || loaderData.offices[o.bioguideId]?.phone) && <p>
+                    {/* Once nothing waits on a CAPTCHA, the text above the list already says this. */}
+                    {!allDone && "We've saved your message. Once the office's form is fixed, we'll send it and email you when it's delivered. "}
+                    {loaderData.offices[o.bioguideId]?.phone && (
+                      <>
+                        If it can't wait, call the office at <a href={`tel:${loaderData.offices[o.bioguideId]!.phone}`}>{loaderData.offices[o.bioguideId]!.phone}</a>.
+                      </>
+                    )}
+                  </p>}
+                  {actionData && "id" in actionData && actionData.id === o.id && <ErrorList errors={[actionData.error]} />}
+                  <Form method="post">
+                    <input type="hidden" name="r" value={r} />
+                    <input type="hidden" name="id" value={o.id} />
+                    <input type="hidden" name="intent" value="cancel-held" />
+                    <button className="-my-2 inline-flex min-h-[44px] items-center text-left text-link underline underline-offset-2 hover:no-underline" disabled={nav.state === "submitting"}>
+                      Don't send it: I'll contact the office myself
+                    </button>
+                  </Form>
+                </div>
+              )}
               {o.status === "error" && (
                 <p className="text-sm text-body">
                   The office's form didn't accept it. <OfficeFallback office={loaderData.offices[o.bioguideId]} />{" "}
@@ -295,7 +330,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           ))}
         </ul>
 
-        {allDone && delivered > 0 && (
+        {allDone && onItsWay > 0 && (
           <section className="flex flex-col gap-3 rounded-xl bg-sand p-6" aria-labelledby="share-h">
             <h2 id="share-h" className="font-display text-xl font-semibold">Ask a friend to write too</h2>
             <p className="text-[15px] text-body">Offices pay attention to volume. One share often brings in two or three more messages.</p>
@@ -303,7 +338,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {allDone && delivered > 0 && !embed && <NoteFromSina />}
+        {allDone && onItsWay > 0 && !embed && <NoteFromSina />}
 
         {!result.signedIn && allDone && !embed && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
@@ -323,6 +358,14 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   ) : (
     <Page header={<SiteHeader minimal><Steps current={3} /></SiteHeader>}>{content}</Page>
   );
+}
+
+/** The page's heading once nothing waits on a CAPTCHA. Held letters count as on their way, but not as delivered. */
+function headline(delivered: number, held: number, failed: number, total: number): string {
+  if (delivered === 0 && held === 0) return "Your message didn't go through.";
+  if (delivered === 0) return held === total ? "We've saved your message, and we'll send it soon." : "Your message hasn't gone through yet.";
+  if (held > 0 || failed > 0) return `Your message is on its way to ${delivered} of ${total} offices.`;
+  return "Your message is on its way.";
 }
 
 function OfficeFallback({ office }: { office?: { contactUrl: string | null; phone: string | null } }) {

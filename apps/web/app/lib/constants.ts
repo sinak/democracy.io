@@ -44,3 +44,6 @@ export const HANDLE_INPUT = {
  * boxes stay hidden and nobody is added to campaign_followers. docs/revamp-scope.md, phase 2.
  */
 export const ORGANIZER_UPDATES = false;
+
+/** Days we keep a letter an office's broken form rejected, trying to send it again (lib/held-letters.server.ts). */
+export const HOLD_DAYS = 14;

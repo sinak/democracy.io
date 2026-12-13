@@ -11,6 +11,13 @@ import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
 import { updateSendCounts } from "./send-counts.server";
 import { senderAddress } from "./email-address";
+import { runHeldLetters } from "./held-letters.server";
+import { heldDeps } from "./held-letters-env.server";
+
+async function runHeld() {
+  const deps = heldDeps();
+  if (deps) await runHeldLetters(deps);
+}
 
 interface CronEnv {
   DB: D1Database;
@@ -46,6 +53,11 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   // After tagging, so this hour's new topics count. Feeds the trend charts.
   await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
   await runTriage(env);
+  // Sends letters held for broken forms again, after triage has seen this hour's deliveries.
+  await runHeld().catch((e) => {
+    captureException(e, { tags: { source: "cron", step: "heldLetters" } });
+    return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `heldLetters: ${(e as Error).message}`, stack: (e as Error).stack });
+  });
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
   // Up to three topics an hour, each about once a day (about $0.03 each with search):

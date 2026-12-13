@@ -44,7 +44,9 @@ export async function readCopy(token: string | null): Promise<MessageCopy | null
   if (!ids.length) return null;
   const rows = (
     await env.DB.prepare(
-      `SELECT bioguide_id, recipient_name, subject, message_body, submitted_at, delivery_status FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
+      `SELECT bioguide_id, recipient_name, subject, message_body, submitted_at,
+              CASE WHEN delivery_status = 'error' AND EXISTS (SELECT 1 FROM held_letters h WHERE h.submission_id = message_submissions.id) THEN 'held' ELSE delivery_status END AS delivery_status
+       FROM message_submissions WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
     )
       .bind(...ids)
       .all<{ bioguide_id: string; recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()

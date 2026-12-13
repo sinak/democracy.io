@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { ProsePage } from "~/components/prose";
+import { HOLD_DAYS } from "~/lib/constants";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 import type { Route } from "./+types/privacy";
 
@@ -14,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 11, 2026">
+    <ProsePage title="Privacy policy" updated="December 13, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -36,6 +37,12 @@ export default function Privacy() {
           of the text itself, because we can't check that the email address is yours. The link works for 30 days.
         </li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
+        <li>
+          If an office's contact form is broken when you send, we keep your message and the details the office needs (your name, address, email
+          and phone), encrypted, so we can send it once the form is fixed. We email you when it's delivered. We delete those details as soon as
+          it's delivered, if you tell us not to send it, or after {HOLD_DAYS} days if the form still doesn't work (we email you then too, with other ways
+          to reach the office).
+        </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
           These never include names, message text or anything else that identifies you. They include messages sent through the

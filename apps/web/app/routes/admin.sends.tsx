@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.sends";
 import { Page } from "~/components/site";
 import { AdminNav } from "~/components/admin-nav";
@@ -7,6 +7,11 @@ import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 import { parseRange, sendHealth } from "~/lib/send-health.server";
+import { heldSummary, retryOfficeNow } from "~/lib/held-letters.server";
+import { HOLD_DAYS } from "~/lib/constants";
+import { heldDeps } from "~/lib/held-letters-env.server";
+import { getLegislatorData } from "~/lib/legislators.server";
+import { recipientName } from "~/lib/flow.server";
 import { bucketSlots, CAPTCHA_GIVE_UP_HOURS, deliveredPct, SEND_RANGES, STUCK_AFTER_MINUTES, verdict, type Bucket, type SendRange } from "~/lib/send-health";
 
 export function meta() {
@@ -29,10 +34,93 @@ export async function loader({ request }: Route.LoaderArgs) {
   const outage = forms.results.find((f) => f.bioguide_id === "_ALL");
   const health = await sendHealth(env.DB, { range, includeTests, issues });
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null };
+  // Letters kept for broken forms (lib/held-letters.server.ts): counts by office, never their contents.
+  const { index } = await getLegislatorData().catch(() => ({ index: null }));
+  const held = (await heldSummary(env.DB)).map((h) => {
+    const l = index?.byBioguideId(h.bioguide_id);
+    return { ...h, name: l ? recipientName(l) : h.bioguide_id, issue: issues.get(h.bioguide_id) ?? null };
+  });
+  const tried = url.searchParams.get("tried");
+  return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null, held, tried: tried && /^[A-Z]\d{6}$/.test(tried) ? tried : null };
+}
+
+/** "Try again now" for an office's held letters, after its form is fixed. */
+export async function action({ request }: Route.ActionArgs) {
+  const user = await requireUser(env.DB, request);
+  if (!isAdmin(user, env.ADMIN_EMAIL)) throw new Response("Not found", { status: 404 });
+  const form = await request.formData();
+  const office = String(form.get("office") ?? "");
+  if (!/^[A-Z]\d{6}$/.test(office)) return data({ error: "Unknown office." }, { status: 400 });
+  const deps = heldDeps();
+  if (!deps?.queue) return data({ error: "The delivery queue isn't set up here." }, { status: 503 });
+  await retryOfficeNow(deps, office);
+  const url = new URL(request.url);
+  url.searchParams.set("tried", office);
+  throw redirect(`${url.pathname}?${url.searchParams}`);
 }
 
 type Data = Route.ComponentProps["loaderData"];
+
+/** Letters waiting for a broken form, by office, with a way to send them now once it's fixed. */
+function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
+  const nav = useNavigation();
+  const busy = nav.state !== "idle" ? String(nav.formData?.get("office") ?? "") : "";
+  const total = d.held.reduce((n, h) => n + h.letters, 0);
+  return (
+    <section aria-labelledby="held-h">
+      <h2 id="held-h" className="font-display text-2xl font-semibold">
+        Letters waiting for a form fix
+      </h2>
+      <p className="mt-2 max-w-2xl text-[15px] text-muted">
+        When an office's form rejects a message, we keep it and try again: one letter per office after 6 hours, 12 hours, then daily, and the next
+        hour after anyone else's message to that office gets through. When one goes through, the rest follow and each sender gets an email. After{" "}
+        {HOLD_DAYS} days we stop and email them how to reach the office. Once a form fix is live, “Try again now” sends one letter at once.
+      </p>
+      {d.held.length === 0 ? (
+        <p className="mt-3 text-body">No letters are waiting.</p>
+      ) : (
+        <>
+          <p className="mt-3 text-body">
+            {plural(total, "letter")} for {plural(d.held.length, "office")}.
+          </p>
+          <ul className="mt-3 flex flex-col divide-y divide-line border-y border-line">
+            {d.held.map((h) => (
+              <li key={h.bioguide_id} className="grid grid-cols-1 gap-x-5 gap-y-2 py-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1.6fr)_auto] sm:items-center">
+                <div className="min-w-0">
+                  <a href={`/l/${h.bioguide_id}`} className={`font-medium ${linkClass}`}>
+                    {h.name}
+                  </a>
+                  {h.issue && (
+                    <span className="ml-2 text-[14px]">
+                      <IssueLink repo={d.repo} n={h.issue} />
+                    </span>
+                  )}
+                </div>
+                <p className="text-[15px] text-body tabular-nums">
+                  <strong className="text-ink">{plural(h.letters, "letter")}</strong>
+                  <span className="text-muted">
+                    , oldest {formatTime(h.oldest, timeZone)}
+                    {h.sending ? ", sending now" : `, next try ${formatTime(h.next_try, timeZone)}`}
+                    {h.attempts ? `, ${plural(h.attempts, "retry", "retries")} so far` : ""}
+                  </span>
+                </p>
+                <Form method="post" preventScrollReset>
+                  <input type="hidden" name="office" value={h.bioguide_id} />
+                  <button
+                    className="min-h-[40px] rounded-full border border-line px-4 text-[14px] font-medium hover:border-ink disabled:opacity-60"
+                    disabled={Boolean(h.sending) || busy === h.bioguide_id}
+                  >
+                    {busy === h.bioguide_id ? "Queuing…" : d.tried === h.bioguide_id || h.sending ? "Trying now" : "Try again now"}
+                  </button>
+                </Form>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -234,6 +322,8 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
         </section>
 
         <SendsChart key={`${d.range}-${d.includeTests}`} d={d} timeZone={tz} />
+
+        <HeldLetters d={d} timeZone={tz} />
 
         <section aria-labelledby="reasons-h">
           <h2 id="reasons-h" className="font-display text-2xl font-semibold">

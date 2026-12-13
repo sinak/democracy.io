@@ -151,6 +151,8 @@ export async function deleteAccount(db: D1Database, userId: string): Promise<voi
   const user = await db.prepare("SELECT email FROM users WHERE id = ?").bind(userId).first<{ email: string }>();
   const now = new Date().toISOString();
   await db.batch([
+    // Letters still waiting for a broken form hold the sender's details: they go, unsent.
+    db.prepare("DELETE FROM held_letters WHERE submission_id IN (SELECT id FROM message_submissions WHERE user_id = ?)").bind(userId),
     db.prepare("UPDATE message_submissions SET user_id = NULL, is_public = 0, public_signature = NULL WHERE user_id = ?").bind(userId),
     // Campaigns that were public stay readable as archived; drafts that never went public stay private for good.
     db.prepare("UPDATE campaigns SET status = 'disabled', archived_at = ? WHERE organizer_user_id = ? AND first_published_at IS NULL").bind(now, userId),

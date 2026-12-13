@@ -65,6 +65,7 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
    Open the PR only once the test was delivered, and say in the PR that a test message went through.
 6. When the form check and the test message pass, open a PR to `master` on unitedstates/contact-congress titled like `S001150 (Schiff): new topic list` and describe what changed on the office's site. Don't merge it: Action Network's maintainers merge contact-congress PRs. Comment the PR link on the triage issue and leave it open; the Form check closes it once the fix is merged and the form passes.
 7. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
+8. Letters people sent while the form was broken are held (`held_letters`, see `apps/web/app/lib/held-letters.server.ts`) and resent on their own: one letter per office after 6h, 12h, then daily, and the next hour after anyone else's message to that office is delivered. Once a fix is merged and Phantom delivers again, "Try again now" on /admin/sends (Letters waiting for a form fix) sends one at once; if it goes through, the rest follow and each sender is emailed. Never tell anyone their letter was delivered: only a real Phantom success sends that email. After 14 days a held letter is given up and its sender emailed how to reach the office.
 
 ## Offices with no contact form
 

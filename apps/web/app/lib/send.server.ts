@@ -157,7 +157,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           result = await attempt();
         }
       }
-      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error);
+      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, req.subject);
       const insert = deps.db
         .prepare(
           `INSERT INTO message_submissions (
@@ -327,7 +327,7 @@ export async function processQueuedDelivery(
   const update = deps.db
     .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ?")
     .bind(status, error, topic ?? null, job.submissionId);
-  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error)) {
+  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT)) {
     const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
     await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent)]);
   } else {

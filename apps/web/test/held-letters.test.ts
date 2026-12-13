@@ -12,7 +12,6 @@ import {
   cancelHeld,
   deliveredEmail,
   gaveUpEmail,
-  heldIds,
   holdable,
   processResend,
   retryOfficeNow,
@@ -88,7 +87,7 @@ function deps(over: Partial<HeldDeps> & { answer?: (bioId: string) => Response |
     fetchImpl: fakeRelay(over.answer ?? (() => json({ status: "error", message: FORM_ERROR })), seen),
     queue: { send: async (body, opts) => void queued.push({ body, opts }) },
     send: async (m) => void sent.push(m),
-    office: async () => ({ name: "Sen. Brian Schatz", phone: "202-224-3934", contactUrl: "https://www.schatz.senate.gov/contact" }),
+    office: async () => ({ name: "Sen. Brian Schatz", phone: "202-224-3934", contactUrl: "https://www.schatz.senate.gov/contact", website: null }),
     ...over,
   };
   return { d, queued, sent, seen };
@@ -133,10 +132,9 @@ describe("holding letters a broken form rejected", () => {
     // First retry in 6 hours, given up after 14 days.
     expect(Date.parse(row.next_try_at) - Date.parse(row.created_at)).toBe(6 * 3600_000);
     expect(Date.parse(row.expires_at) - Date.parse(row.created_at)).toBe(14 * 86400_000);
-    expect(await heldIds(db, [s.submissionId, out[1].submissionId])).toEqual(new Set([s.submissionId]));
   });
 
-  it("doesn't hold without a secret, for offices with no form, or for CAPTCHAs nobody can solve", async () => {
+  it("holds only a broken form's answer, never without a secret, for no-form offices, or for TEST sends", async () => {
     const out = await sendMessages(req([schatz]), { db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay(() => json({ status: "error", message: FORM_ERROR })) });
     expect(out[0].status).toBe("error");
     expect(await heldRow(out[0].submissionId)).toBeNull();
@@ -144,7 +142,13 @@ describe("holding letters a broken form rejected", () => {
     expect(holdable("S001194", "captcha_after_retry")).toBe(false);
     expect(holdable("S001194", "no_contact_form")).toBe(false);
     expect(holdable("S001194", FORM_ERROR)).toBe(true);
-    expect(holdable("S001194", "Relay returned 502")).toBe(true);
+    expect(holdable("S001194", FORM_ERROR, "TEST - please ignore")).toBe(false);
+    // Our relay, a missing field, a House CWC error: a form fix won't change these.
+    expect(holdable("S001194", "Relay returned 502")).toBe(false);
+    expect(holdable("S001194", "HTTP 401")).toBe(false);
+    expect(holdable("S001194", "Missing parameters ($PHONE). See /cwc/HWA07/fields")).toBe(false);
+    const t = await sendMessages({ ...req([schatz]), subject: "TEST - please ignore" }, { db, relay, defaultCampaignTag: "d", hold: { secret: HOLD_SECRET }, fetchImpl: fakeRelay(() => json({ status: "error", message: FORM_ERROR })) });
+    expect(t[0].status).toBe("error");
   });
 
   it("holds a queued delivery that ends in a form error", async () => {
@@ -175,7 +179,7 @@ describe("sending held letters again", () => {
     const r = await runHeldLetters({ ...d, now: () => later });
     expect(r.probed).toEqual(["S001194"]);
     expect(queued.map((q) => q.body.submissionId)).toEqual([a.submissionId]);
-    expect(await heldRow(a.submissionId)).toMatchObject({ state: "sending" });
+    expect(await heldRow(a.submissionId)).toMatchObject({ state: "queued" });
     expect(await heldRow(b.submissionId)).toMatchObject({ state: "waiting" });
     // A second run while that one is out doesn't send another.
     expect((await runHeldLetters({ ...d, now: () => later })).probed).toEqual([]);
@@ -194,7 +198,9 @@ describe("sending held letters again", () => {
     const a = await holdOne("a@example.com");
     const b = await holdOne("b@example.com");
     const { d, queued, sent, seen } = deps({ answer: () => json({ status: "success" }) });
-    await retryOfficeNow(d, "S001194");
+    expect(await retryOfficeNow(d, "S001194")).toBe("queued");
+    // A second click while that one is out queues nothing more.
+    expect(await retryOfficeNow(d, "S001194")).toBe("busy");
     expect(queued).toHaveLength(1);
     await processResend(d, queued[0].body);
     expect(seen[0].fields.$EMAIL).toBe("a@example.com");
@@ -205,8 +211,11 @@ describe("sending held letters again", () => {
     expect(sent[0].to).toBe("a@example.com");
     expect(sent[0].subject).toBe("Your message to Sen. Brian Schatz was delivered");
     expect(sent[0].text).not.toMatch(/reef|coral|Rivera/i);
-    // The rest of the office's letters are queued right away.
-    expect(queued.map((q) => q.body.submissionId)).toEqual([a.submissionId, b.submissionId]);
+    // The rest of the office's letters are queued right away, not as probes.
+    expect(queued.map((q) => [q.body.submissionId, q.body.probe])).toEqual([
+      [a.submissionId, true],
+      [b.submissionId, false],
+    ]);
     // A repeated queue message for the delivered letter does nothing.
     await processResend(d, queued[0].body);
     expect(seen).toHaveLength(1);
@@ -220,6 +229,7 @@ describe("sending held letters again", () => {
     await processResend(d, queued[0].body);
     let row = await heldRow(a.submissionId);
     expect(row).toMatchObject({ state: "waiting", attempts: 1, claim: null });
+    expect(row.last_tried_at).not.toBeNull();
     expect(Date.parse(row.next_try_at) - Date.now()).toBeGreaterThan(11 * 3600_000);
     expect(sent).toHaveLength(0);
     expect((await status(a.submissionId))!.delivery_status).toBe("error");
@@ -230,6 +240,94 @@ describe("sending held letters again", () => {
     row = await heldRow(a.submissionId);
     expect(row.attempts).toBe(1);
     expect(Date.parse(row.next_try_at) - Date.now()).toBeLessThan(3600_000 + 60_000);
+  });
+
+  it("pushes back the whole office after a failed probe, so its other letters don't get tried hourly", async () => {
+    const a = await holdOne("a@example.com");
+    const b = await holdOne("b@example.com");
+    const { d, queued, seen } = deps();
+    const t0 = Date.now() + 7 * 3600_000;
+    await runHeldLetters({ ...d, now: () => t0 });
+    await processResend({ ...d, now: () => t0 }, queued[0].body);
+    expect(seen).toHaveLength(1);
+    for (const id of [a.submissionId, b.submissionId]) expect(Date.parse((await heldRow(id)).next_try_at) - t0).toBe(12 * 3600_000);
+    // An hour later nothing is due.
+    expect((await runHeldLetters({ ...d, now: () => t0 + 3600_000 })).probed).toEqual([]);
+    expect((await runHeldLetters({ ...d, now: () => t0 + 13 * 3600_000 })).probed).toEqual(["S001194"]);
+  });
+
+  it("never sends one letter twice, even when the queue repeats or a run recovered it", async () => {
+    const a = await holdOne();
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const { d, queued, seen } = deps({ answer: async () => (await slow, json({ status: "success" })) });
+    await retryOfficeNow(d, "S001194");
+    const job = queued[0].body;
+    // The same message twice at once: only one takes the claim.
+    const both = Promise.all([processResend(d, job), processResend(d, job)]);
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await both;
+    expect(seen).toHaveLength(1);
+    expect((await status(a.submissionId))!.delivery_status).toBe("success");
+
+    // A resend lost in the queue: the hourly run puts it back, and the old message, if it ever arrives, does nothing.
+    const c = await holdOne("c@example.com");
+    const x = deps({ answer: () => json({ status: "success" }) });
+    await retryOfficeNow(x.d, "S001194");
+    const stale = x.queued[0].body;
+    await runHeldLetters({ ...x.d, now: () => Date.now() + 45 * 60_000 });
+    expect(await heldRow(c.submissionId)).toMatchObject({ state: "waiting", claim: null });
+    await processResend(x.d, stale);
+    expect(x.seen).toHaveLength(0);
+  });
+
+  it("doesn't send anything once a letter is past its 14 days", async () => {
+    const a = await holdOne();
+    const { d, queued, seen, sent } = deps({ answer: () => json({ status: "success" }) });
+    await retryOfficeNow(d, "S001194");
+    await processResend({ ...d, now: () => Date.now() + 15 * 86400_000 }, queued[0].body);
+    expect(seen).toHaveLength(0);
+    expect(await heldRow(a.submissionId)).toBeNull();
+    expect(sent[0].subject).toBe("We couldn't deliver your message to Sen. Brian Schatz");
+    // And "Try again now" won't pick an expired letter.
+    await holdOne("b@example.com");
+    expect(await retryOfficeNow({ ...d, now: () => Date.now() + 15 * 86400_000 }, "S001194")).toBe("none");
+  });
+
+  it("sends a topic the fixed form still offers", async () => {
+    await holdOne();
+    const { d, queued, seen } = deps({ answer: () => json({ status: "success" }), topicFor: async (_id, current) => (current === "Environment" ? "Energy & Environment" : current) });
+    await retryOfficeNow(d, "S001194");
+    await processResend(d, queued[0].body);
+    expect(seen[0].fields.$TOPIC).toBe("Energy & Environment");
+  });
+
+  it("gives up at once if the fixed form now has a CAPTCHA", async () => {
+    const a = await holdOne();
+    const { d, queued, sent } = deps({ answer: () => json({ status: "captcha_needed", url: "https://x/c.png", uid: "u" }) });
+    await retryOfficeNow(d, "S001194");
+    await processResend(d, queued[0].body);
+    expect(await heldRow(a.submissionId)).toBeNull();
+    expect(sent[0].text).toContain("prove they're a person");
+  });
+
+  it("keeps the outcome and tries the email again if sending it fails", async () => {
+    const a = await holdOne();
+    let fail = true;
+    const sent: OutgoingEmail[] = [];
+    const { d, queued } = deps({ answer: () => json({ status: "success" }), send: async (m) => {
+      if (fail) throw new Error("email down");
+      sent.push(m);
+    } });
+    await retryOfficeNow(d, "S001194");
+    await processResend(d, queued[0].body);
+    expect((await status(a.submissionId))!.delivery_status).toBe("success");
+    expect(await heldRow(a.submissionId)).toMatchObject({ state: "notifying", notify: "delivered" });
+    fail = false;
+    await runHeldLetters({ ...d, now: () => Date.now() + 2 * 3600_000 });
+    expect(sent[0].subject).toBe("Your message to Sen. Brian Schatz was delivered");
+    expect(await heldRow(a.submissionId)).toBeNull();
   });
 
   it("ignores a resend whose claim is stale", async () => {
@@ -268,11 +366,21 @@ describe("sending held letters again", () => {
     expect(sent[0].text).toContain("no longer has a contact form");
   });
 
-  it("lets the sender cancel a waiting letter", async () => {
+  it("lets the sender cancel a waiting letter, and marks it cancelled and private", async () => {
     const a = await holdOne();
-    expect(await cancelHeld(db, a.submissionId)).toBe(true);
+    await db.prepare("UPDATE message_submissions SET is_public = 1, public_signature = 'Jo, HI', moderation_status = 'pending', user_id = 'u2' WHERE id = ?").bind(a.submissionId).run();
+    expect(await cancelHeld(db, a.submissionId)).toBe("cancelled");
     expect(await heldRow(a.submissionId)).toBeNull();
-    expect(await cancelHeld(db, a.submissionId)).toBe(false);
+    const m = await db.prepare("SELECT is_public, public_signature, delivery_error FROM message_submissions WHERE id = ?").bind(a.submissionId).first<any>();
+    expect(m).toMatchObject({ is_public: 0, public_signature: null });
+    expect(m.delivery_error).toMatch(/^cancelled_by_sender: An error/);
+    expect(await cancelHeld(db, a.submissionId)).toBe("gone");
+    expect((await messageHistory(db, "u2")).results[0].recipients).toBe("Sen. Brian Schatz (not sent: you cancelled it)");
+    // One that's being sent right now can't be stopped.
+    const b = await holdOne("b@example.com");
+    const { d } = deps();
+    await retryOfficeNow(d, "S001194");
+    expect(await cancelHeld(db, b.submissionId)).toBe("sending");
   });
 
   it("shows a held letter as waiting in the account history", async () => {
@@ -285,10 +393,15 @@ describe("sending held letters again", () => {
 
 describe("emails", () => {
   it("say when it was written, and give a fallback when we don't know the office", () => {
-    const e = deliveredEmail("a@example.com", "Sen. Brian Schatz", "2026-12-13T06:00:00Z");
+    const e = deliveredEmail("a@example.com", "Sen. Brian Schatz", "2026-12-13T18:00:00Z");
     expect(e.text).toContain("December 13");
     expect(e.html).toContain("Sen. Brian Schatz");
     expect(gaveUpEmail("a@example.com", "Sen. X", "2026-12-13T06:00:00Z", null, "expired").text).toContain("(202) 224-3121");
+    const site = gaveUpEmail("a@example.com", "Sen. X", "2026-12-13T06:00:00Z", { name: "Sen. X", phone: null, contactUrl: null, website: "https://x.senate.gov" }, "expired", "https://democracy.io/copy?t=abc");
+    // A homepage isn't called a contact form, and the letter comes back to them.
+    expect(site.text).toContain("website, https://x.senate.gov");
+    expect(site.text).not.toContain("contact form yourself");
+    expect(site.text).toContain("View your message: https://democracy.io/copy?t=abc");
   });
 
   it("seals values so only the same secret, purpose and binding open them", async () => {

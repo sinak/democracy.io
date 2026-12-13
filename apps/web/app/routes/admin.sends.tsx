@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, Link, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.sends";
 import { Page } from "~/components/site";
 import { AdminNav } from "~/components/admin-nav";
@@ -40,8 +40,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     const l = index?.byBioguideId(h.bioguide_id);
     return { ...h, name: l ? recipientName(l) : h.bioguide_id, issue: issues.get(h.bioguide_id) ?? null };
   });
-  const tried = url.searchParams.get("tried");
-  return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null, held, tried: tried && /^[A-Z]\d{6}$/.test(tried) ? tried : null };
+  return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null, held };
 }
 
 /** "Try again now" for an office's held letters, after its form is fixed. */
@@ -50,13 +49,13 @@ export async function action({ request }: Route.ActionArgs) {
   if (!isAdmin(user, env.ADMIN_EMAIL)) throw new Response("Not found", { status: 404 });
   const form = await request.formData();
   const office = String(form.get("office") ?? "");
-  if (!/^[A-Z]\d{6}$/.test(office)) return data({ error: "Unknown office." }, { status: 400 });
+  if (!/^[A-Z]\d{6}$/.test(office)) return data({ error: "Unknown office.", office }, { status: 400 });
   const deps = heldDeps();
-  if (!deps?.queue) return data({ error: "The delivery queue isn't set up here." }, { status: 503 });
-  await retryOfficeNow(deps, office);
-  const url = new URL(request.url);
-  url.searchParams.set("tried", office);
-  throw redirect(`${url.pathname}?${url.searchParams}`);
+  if (!deps?.queue) return data({ error: "The delivery queue isn't set up here.", office }, { status: 503 });
+  const r = await retryOfficeNow(deps, office);
+  if (r === "none") return data({ error: "No letters are waiting for that office now.", office }, { status: 409 });
+  // "busy": one is already out, which is what was asked for. The page reloads and shows "Trying now".
+  return { ok: true, office };
 }
 
 type Data = Route.ComponentProps["loaderData"];
@@ -64,6 +63,7 @@ type Data = Route.ComponentProps["loaderData"];
 /** Letters waiting for a broken form, by office, with a way to send them now once it's fixed. */
 function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
   const nav = useNavigation();
+  const result = useActionData<typeof action>();
   const busy = nav.state !== "idle" ? String(nav.formData?.get("office") ?? "") : "";
   const total = d.held.reduce((n, h) => n + h.letters, 0);
   return (
@@ -74,7 +74,8 @@ function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
       <p className="mt-2 max-w-2xl text-[15px] text-muted">
         When an office's form rejects a message, we keep it and try again: one letter per office after 6 hours, 12 hours, then daily, and the next
         hour after anyone else's message to that office gets through. When one goes through, the rest follow and each sender gets an email. After{" "}
-        {HOLD_DAYS} days we stop and email them how to reach the office. Once a form fix is live, “Try again now” sends one letter at once.
+        {HOLD_DAYS} days we stop and email them how to reach the office. Once a form fix is live, “Try again now” sends one letter at once. Until
+        they're delivered, these letters count as failed in the numbers above.
       </p>
       {d.held.length === 0 ? (
         <p className="mt-3 text-body">No letters are waiting.</p>
@@ -109,9 +110,15 @@ function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
                   <button
                     className="min-h-[40px] rounded-full border border-line px-4 text-[14px] font-medium hover:border-ink disabled:opacity-60"
                     disabled={Boolean(h.sending) || busy === h.bioguide_id}
+                    aria-label={h.sending ? `Trying ${h.name} now` : `Try again now: ${h.name}`}
                   >
-                    {busy === h.bioguide_id ? "Queuing…" : d.tried === h.bioguide_id || h.sending ? "Trying now" : "Try again now"}
+                    {busy === h.bioguide_id ? "Queuing…" : h.sending ? "Trying now" : "Try again now"}
                   </button>
+                  {result && "error" in result && result.office === h.bioguide_id && (
+                    <p role="alert" className="mt-1 text-[14px] text-danger">
+                      {result.error}
+                    </p>
+                  )}
                 </Form>
               </li>
             ))}

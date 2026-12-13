@@ -39,9 +39,9 @@ export default function Privacy() {
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>
           If an office's contact form is broken when you send, we keep your message and the details the office needs (your name, address, email
-          and phone), encrypted, so we can send it once the form is fixed. We email you when it's delivered. We delete those details as soon as
-          it's delivered, if you tell us not to send it, or after {HOLD_DAYS} days if the form still doesn't work (we email you then too, with other ways
-          to reach the office).
+          and phone), encrypted, so we can send it once the form is fixed. We email you when it's delivered. If it still can't be delivered
+          after {HOLD_DAYS} days, we stop and email you other ways to reach the office. Either way, we delete those details once we've emailed
+          you. You can also cancel it on the page you see right after sending, which deletes them at once.
         </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.

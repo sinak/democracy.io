@@ -5,6 +5,7 @@
 import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+import { holdable, holdStatement } from "./held-letters.server";
 
 export const MAX_SUBJECT = 200;
 import { MAX_MESSAGE } from "./constants";
@@ -48,7 +49,8 @@ export interface SendOutcome {
   submissionId: string;
   bioguideId: string;
   recipientName: string;
-  status: "success" | "captcha_needed" | "queued" | "error";
+  /** held: the office's form rejected it; it's kept and sent again once the form works (lib/held-letters.server.ts). */
+  status: "success" | "captcha_needed" | "queued" | "held" | "error";
   captchaUrl?: string;
   error?: string;
 }
@@ -64,6 +66,11 @@ export interface SendDeps {
    * (Phantom answers "Missing parameters ($TOPIC)"). One more try is made with it.
    */
   topicFor?: TopicPicker;
+  /**
+   * Keep letters an office's form rejected, to send again once it's fixed. The secret
+   * encrypts the sender's details while they wait. Unset: a rejection is final.
+   */
+  hold?: { secret: string };
 }
 
 /** Picks an office's topic option for a message, from a fresh look at its form. */
@@ -150,7 +157,8 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           result = await attempt();
         }
       }
-      await deps.db
+      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, req.subject);
+      const insert = deps.db
         .prepare(
           `INSERT INTO message_submissions (
              id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
@@ -189,13 +197,15 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           req.isPublic ? 1 : 0,
           req.isPublic ? (req.publicSignature ?? null) : null,
           req.isPublic ? "pending" : null,
-        )
-        .run();
+        );
+      // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
+      if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc)]);
+      else await insert.run();
       outcomes.push({
         submissionId,
         bioguideId: r.bioguideId,
         recipientName: r.recipientName,
-        status: result.status,
+        status: held ? "held" : result.status,
         captchaUrl: "captchaUrl" in result ? result.captchaUrl : undefined,
         error: "error" in result ? result.error : undefined,
       });
@@ -255,7 +265,7 @@ export const MAX_QUEUE_ATTEMPTS = 8;
 
 /** Queue consumer step for one delivery. Returns "retry" to ask the queue to try again later. */
 export async function processQueuedDelivery(
-  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl" | "topicFor">,
+  deps: Pick<SendDeps, "db" | "relay" | "fetchImpl" | "topicFor" | "hold">,
   job: QueuedDelivery,
   attempt: number,
 ): Promise<"done" | "retry"> {
@@ -313,10 +323,16 @@ export async function processQueuedDelivery(
   // sender can be told to use the office's own form.
   const status = result.status === "captcha_needed" ? "error" : result.status;
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
-  // One write for the outcome, so it can't be half-recorded.
-  await deps.db
-    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ?")
-    .bind(status, error, topic ?? null, job.submissionId)
-    .run();
+  // One write for the outcome (and the hold, if the form rejected it), so it can't be half-recorded.
+  const update = deps.db
+    // Only while still queued: a repeated queue delivery mustn't overwrite what another one (or the sender's cancel) recorded.
+    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ? AND delivery_status = 'queued'")
+    .bind(status, error, topic ?? null, job.submissionId);
+  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT)) {
+    const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
+    await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent)]);
+  } else {
+    await update.run();
+  }
   return "done";
 }

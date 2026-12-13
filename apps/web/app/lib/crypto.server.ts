@@ -55,3 +55,37 @@ export async function verifyValue<T>(secret: string, token: string | null | unde
 export async function hashIp(salt: string, ip: string | null): Promise<string | null> {
   return ip ? sha256Hex(`${salt}:${ip}`) : null;
 }
+
+/** An AES-GCM key derived from a secret, one per purpose, so a key for one use never opens another's data. */
+async function sealKey(secret: string, purpose: string): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode("democracy.io sealed values"), info: enc.encode(purpose) },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+/**
+ * Encrypts a JSON value for storage. `bound` (for example the row's id) must be given again to open it,
+ * so a sealed value copied to another row can't be read there.
+ */
+export async function sealValue(secret: string, purpose: string, value: unknown, bound: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(bound) }, await sealKey(secret, purpose), enc.encode(JSON.stringify(value)));
+  return `v1.${b64url(iv)}.${b64url(new Uint8Array(ct))}`;
+}
+
+/** Opens a sealValue, or null if it was sealed with another secret, purpose or binding, or was altered. */
+export async function openValue<T>(secret: string, purpose: string, sealed: string, bound: string): Promise<T | null> {
+  const [v, iv, ct] = sealed.split(".");
+  if (v !== "v1" || !iv || !ct) return null;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv), additionalData: enc.encode(bound) }, await sealKey(secret, purpose), fromB64url(ct));
+    return JSON.parse(new TextDecoder().decode(pt)) as T;
+  } catch {
+    return null;
+  }
+}

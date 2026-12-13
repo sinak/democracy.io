@@ -111,6 +111,8 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       // Phantom said the office needs a topic we didn't send (its form couldn't be read
       // when we picked topics): read it again and pick one from the message.
       topicFor: pickTopicFromForm,
+      // A letter the office's form rejects is kept and sent again once the form works.
+      hold: env.SESSION_SECRET ? { secret: env.SESSION_SECRET } : undefined,
       defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
     },
   );

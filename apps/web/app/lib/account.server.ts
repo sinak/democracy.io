@@ -1,3 +1,4 @@
+import { heldStatusSql } from "./held-letters.server";
 export interface SentBatch {
   batch_id: string;
   at: string;
@@ -12,13 +13,16 @@ export function messageHistory(db: D1Database, userId: string) {
   return db
     .prepare(
       `SELECT batch_id, max(submitted_at) AS at, subject,
-              group_concat(coalesce(recipient_name, bioguide_id) || CASE lower(delivery_status)
+              group_concat(coalesce(recipient_name, bioguide_id) || CASE lower(status)
                 WHEN 'error' THEN ' (didn''t go through)'
+                WHEN 'held' THEN ' (waiting for a form fix)'
+                WHEN 'cancelled' THEN ' (not sent: you cancelled it)'
                 WHEN 'queued' THEN ' (sending)'
                 WHEN 'captcha_needed' THEN ' (not sent: the office''s "are you a person" check wasn''t finished)'
                 ELSE '' END, ', ') AS recipients,
               max(is_public) AS is_public
-       FROM (SELECT * FROM message_submissions WHERE user_id = ? ORDER BY batch_id, coalesce(recipient_name, bioguide_id))
+       FROM (SELECT m.*, ${heldStatusSql("m.")} AS status
+             FROM message_submissions m WHERE m.user_id = ? ORDER BY m.batch_id, coalesce(m.recipient_name, m.bioguide_id))
        GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
     )
     .bind(userId)

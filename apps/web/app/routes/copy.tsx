@@ -9,6 +9,8 @@ const OFFICE_STATUS: Record<string, { text: string; tone: string }> = {
   success: { text: "Delivered", tone: "text-success" },
   queued: { text: "Still sending", tone: "text-body" },
   captcha_needed: { text: "Not delivered yet: the office's form asks for a CAPTCHA", tone: "text-link" },
+  held: { text: "Waiting for a form fix: we'll send it and email you", tone: "text-body" },
+  cancelled: { text: "Not sent: you cancelled it", tone: "text-muted" },
   error: { text: "Didn't go through", tone: "text-danger" },
 };
 

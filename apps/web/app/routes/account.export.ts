@@ -1,6 +1,7 @@
 import type { Route } from "./+types/account.export";
 import { env } from "~/lib/config.server";
 import { requireUser } from "~/lib/auth.server";
+import { heldStatusSql } from "~/lib/held-letters.server";
 
 // Everything tied to the account, as JSON. Messages include what was sent.
 export async function loader({ request }: Route.LoaderArgs) {
@@ -11,8 +12,9 @@ export async function loader({ request }: Route.LoaderArgs) {
     q("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters FROM profiles WHERE user_id = ?"),
     q("SELECT name_prefix, first_name, last_name, phone, updated_at FROM saved_details WHERE user_id = ?"),
     q("SELECT text, created_at FROM about_facts WHERE user_id = ?"),
-    q(`SELECT submitted_at, recipient_name, topic, subject, message_body, state_abbreviation, district, delivery_status, is_public, public_signature
-       FROM message_submissions WHERE user_id = ? ORDER BY submitted_at`),
+    // A letter waiting for a broken form shows as 'held' (and one the sender stopped as 'cancelled').
+    q(`SELECT submitted_at, recipient_name, topic, subject, message_body, state_abbreviation, district, ${heldStatusSql("m.")} AS delivery_status, is_public, public_signature
+       FROM message_submissions m WHERE user_id = ? ORDER BY submitted_at`),
     q(`SELECT c.slug, c.title, c.summary, c.body_markdown, c.status, c.created_at,
          (SELECT json_group_array(json_object('version', v.version_number, 'subject', v.subject, 'letter', v.letter_text, 'created_at', v.created_at))
           FROM campaign_letter_versions v WHERE v.campaign_id = c.id) AS versions

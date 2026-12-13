@@ -2,6 +2,8 @@ import { createRequestHandler } from "react-router";
 import * as Sentry from "@sentry/cloudflare";
 import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.server";
 import { pickTopicFromForm } from "../app/lib/deliver.server";
+import { processResend, type QueuedResend } from "../app/lib/held-letters.server";
+import { heldDeps } from "../app/lib/held-letters-env.server";
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
@@ -15,7 +17,7 @@ const requestHandler = createRequestHandler(
   import.meta.env.MODE,
 );
 
-type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string };
+type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string; SESSION_SECRET?: string };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -80,13 +82,25 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     return out;
   },
 
-  // Background deliveries when the relay or Phantom was briefly down.
+  // Background deliveries when the relay or Phantom was briefly down, and resends of
+  // letters an office's broken form rejected (lib/held-letters.server.ts).
   async queue(batch, env: WorkerEnv) {
     for (const msg of batch.messages) {
-      const job = msg.body as QueuedDelivery;
+      const job = msg.body as QueuedDelivery | QueuedResend;
       try {
+        if (job.kind === "resend") {
+          const deps = heldDeps();
+          if (deps) await processResend(deps, job);
+          msg.ack();
+          continue;
+        }
         const r = await processQueuedDelivery(
-          { db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET }, topicFor: pickTopicFromForm },
+          {
+            db: env.DB,
+            relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
+            topicFor: pickTopicFromForm,
+            hold: env.SESSION_SECRET ? { secret: env.SESSION_SECRET } : undefined,
+          },
           job,
           msg.attempts,
         );
@@ -130,9 +144,9 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
       // Already reported above, job by job.
     }
   },
-} satisfies ExportedHandler<WorkerEnv, QueuedDelivery>);
+} satisfies ExportedHandler<WorkerEnv, QueuedDelivery | QueuedResend>);
 
 export default {
   ...handler,
   fetch: (request, env, ctx) => (handler.fetch as ExportedHandlerFetchHandler<WorkerEnv>)(withoutTraceHeaders(request), env, ctx),
-} satisfies ExportedHandler<WorkerEnv, QueuedDelivery>;
+} satisfies ExportedHandler<WorkerEnv, QueuedDelivery | QueuedResend>;

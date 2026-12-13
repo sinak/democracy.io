@@ -99,7 +99,8 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   return {
     token: token!,
-    address: { label: address.address, state: address.state, hasUnit: hasUnit(address) },
+    // Ask for a unit only where the address may have one: not a single home, and none given yet.
+    address: { label: address.address, state: address.state, askUnit: !hasUnit(address) && address.units !== false, units: address.units === true },
     offices: legislators.map((l) => {
       const form = forms.find((f) => f.bioguideId === l.bioguideId)!;
       return {
@@ -519,7 +520,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     Change address
                   </Link>
                 </div>
-                {!d.address.hasUnit && (
+                {d.address.askUnit && (
                   // Not on the address form (every unit is in the same district), but
                   // offices use the full address to write back by post.
                   <div className="mt-3 flex flex-col gap-1">
@@ -527,7 +528,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       Apartment or unit <span className="font-normal text-muted">(optional)</span>
                     </label>
                     <p id="unit-hint" className="text-[14px] text-muted">
-                      Leave it blank for a house. If you have one, add it so replies by mail reach you.
+                      {d.address.units
+                        ? "This address has more than one unit. Add yours so replies by mail reach you."
+                        : "Leave it blank for a house. If you have one, add it so replies by mail reach you."}
                     </p>
                     <input
                       id="unit"

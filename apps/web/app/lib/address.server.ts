@@ -6,6 +6,12 @@ import { stateByCode, unitLine } from "@dio/core";
 export interface VerifiedAddress extends CanonicalAddress {
   district: string;
   state: string;
+  /**
+   * Whether the Postal Service knows more than one unit at this address: true for an
+   * apartment building or office block, false for a single home or business, unset
+   * when Smarty couldn't tell (or the address was signed before we kept this).
+   */
+  units?: boolean;
 }
 
 interface SmartyCandidate {
@@ -13,7 +19,20 @@ interface SmartyCandidate {
   delivery_line_2?: string;
   last_line?: string;
   components: Record<string, string | undefined>;
-  metadata: { county_name?: string; congressional_district?: string };
+  metadata: { county_name?: string; congressional_district?: string; record_type?: string };
+  analysis?: { dpv_match_code?: string; dpv_footnotes?: string };
+}
+
+/**
+ * Reads the Postal Service's answer to "does this address have units?" from Smarty:
+ * a match that needs a unit and didn't get one (DPV "D", footnote N1) or a highrise
+ * record ("H") has units; a full match on any other record is a single delivery point.
+ */
+export function unitsAt(c: Pick<SmartyCandidate, "metadata" | "analysis">): boolean | undefined {
+  const dpv = c.analysis?.dpv_match_code;
+  if (dpv === "D" || /N1/.test(c.analysis?.dpv_footnotes ?? "") || c.metadata?.record_type === "H") return true;
+  if (dpv === "Y") return false;
+  return undefined;
 }
 
 export function fromSmarty(c: SmartyCandidate): VerifiedAddress | null {
@@ -26,6 +45,7 @@ export function fromSmarty(c: SmartyCandidate): VerifiedAddress | null {
     county: c.metadata.county_name,
     district: rawDistrict === "AL" ? "0" : String(parseInt(rawDistrict, 10)),
     state,
+    units: unitsAt(c),
     components: {
       primaryNumber: comp.primary_number,
       streetName: comp.street_name,

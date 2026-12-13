@@ -1,12 +1,10 @@
 // Wires held letters (lib/held-letters.server.ts) to the Worker's bindings, for the queue consumer, cron and admin page.
 import { noFormOffice } from "@dio/core";
-import { env, siteUrl } from "./config.server";
-import { signValue } from "./crypto.server";
+import { env } from "./config.server";
 import { sendEmail } from "./email.server";
-import { formsFor, recipientName, sessionSecret } from "./flow.server";
+import { formsFor, recipientName } from "./flow.server";
 import type { HeldDeps, Office, QueuedResend } from "./held-letters.server";
 import { getLegislatorData } from "./legislators.server";
-import { COPY_LINK_TTL } from "./message-copy.server";
 import { topicOptions } from "./potc.server";
 import { topicFromForm } from "./topics.server";
 
@@ -44,7 +42,6 @@ export function heldDeps(): HeldDeps | null {
     queue: env.DELIVERY_QUEUE ? { send: async (body: QueuedResend, opts) => void (await env.DELIVERY_QUEUE!.send(body, opts)) } : undefined,
     send: (m) => sendEmail(m),
     office: officeContact,
-    copyLink: async (id) => `${siteUrl()}/copy?t=${encodeURIComponent(await signValue(sessionSecret(), { kind: "copy", ids: [id] }, COPY_LINK_TTL))}`,
     topicFor: currentTopic,
   };
 }

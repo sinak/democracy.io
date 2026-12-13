@@ -256,6 +256,60 @@ describe("sending held letters again", () => {
     expect((await runHeldLetters({ ...d, now: () => t0 + 13 * 3600_000 })).probed).toEqual(["S001194"]);
   });
 
+  it("rotates probes, so one letter that can never go doesn't keep the others from being tried", async () => {
+    const a = await holdOne("a@example.com");
+    const b = await holdOne("b@example.com");
+    const tried: string[] = [];
+    const { d, queued } = deps({ answer: (_id) => json({ status: "error", message: FORM_ERROR }) });
+    let t = Date.now() + 7 * 3600_000;
+    for (let i = 0; i < 4; i++) {
+      await runHeldLetters({ ...d, now: () => t });
+      const job = queued.at(-1)!.body;
+      tried.push(job.submissionId);
+      await processResend({ ...d, now: () => t }, job);
+      t += 25 * 3600_000;
+    }
+    expect(tried).toEqual([a.submissionId, b.submissionId, a.submissionId, b.submissionId]);
+  });
+
+  it("starts a new letter no sooner than its office's backoff", async () => {
+    await holdOne("a@example.com");
+    const { d, queued } = deps();
+    const t0 = Date.now() + 7 * 3600_000;
+    await runHeldLetters({ ...d, now: () => t0 });
+    await processResend({ ...d, now: () => t0 }, queued[0].body);
+    const b = await holdOne("b@example.com");
+    // The office waits 12 hours from t0; the new letter doesn't get its own 6-hour try.
+    expect(Date.parse((await heldRow(b.submissionId)).next_try_at) - t0).toBeGreaterThanOrEqual(12 * 3600_000 - 1000);
+  });
+
+  it("can't be held again by a repeated queue delivery after the sender cancelled", async () => {
+    const queuedJobs: QueuedDelivery[] = [];
+    const [o] = await sendMessages(req([schatz]), {
+      db,
+      relay,
+      defaultCampaignTag: "d",
+      hold: { secret: HOLD_SECRET },
+      queue: { send: async (b) => void queuedJobs.push(b) },
+      fetchImpl: fakeRelay(() => new Response("down", { status: 502 })),
+    });
+    const consumer = { db, relay, hold: { secret: HOLD_SECRET }, fetchImpl: fakeRelay(() => json({ status: "error", message: FORM_ERROR })) };
+    // The queue delivers the same message twice (at-least-once). The second has read 'queued' and is
+    // filling the form while the first records the failure and the sender cancels.
+    const second = {
+      ...consumer,
+      fetchImpl: fakeRelay(async () => {
+        await processQueuedDelivery(consumer, queuedJobs[0], 1);
+        expect(await cancelHeld(db, o.submissionId)).toBe("cancelled");
+        return json({ status: "error", message: FORM_ERROR });
+      }),
+    };
+    await processQueuedDelivery(second, queuedJobs[0], 1);
+    expect(await heldRow(o.submissionId)).toBeNull();
+    const m = await db.prepare("SELECT delivery_error FROM message_submissions WHERE id = ?").bind(o.submissionId).first<any>();
+    expect(m.delivery_error).toMatch(/^cancelled_by_sender/);
+  });
+
   it("never sends one letter twice, even when the queue repeats or a run recovered it", async () => {
     const a = await holdOne();
     let release!: () => void;
@@ -276,7 +330,7 @@ describe("sending held letters again", () => {
     const x = deps({ answer: () => json({ status: "success" }) });
     await retryOfficeNow(x.d, "S001194");
     const stale = x.queued[0].body;
-    await runHeldLetters({ ...x.d, now: () => Date.now() + 45 * 60_000 });
+    await runHeldLetters({ ...x.d, now: () => Date.now() + 4 * 3600_000 });
     expect(await heldRow(c.submissionId)).toMatchObject({ state: "waiting", claim: null });
     await processResend(x.d, stale);
     expect(x.seen).toHaveLength(0);
@@ -325,6 +379,9 @@ describe("sending held letters again", () => {
     expect((await status(a.submissionId))!.delivery_status).toBe("success");
     expect(await heldRow(a.submissionId)).toMatchObject({ state: "notifying", notify: "delivered" });
     fail = false;
+    // Not picked up again while the first email may still be going out.
+    await runHeldLetters({ ...d, now: () => Date.now() + 60_000 });
+    expect(sent).toHaveLength(0);
     await runHeldLetters({ ...d, now: () => Date.now() + 2 * 3600_000 });
     expect(sent[0].subject).toBe("Your message to Sen. Brian Schatz was delivered");
     expect(await heldRow(a.submissionId)).toBeNull();
@@ -376,11 +433,17 @@ describe("sending held letters again", () => {
     expect(m.delivery_error).toMatch(/^cancelled_by_sender: An error/);
     expect(await cancelHeld(db, a.submissionId)).toBe("gone");
     expect((await messageHistory(db, "u2")).results[0].recipients).toBe("Sen. Brian Schatz (not sent: you cancelled it)");
-    // One that's being sent right now can't be stopped.
+    // One queued but not started yet can still be stopped, and its queue message then does nothing.
     const b = await holdOne("b@example.com");
-    const { d } = deps();
+    const { d, queued, seen } = deps();
     await retryOfficeNow(d, "S001194");
-    expect(await cancelHeld(db, b.submissionId)).toBe("sending");
+    expect(await cancelHeld(db, b.submissionId)).toBe("cancelled");
+    await processResend(d, queued[0].body);
+    expect(seen).toHaveLength(0);
+    // One being sent right now can't.
+    const c = await holdOne("c@example.com");
+    await db.prepare("UPDATE held_letters SET state = 'sending', claim = 'x' WHERE submission_id = ?").bind(c.submissionId).run();
+    expect(await cancelHeld(db, c.submissionId)).toBe("sending");
   });
 
   it("shows a held letter as waiting in the account history", async () => {
@@ -397,11 +460,10 @@ describe("emails", () => {
     expect(e.text).toContain("December 13");
     expect(e.html).toContain("Sen. Brian Schatz");
     expect(gaveUpEmail("a@example.com", "Sen. X", "2026-12-13T06:00:00Z", null, "expired").text).toContain("(202) 224-3121");
-    const site = gaveUpEmail("a@example.com", "Sen. X", "2026-12-13T06:00:00Z", { name: "Sen. X", phone: null, contactUrl: null, website: "https://x.senate.gov" }, "expired", "https://democracy.io/copy?t=abc");
-    // A homepage isn't called a contact form, and the letter comes back to them.
+    const site = gaveUpEmail("a@example.com", "Sen. X", "2026-12-13T06:00:00Z", { name: "Sen. X", phone: null, contactUrl: null, website: "https://x.senate.gov" }, "expired");
+    // A homepage isn't called a contact form.
     expect(site.text).toContain("website, https://x.senate.gov");
     expect(site.text).not.toContain("contact form yourself");
-    expect(site.text).toContain("View your message: https://democracy.io/copy?t=abc");
   });
 
   it("seals values so only the same secret, purpose and binding open them", async () => {

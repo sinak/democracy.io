@@ -22,6 +22,7 @@ CREATE TABLE held_letters (
   started_at TEXT,
   last_tried_at TEXT,
   notify TEXT CHECK (notify IS NULL OR notify IN ('delivered', 'expired', 'no_form', 'captcha')),
+  outcome_at TEXT,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );

@@ -33,13 +33,15 @@ const PURPOSE = "held-letter";
 const RETRY_HOURS = [6, 12];
 const DAILY_HOURS = 24;
 /** A resend still queued this long after it was due was lost: put it back. */
-const QUEUED_STALE_MINUTES = 30;
+const QUEUED_STALE_MINUTES = 180;
 /** A resend whose send started this long ago never finished (the Worker died): put it back. */
 const SENDING_STALE_MINUTES = 120;
 /** Probes queued per cron run, and letters queued at once when an office's form works again. */
 const PROBES_PER_RUN = 25;
-const RELEASE_PER_PROBE = 50;
-/** Outcome emails that keep failing are dropped (with the row) this long after expiry. */
+const RELEASE_PER_PROBE = 500;
+/** An outcome email being sent now isn't picked up by the hourly retry before this. */
+const NOTIFY_LEASE_MINUTES = 10;
+/** Outcome emails that keep failing are dropped (with the row) this long after the outcome. */
 const NOTIFY_GRACE_DAYS = 3;
 
 /** The answer Phantom gives when an office's form no longer matches its YAML. */
@@ -85,10 +87,14 @@ export async function holdStatement(db: D1Database, secret: string, submissionId
   return db
     .prepare(
       `INSERT INTO held_letters (submission_id, bioguide_id, payload, state, attempts, next_try_at, created_at, expires_at)
-       SELECT ?, ?, ?, 'waiting', 0, ?, ?, ? WHERE EXISTS (SELECT 1 FROM message_submissions WHERE id = ?)
+       SELECT ?1, ?2, ?3, 'waiting', 0,
+              -- Not before the office's own next try: a new letter mustn't cut its backoff short.
+              max(?4, coalesce((SELECT max(next_try_at) FROM held_letters WHERE bioguide_id = ?2 AND state = 'waiting'), ?4)), ?5, ?6
+       -- Only for a failed message the sender hasn't cancelled (a repeated queue delivery can't bring one back).
+       WHERE EXISTS (SELECT 1 FROM message_submissions WHERE id = ?1 AND delivery_status = 'error' AND coalesce(delivery_error, '') NOT LIKE '${CANCELLED_PREFIX}%')
        ON CONFLICT (submission_id) DO NOTHING`,
     )
-    .bind(submissionId, potc.bio_id, payload, nextTryAfter(0, now), iso(now), iso(now + HOLD_DAYS * 86400_000), submissionId);
+    .bind(submissionId, potc.bio_id, payload, nextTryAfter(0, now), iso(now), iso(now + HOLD_DAYS * 86400_000));
 }
 
 export interface Office {
@@ -114,8 +120,6 @@ export interface HeldDeps {
   queue?: { send(body: QueuedResend, opts?: { delaySeconds?: number }): Promise<void> };
   send?: (m: OutgoingEmail) => Promise<unknown>;
   office?: (bioguideId: string) => Promise<Office | null>;
-  /** A link to a copy of the letter, for the give-up email (the /copy page). */
-  copyLink?: (submissionId: string) => Promise<string | null>;
   /**
    * The topic to send with a held letter: the one it has if the office's form still offers it,
    * otherwise a fresh pick from the message (a form fix often replaces the topic list).
@@ -152,7 +156,6 @@ export function gaveUpEmail(
   sentAt: string,
   office: Office | null,
   why: Exclude<Notice, "delivered">,
-  copyUrl?: string | null,
 ): OutgoingEmail {
   const reasons: Record<typeof why, string> = {
     expired: `Democracy.io still couldn't get it through the office's contact form after ${HOLD_DAYS} days of trying, so we've stopped.`,
@@ -174,10 +177,8 @@ export function gaveUpEmail(
     [
       `We're sorry: we couldn't deliver the message you wrote on Democracy.io on ${day(sentAt)} to ${recipient}. ${reasons[why]}`,
       reach,
-      ...(copyUrl ? ["Your message is at the link below for 30 days, so you can copy it."] : []),
       "We've deleted the contact details we kept to send it.",
     ],
-    copyUrl ? { label: "View your message", url: copyUrl } : undefined,
   );
 }
 
@@ -188,6 +189,7 @@ interface HeldRow {
   attempts: number;
   expires_at: string;
   notify: Notice | null;
+  outcome_at: string | null;
   created_at: string;
   recipient_name: string | null;
   submitted_at: string | null;
@@ -195,7 +197,7 @@ interface HeldRow {
 }
 
 // LEFT JOIN: a held row whose message record is gone must still be swept.
-const ROW_SQL = `SELECT h.submission_id, h.bioguide_id, h.payload, h.attempts, h.expires_at, h.notify, h.created_at,
+const ROW_SQL = `SELECT h.submission_id, h.bioguide_id, h.payload, h.attempts, h.expires_at, h.notify, h.outcome_at, h.created_at,
     m.recipient_name, m.submitted_at, m.delivery_status
   FROM held_letters h LEFT JOIN message_submissions m ON m.id = h.submission_id`;
 
@@ -204,6 +206,8 @@ async function open(deps: HeldDeps, row: HeldRow) {
 }
 
 const nowOf = (deps: HeldDeps) => deps.now?.() ?? Date.now();
+/** When the hourly retry may pick up an outcome email that's being sent right now. */
+const lease = (deps: HeldDeps) => iso(nowOf(deps) + NOTIFY_LEASE_MINUTES * 60_000);
 
 /**
  * Emails the sender the recorded outcome, then deletes the row and their details.
@@ -218,14 +222,14 @@ async function notify(deps: HeldDeps, row: HeldRow) {
     try {
       if (row.notify === "delivered") await deps.send(deliveredEmail(to, recipient, sentAt));
       else {
+        // No link to the letter: the address was typed, not proven, and they may not have asked for a copy.
         const office = (await deps.office?.(row.bioguide_id).catch(() => null)) ?? null;
-        const copy = row.submitted_at ? await deps.copyLink?.(row.submission_id).catch(() => null) : null;
-        await deps.send(gaveUpEmail(to, recipient, sentAt, office, row.notify, copy));
+        await deps.send(gaveUpEmail(to, recipient, sentAt, office, row.notify));
       }
     } catch (err) {
       // Never log the address. Past the grace period, drop it with its details.
       console.error("held letter email failed", (err as Error).name);
-      if (iso(nowOf(deps)) < iso(Date.parse(row.expires_at) + NOTIFY_GRACE_DAYS * 86400_000)) {
+      if (nowOf(deps) < Date.parse(row.outcome_at ?? iso(nowOf(deps))) + NOTIFY_GRACE_DAYS * 86400_000) {
         await deps.db
           .prepare("UPDATE held_letters SET next_try_at = ? WHERE submission_id = ? AND state = 'notifying'")
           .bind(iso(nowOf(deps) + 3600_000), row.submission_id)
@@ -244,14 +248,16 @@ async function notify(deps: HeldDeps, row: HeldRow) {
 async function finish(deps: HeldDeps, row: HeldRow, why: Notice, claim?: string): Promise<boolean> {
   const owned = claim ? "state = 'sending' AND claim = ?" : "state = 'waiting'";
   const r = await deps.db
-    .prepare(`UPDATE held_letters SET state = 'notifying', notify = ?, claim = NULL, next_try_at = ? WHERE submission_id = ? AND ${owned}`)
-    .bind(why, iso(nowOf(deps)), row.submission_id, ...(claim ? [claim] : []))
+    .prepare(`UPDATE held_letters SET state = 'notifying', notify = ?, outcome_at = ?, claim = NULL, next_try_at = ? WHERE submission_id = ? AND ${owned}`)
+    .bind(why, iso(nowOf(deps)), lease(deps), row.submission_id, ...(claim ? [claim] : []))
     .run();
   if (r.meta.changes !== 1) return false;
-  if (why === "no_form") {
-    await deps.db.prepare("UPDATE message_submissions SET delivery_error = 'no_contact_form' WHERE id = ? AND delivery_status = 'error'").bind(row.submission_id).run();
+  // Say why it ended, so triage doesn't keep counting it as a broken form.
+  const reason = why === "no_form" ? "no_contact_form" : why === "captcha" ? "captcha_after_retry" : null;
+  if (reason) {
+    await deps.db.prepare("UPDATE message_submissions SET delivery_error = ? WHERE id = ? AND delivery_status = 'error'").bind(reason, row.submission_id).run();
   }
-  await notify(deps, { ...row, notify: why });
+  await notify(deps, { ...row, notify: why, outcome_at: iso(nowOf(deps)) });
   return true;
 }
 
@@ -260,8 +266,12 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
   if (!deps.queue) return false;
   const now = nowOf(deps);
   const claim = randomToken(12);
+  // A probe is queued only if none of its office's letters is already out, in the same statement.
   const r = await deps.db
-    .prepare("UPDATE held_letters SET state = 'queued', claim = ?, queued_at = ? WHERE submission_id = ? AND state = 'waiting' AND expires_at > ?")
+    .prepare(
+      `UPDATE held_letters SET state = 'queued', claim = ?, queued_at = ? WHERE submission_id = ? AND state = 'waiting' AND expires_at > ?
+       ${probe ? "AND NOT EXISTS (SELECT 1 FROM held_letters o WHERE o.bioguide_id = held_letters.bioguide_id AND o.state IN ('queued', 'sending'))" : ""}`,
+    )
     .bind(claim, iso(now + delaySeconds * 1000), submissionId, iso(now))
     .run();
   if (r.meta.changes !== 1) return false;
@@ -270,7 +280,7 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
     return true;
   } catch (err) {
     // Not queued: let a later run pick it up.
-    await deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL, queued_at = NULL WHERE submission_id = ? AND claim = ?").bind(submissionId, claim).run();
+    await deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL, queued_at = NULL WHERE submission_id = ? AND claim = ? AND state = 'queued'").bind(submissionId, claim).run();
     throw err;
   }
 }
@@ -313,7 +323,11 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
   }
   // Outcome emails that failed before.
   const unsent = (await deps.db.prepare(`${ROW_SQL} WHERE h.state = 'notifying' AND h.next_try_at <= ? LIMIT 50`).bind(ts).all<HeldRow>()).results;
-  for (const row of unsent) await notify(deps, row);
+  for (const row of unsent) {
+    // Take it first, so two runs (or a run and the consumer) can't both email.
+    const took = await deps.db.prepare("UPDATE held_letters SET next_try_at = ? WHERE submission_id = ? AND state = 'notifying' AND next_try_at <= ?").bind(lease(deps), row.submission_id, ts).run();
+    if (took.meta.changes === 1) await notify(deps, row);
+  }
 
   const probed: string[] = [];
   for (const o of offices) {
@@ -330,7 +344,8 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
     // The letter that's been due longest, or (after someone else's success) the oldest.
     const probe = await deps.db
       .prepare(
-        "SELECT submission_id FROM held_letters WHERE bioguide_id = ? AND state = 'waiting' AND expires_at > ? ORDER BY next_try_at > ?, next_try_at, created_at LIMIT 1",
+        // Fewest tries first, so one letter that can never go (say, it lacks a field the fixed form now needs) can't keep the others waiting.
+        "SELECT submission_id FROM held_letters WHERE bioguide_id = ? AND state = 'waiting' AND expires_at > ? ORDER BY next_try_at > ?, attempts, created_at LIMIT 1",
       )
       .bind(o.bioguide_id, ts, ts)
       .first<{ submission_id: string }>();
@@ -345,7 +360,7 @@ export async function retryOfficeNow(deps: HeldDeps, bioguideId: string): Promis
   const busy = await deps.db.prepare("SELECT 1 AS x FROM held_letters WHERE bioguide_id = ? AND state IN ('queued', 'sending') LIMIT 1").bind(bioguideId).first();
   if (busy) return "busy";
   const probe = await deps.db
-    .prepare("SELECT submission_id FROM held_letters WHERE bioguide_id = ? AND state = 'waiting' AND expires_at > ? ORDER BY created_at LIMIT 1")
+    .prepare("SELECT submission_id FROM held_letters WHERE bioguide_id = ? AND state = 'waiting' AND expires_at > ? ORDER BY attempts, created_at LIMIT 1")
     .bind(bioguideId, ts)
     .first<{ submission_id: string }>();
   if (!probe) return "none";
@@ -361,7 +376,9 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     .bind(iso(now), iso(now), job.submissionId, job.claim)
     .run();
   if (took.meta.changes !== 1) return;
-  const row = (await deps.db.prepare(`${ROW_SQL} WHERE h.submission_id = ?`).bind(job.submissionId).first<HeldRow>())!;
+  const row = await deps.db.prepare(`${ROW_SQL} WHERE h.submission_id = ?`).bind(job.submissionId).first<HeldRow>();
+  // Deleted in between (the sender deleted their account).
+  if (!row) return;
   const mine = "submission_id = ? AND state = 'sending' AND claim = ?";
   const drop = () => deps.db.prepare(`DELETE FROM held_letters WHERE ${mine}`).bind(row.submission_id, job.claim).run();
   if (row.delivery_status !== "error") {
@@ -390,7 +407,9 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
   // A form fix often replaces the topic list: send a topic the office offers today.
   const fresh = await deps.topicFor?.(row.bioguide_id, potc.fields.$TOPIC, text).catch(() => undefined);
   if (fresh && fresh !== potc.fields.$TOPIC) potc = { ...potc, fields: { ...potc.fields, $TOPIC: fresh } };
-  const fill = async (msg: POTCMessage): Promise<DeliveryResult | "unreachable"> => {
+  const fill = async (msg: POTCMessage): Promise<DeliveryResult | "unreachable" | "expired"> => {
+    // Checked right before every send: the topic lookup takes time, and nothing goes out after the deadline.
+    if (iso(nowOf(deps)) >= row.expires_at) return "expired";
     try {
       return await fillOutForm(deps.relay, msg, deps.fetchImpl);
     } catch (err) {
@@ -400,12 +419,16 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
   };
   let result = await fill(potc);
   // Nothing was sent (Phantom checks required fields first): the form gained a topic field.
-  if (result !== "unreachable" && result.status === "error" && !potc.fields.$TOPIC && missingTopic(result.error)) {
+  if (typeof result === "object" && result.status === "error" && !potc.fields.$TOPIC && missingTopic(result.error)) {
     const topic = await deps.topicFor?.(row.bioguide_id, undefined, text).catch(() => undefined);
     if (topic) {
       potc = { ...potc, fields: { ...potc.fields, $TOPIC: topic } };
       result = await fill(potc);
     }
+  }
+  if (result === "expired") {
+    await finish(deps, row, "expired", job.claim);
+    return;
   }
   if (result === "unreachable") {
     // Our relay or Phantom is down: says nothing about the form. Try again in an hour, without using up a try.
@@ -416,16 +439,21 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     return;
   }
   if (result.status === "success") {
-    const r = await deps.db.batch([
-      deps.db.prepare(`UPDATE held_letters SET state = 'notifying', notify = 'delivered', claim = NULL, next_try_at = ? WHERE ${mine}`).bind(iso(now), row.submission_id, job.claim),
+    const record = () =>
+      deps.db.batch([
+        deps.db
+          .prepare(`UPDATE held_letters SET state = 'notifying', notify = 'delivered', outcome_at = ?, claim = NULL, next_try_at = ? WHERE ${mine}`)
+          .bind(iso(nowOf(deps)), lease(deps), row.submission_id, job.claim),
       deps.db
         .prepare(
           `UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL, delivery_url = NULL, topic = coalesce(?, topic)
            WHERE id = ? AND EXISTS (SELECT 1 FROM held_letters WHERE submission_id = ? AND state = 'notifying' AND notify = 'delivered')`,
         )
         .bind(potc.fields.$TOPIC ?? null, row.submission_id, row.submission_id),
-    ]);
-    if (r[0].meta.changes) await notify(deps, { ...row, notify: "delivered" });
+      ]);
+    // The office has it: recording that must not fail quietly, or a stale-row recovery would send it again.
+    const r = await record().catch(() => record());
+    if (r[0].meta.changes) await notify(deps, { ...row, notify: "delivered", outcome_at: iso(nowOf(deps)) });
     if (job.probe) await releaseOffice(deps, row.bioguide_id);
     return;
   }
@@ -435,7 +463,9 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     return;
   }
   // Still broken. Push back the whole office, not just this letter, so it's tried on the schedule.
-  const next = nextTryAfter(row.attempts + 1, now);
+  // The office's round, not this letter's: probes rotate through its letters.
+  const round = (await deps.db.prepare("SELECT max(attempts) AS n FROM held_letters WHERE bioguide_id = ?").bind(row.bioguide_id).first<{ n: number | null }>())?.n ?? 0;
+  const next = nextTryAfter(round + 1, now);
   await deps.db.batch([
     deps.db.prepare(`UPDATE held_letters SET state = 'waiting', claim = NULL, next_try_at = ?, attempts = attempts + 1 WHERE ${mine}`).bind(next, row.submission_id, job.claim),
     deps.db.prepare("UPDATE held_letters SET next_try_at = max(next_try_at, ?) WHERE bioguide_id = ? AND state = 'waiting'").bind(next, row.bioguide_id),
@@ -444,6 +474,8 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
 
 /** An office's form delivered its probe: queue the rest of its letters now, 15 seconds apart. */
 async function releaseOffice(deps: HeldDeps, bioguideId: string) {
+  // Any that can't be queued now are due at the next hourly run.
+  await deps.db.prepare("UPDATE held_letters SET next_try_at = ? WHERE bioguide_id = ? AND state = 'waiting'").bind(iso(nowOf(deps)), bioguideId).run();
   const rest = (
     await deps.db
       .prepare("SELECT submission_id FROM held_letters WHERE bioguide_id = ? AND state = 'waiting' AND expires_at > ? ORDER BY created_at LIMIT ?")
@@ -477,19 +509,21 @@ export const CANCELLED_PREFIX = "cancelled_by_sender";
  * mark it cancelled and take it off any public letter page.
  */
 export async function cancelHeld(db: D1Database, submissionId: string): Promise<"cancelled" | "sending" | "delivered" | "gone"> {
-  const r = await db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND state = 'waiting'").bind(submissionId).run();
-  if (r.meta.changes === 1) {
-    await db
+  // One batch (one transaction): mark it cancelled and private while its hold still waits, then drop the hold.
+  // A queued resend that hasn't started yet can still be stopped: its consumer finds nothing to take.
+  const cancellable = "state IN ('waiting', 'queued')";
+  const [, r] = await db.batch([
+    db
       .prepare(
         `UPDATE message_submissions SET delivery_error = ? || ': ' || coalesce(delivery_error, ''), is_public = 0, public_signature = NULL, moderation_status = NULL
-         WHERE id = ? AND delivery_status = 'error'`,
+         WHERE id = ? AND delivery_status = 'error' AND EXISTS (SELECT 1 FROM held_letters WHERE submission_id = ? AND ${cancellable})`,
       )
-      .bind(CANCELLED_PREFIX, submissionId)
-      .run();
-    return "cancelled";
-  }
+      .bind(CANCELLED_PREFIX, submissionId, submissionId),
+    db.prepare(`DELETE FROM held_letters WHERE submission_id = ? AND ${cancellable}`).bind(submissionId),
+  ]);
+  if (r.meta.changes === 1) return "cancelled";
   const held = await db.prepare("SELECT state, notify FROM held_letters WHERE submission_id = ?").bind(submissionId).first<{ state: string; notify: string | null }>();
-  if (held?.state === "queued" || held?.state === "sending") return "sending";
+  if (held?.state === "sending") return "sending";
   if (held?.notify === "delivered") return "delivered";
   const m = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(submissionId).first<{ delivery_status: string }>();
   return m?.delivery_status === "success" ? "delivered" : "gone";

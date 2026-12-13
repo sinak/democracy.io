@@ -325,7 +325,8 @@ export async function processQueuedDelivery(
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
   // One write for the outcome (and the hold, if the form rejected it), so it can't be half-recorded.
   const update = deps.db
-    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ?")
+    // Only while still queued: a repeated queue delivery mustn't overwrite what another one (or the sender's cancel) recorded.
+    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ? AND delivery_status = 'queued'")
     .bind(status, error, topic ?? null, job.submissionId);
   if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT)) {
     const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;

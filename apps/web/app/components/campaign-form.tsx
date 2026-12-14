@@ -1,5 +1,6 @@
 import { ORGANIZER_UPDATES } from "~/lib/constants";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { DEFAULT_END_TZ, END_TIME_ZONES, formatEnd, validTimeZone, zonedToUtc } from "~/lib/campaign-end";
 import { Form } from "react-router";
 import { suggestChangeKind as suggestKind } from "~/lib/letter-diff";
 import { ErrorList, buttonOutline, buttonPrimary, inputClass, labelClass } from "./site";
@@ -18,6 +19,9 @@ export interface CampaignFormValues {
   askForUpdates: boolean;
   organizationName: string;
   organizationUrl: string;
+  /** "YYYY-MM-DDTHH:MM" in endsTz, or "" for no end. */
+  endsAt: string;
+  endsTz: string;
 }
 
 export const EMPTY_CAMPAIGN: CampaignFormValues = {
@@ -34,6 +38,8 @@ export const EMPTY_CAMPAIGN: CampaignFormValues = {
   askForUpdates: false,
   organizationName: "",
   organizationUrl: "",
+  endsAt: "",
+  endsTz: "",
 };
 
 export function CampaignForm({
@@ -44,6 +50,7 @@ export function CampaignForm({
   mode,
   versionNote,
   original,
+  savedEnds,
   archived = false,
 }: {
   values: CampaignFormValues;
@@ -53,6 +60,8 @@ export function CampaignForm({
   mode: "create" | "edit-draft" | "edit-published";
   versionNote?: { number: number } | null;
   original?: { subject: string; letter: string } | null;
+  /** The end time as saved (not as last submitted), so an untouched field keeps what's saved. */
+  savedEnds?: { endsAt: string; endsTz: string };
   /** An ended campaign: offer to reopen it with whatever is on screen. */
   archived?: boolean;
 }) {
@@ -141,6 +150,7 @@ export function CampaignForm({
             Goal (people who write)
             <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field bg-paper px-2.5 py-2 text-ink placeholder:text-placeholder focus:border-ink" />
           </label>
+          <EndField key={`${values.endsAt}|${values.endsTz}`} endsAt={values.endsAt} endsTz={values.endsTz} was={savedEnds ?? values} />
           <label className="flex items-center gap-2.5 text-[15px]">
             <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-link" />
             Organized by an organization
@@ -189,7 +199,7 @@ export function CampaignForm({
         <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-paper-2 p-5">
           <h2 className="font-display text-lg font-semibold">What supporters see</h2>
           <p className="text-sm leading-normal text-body">
-            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators; you never see their address or email.
+            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators. You see how many wrote each day and from which states and districts, never their names, addresses or emails.
           </p>
         </section>
       </aside>
@@ -207,7 +217,91 @@ function Check({ name, children, defaultChecked }: { name: string; children: Rea
 }
 
 function greetingHint(recipients: CampaignFormValues["recipients"]): string {
-  if (recipients === "senate") return 'We add "Dear Senator …," for each office.';
-  if (recipients === "house") return "We add a greeting with the House member's title and last name.";
-  return "We add a greeting with each office's title and last name.";
+  const sign = "and sign it with each supporter's name, city and state.";
+  if (recipients === "senate") return `We add "Dear Senator …," for each office ${sign}`;
+  if (recipients === "house") return `We add a greeting with the House member's title and last name, ${sign}`;
+  return `We add a greeting with each office's title and last name (like "Dear Senator Durbin,") ${sign}`;
+}
+
+/** The optional end date: a date and time, in a time zone the organizer picks (their own by default). */
+function EndField({ endsAt, endsTz, was }: { endsAt: string; endsTz: string; was: { endsAt: string; endsTz: string } }) {
+  const [value, setValue] = useState(endsAt);
+  const [tz, setTz] = useState(endsTz || DEFAULT_END_TZ);
+  const [extra, setExtra] = useState<string | null>(endsTz && !END_TIME_ZONES.some((z) => z.id === endsTz) ? endsTz : null);
+  const input = useRef<HTMLInputElement>(null);
+  const [half, setHalf] = useState(false);
+  // A new end time starts in the organizer's own zone (never moving one that's already set).
+  useEffect(() => {
+    if (endsTz || endsAt) return;
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!own || !validTimeZone(own)) return;
+    if (!END_TIME_ZONES.some((z) => z.id === own)) setExtra(own);
+    setTz(own);
+  }, [endsTz, endsAt]);
+  // "Save draft" skips the browser's checks, so a date with no time yet would save as no end date.
+  useEffect(() => {
+    const form = input.current?.form;
+    if (!form) return;
+    const check = (e: SubmitEvent) => {
+      if (!input.current?.validity.badInput) return;
+      e.preventDefault();
+      setHalf(true);
+      input.current.focus();
+    };
+    form.addEventListener("submit", check, { capture: true });
+    return () => form.removeEventListener("submit", check, { capture: true });
+  }, []);
+  const utc = value ? zonedToUtc(value, tz) : null;
+  const field = "min-h-[44px] max-w-full min-w-0 rounded-lg border border-field bg-paper px-2.5 py-2 text-base text-ink focus:border-ink";
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+        <label className="flex max-w-full min-w-0 flex-col gap-1 text-[15px]">
+          <span>
+            End date and time <span className="text-muted">(optional)</span>
+          </span>
+          <input
+            ref={input}
+            type="datetime-local"
+            name="endsAt"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setHalf(false);
+            }}
+            aria-describedby="ends-help ends-when"
+            aria-invalid={half || (Boolean(value) && !utc) || undefined}
+            className={field}
+          />
+        </label>
+        <label className="flex max-w-full min-w-0 flex-col gap-1 text-[15px]">
+          <span>Time zone</span>
+          <select name="endsTz" value={tz} onChange={(e) => setTz(e.target.value)} className={field}>
+            {END_TIME_ZONES.map((z) => (
+              <option key={z.id} value={z.id}>{z.label} time</option>
+            ))}
+            {extra && <option value={extra}>{extra.replace(/_/g, " ")}</option>}
+          </select>
+        </label>
+        {value && (
+          <button type="button" onClick={() => setValue("")} className="min-h-[44px] px-1 text-[15px] text-link underline">
+            Remove end date
+          </button>
+        )}
+      </div>
+      <input type="hidden" name="endsWas" value={`${was.endsAt}|${was.endsTz}`} />
+      <span id="ends-when" className="text-[14px] empty:hidden" role="status">
+        {half ? (
+          <span className="font-medium text-danger">Pick a time as well as a date, or clear the date.</span>
+        ) : value && !utc ? (
+          <span className="font-medium text-danger">That time doesn't exist there (the clocks skip it). Pick another time.</span>
+        ) : utc ? (
+          <span className="text-body">Closes {formatEnd(utc, tz)}</span>
+        ) : null}
+      </span>
+      <span id="ends-help" className="text-[13px] text-muted">
+        Useful before a vote or committee deadline. After this time, the page says the campaign has closed and stops taking letters.
+      </span>
+    </div>
+  );
 }

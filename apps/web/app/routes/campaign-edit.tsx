@@ -11,6 +11,7 @@ import {
   formValuesFrom,
   getCampaignBySlug,
   inputToFormValues,
+  endedByDate,
   isJoinable,
   issueOptions,
   parseCampaignForm,
@@ -21,6 +22,7 @@ import {
   versions,
 } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
+import { DEFAULT_END_TZ, formatEnd, hasEnded, utcToZonedInput } from "~/lib/campaign-end";
 
 export function meta() {
   return [{ title: "Edit campaign · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -39,6 +41,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return {
     slug: c.slug,
     status: c.status,
+    statusLabel: campaignStatusLabel(c.status, c.ends_at),
+    // Closed by its end date (still "published"): a later date, or none, opens it again.
+    endedOn: endedByDate(c) ? formatEnd(c.ends_at!, c.ends_tz) : null,
     embeddable: isJoinable(c),
     values: formValuesFrom(c, v),
     original: v ? { subject: v.subject, letter: v.letter_text } : null,
@@ -57,10 +62,23 @@ export async function action({ params, request }: Route.ActionArgs) {
     await setStatus(env.DB, c, "archived");
     throw redirect(`/c/${c.slug}`);
   }
-  const input = parseCampaignForm(form);
+  const parsed = parseCampaignForm(form);
+  // End-time fields the organizer didn't touch keep what's saved now (another tab may have changed it).
+  // (updateCampaign also leaves the saved end time alone then, in case another save lands first.)
+  // With no end time, the zone still sets the days on the results page, so a new one is kept.
+  const input = parsed.endsUntouched
+    ? {
+        ...parsed,
+        endsAt: c.ends_at,
+        endsTz: c.ends_at ? (c.ends_tz ?? DEFAULT_END_TZ) : parsed.endsTz,
+        endsLocal: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "",
+      }
+    : parsed;
   // "republish" reopens an ended campaign with what's on screen, so it's validated like a publish.
   const publishing = intent === "publish" || intent === "republish" || c.status === "published";
-  const errors = validateCampaign(input, { publishing });
+  const errors = validateCampaign(input, { publishing, previousEndsAt: c.ends_at });
+  // Opening it to letters with an end time that has already passed would leave it closed.
+  if ((intent === "publish" || intent === "republish") && hasEnded(input.endsAt)) errors.push("The end date has passed. Pick a later one, or remove it, to take letters again.");
   if (errors.length) return data({ errors, values: inputToFormValues(input) }, { status: 400 });
 
   const cur = await currentVersion(env.DB, c);
@@ -84,7 +102,13 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           <div>
             <h1 className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">Edit campaign</h1>
             <p className="mt-2 text-[15px] text-muted">
-              Status: {campaignStatusLabel(d.status)} · <Link to={`/c/${d.slug}`}>View page</Link>
+              Status: {d.statusLabel} · <Link to={`/c/${d.slug}`}>View page</Link>
+              {d.status !== "draft" && (
+                <>
+                  {" · "}
+                  <Link to={`/c/${d.slug}/stats`}>See results</Link>
+                </>
+              )}
               {d.embeddable && (
                 <>
                   {" · "}
@@ -94,7 +118,10 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
             </p>
             {d.saved && <p role="status" className="mt-2 text-sm font-medium text-success">Draft saved.</p>}
           </div>
-          {d.status === "published" && (
+          {d.endedOn && (
+            <p className="max-w-xs text-sm text-muted">This campaign closed on {d.endedOn}. To take letters again, set a later end date or remove it, then save.</p>
+          )}
+          {d.status === "published" && !d.endedOn && (
             <Form method="post">
               <button name="intent" value="archive" className={buttonOutline}>End campaign</button>
             </Form>
@@ -112,6 +139,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           archived={d.status === "archived"}
           versionNote={d.version}
           original={d.status === "draft" ? null : d.original}
+          savedEnds={{ endsAt: d.values.endsAt, endsTz: d.values.endsTz }}
         />
         {d.history.length > 1 && (
           <section className="mt-10 max-w-[720px]">

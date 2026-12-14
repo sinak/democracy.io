@@ -19,11 +19,13 @@ import {
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
-import { MAX_MESSAGE, ORGANIZER_UPDATES } from "~/lib/constants";
+import { MAX_MESSAGE, MAX_NAME, ORGANIZER_UPDATES } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
+import { letterBody, placeLine, signed, withoutGreeting } from "~/lib/letter";
+import { formatEnd } from "~/lib/campaign-end";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
@@ -55,6 +57,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const joined = await loadCampaign(url.searchParams.get("c"));
+  // The campaign closed (its end time passed, or the organizer ended it) after they started: its page or embed says so.
+  if (start.c && !joined) {
+    if (embed) throw redirect(embedStartHref(embed, start));
+    throw redirect(`/c/${encodeURIComponent(start.c)}`);
+  }
   const campaignTopicSlug = joined?.campaign.issue_id
     ? ((await env.DB.prepare("SELECT slug FROM issues WHERE id = ? AND status = 'active'").bind(joined.campaign.issue_id).first<{ slug: string }>())?.slug ?? null)
     : null;
@@ -97,8 +104,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     ? (await env.DB.prepare("SELECT text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ text: string }>()).results.map((f) => f.text)
     : [];
 
+  const place = placeLine(address.components, address.state);
   return {
     token: token!,
+    place,
     // The unit field: none once the address has a unit; tucked behind a link for what the
     // Postal Service lists as one delivery point (houses, but also some duplexes); else shown.
     address: {
@@ -126,9 +135,10 @@ export async function loader({ request }: Route.LoaderArgs) {
         website: l.website ?? null,
         checked: form.supported && !toBlocked && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
-        maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
+        // The office's own limit on the whole letter, or null when it has none.
+        maxLength: messageMaxLength([form]) ?? null,
         greeting: greetingFor(l),
-        greetingLength: greetingFor(l).length + 2,
+
       };
     }),
     relayDown,
@@ -150,10 +160,12 @@ export async function loader({ request }: Route.LoaderArgs) {
           title: joined.campaign.title,
           versionId: joined.version.id,
           subject: joined.version.subject,
-          letter: joined.version.letter_text,
+          // Without the organizer's own "Dear …," line: each office gets its own greeting (lib/letter.ts).
+          letter: withoutGreeting(joined.version.letter_text),
           allowStories: Boolean(joined.campaign.allow_stories),
           showPublicLetters: Boolean(joined.campaign.show_public_letters),
           askForUpdates: Boolean(joined.campaign.ask_for_updates),
+          closes: joined.campaign.ends_at ? formatEnd(joined.campaign.ends_at, joined.campaign.ends_tz) : null,
         }
       : null,
     mode: url.searchParams.get("mode") === "own" ? "own" : "as-written",
@@ -168,6 +180,8 @@ export function shouldRevalidate({ formAction, actionStatus, defaultShouldRevali
   if (formAction?.startsWith("/api/")) return false;
   // 409: the offices changed under the person; reload them so the page shows the new list.
   if (actionStatus === 409) return true;
+  // 410: the campaign closed while they wrote. Reloading would take them to its page and lose their words.
+  if (actionStatus === 410) return false;
   return defaultShouldRevalidate;
 }
 
@@ -201,7 +215,16 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && s("v") && s("v") !== joined.version.id) {
     return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 40) }, { status: 409 });
   }
-  if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
+  if (!joined && s("c")) {
+    return data(
+      {
+        errors: ["This campaign closed while you were writing, so nothing was sent. The letter is yours to edit now: press Send to send it as your own message."],
+        unit: unit.slice(0, 40),
+        closed: true as const,
+      },
+      { status: 410 },
+    );
+  }
 
   const phone = formatPhone(s("phone"));
   const sender = {
@@ -218,7 +241,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (!errors.length) {
     lookup = await formsFor(picked.map((l) => l.bioguideId));
     const { forms } = lookup;
-    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
+    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { place: placeLine(address.components, address.state) }));
   }
   if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
 
@@ -261,7 +284,9 @@ export async function action({ request }: Route.ActionArgs) {
   // Offices that took the message, or will once a CAPTCHA is solved on the next page.
   const kept = outcomes.filter((o) => o.status !== "error");
   if (form.get("copy") === "on" && kept.length) {
-    await sendCopy({ user, typedEmail: sender.email, subject, message, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
+    // Their copy reads as the offices got it: no greeting of their own, signed with their name and city.
+    const copyText = signed(withoutGreeting(message), sender, placeLine(address.components, address.state));
+    await sendCopy({ user, typedEmail: sender.email, subject, message: copyText, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
   }
 
   const result = await signValue(
@@ -325,6 +350,15 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const nav = useNavigation();
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
+  // The campaign closed while they wrote: what's on screen becomes their own message.
+  // Latched: a later error (a missing phone) mustn't hand the letter back to the closed campaign.
+  const [closed, setClosed] = useState(false);
+  useEffect(() => {
+    if (actionData && "closed" in actionData && actionData.closed) {
+      setClosed(true);
+      setMode("own");
+    }
+  }, [actionData]);
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
   // The boxes are uncontrolled so a tick or untick made before the page finished loading (slow phones)
   // isn't silently undone by hydration. Read what the boxes say once React takes over, and again
@@ -425,18 +459,36 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   useEffect(() => setHydrated(true), []);
   const noneTicked = count === 0 && (hydrated || !d.offices.some((o) => o.supported));
   const editable = !d.campaign || mode === "own";
+  const [names, setNames] = useState({ first: d.saved?.first_name ?? "", last: d.saved?.last_name ?? "" });
+  // Names typed before the page finished loading, or restored by the browser, count too.
+  useEffect(() => {
+    const read = (n: string) => document.querySelector<HTMLInputElement>(`input[name="${n}"]`)?.value;
+    const first = read("firstName");
+    const last = read("lastName");
+    if (first !== undefined || last !== undefined) setNames((was) => ({ first: first ?? was.first, last: last ?? was.last }));
+  }, []);
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
     if (!editable) finishTyping();
   }, [editable]);
   const subject = editable ? customSubject : d.campaign!.subject;
   const message = editable ? customMessage : d.campaign!.letter;
-  // Each office has its own limit, and we add a greeting ("Dear Senator …,") to the text.
+  // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature
+  // with their name and city, as typed (a typical length until they type it), exactly as the send does.
+  const signer = { firstName: names.first.trim() || "Firstname", lastName: names.last.trim() || "Lastname" };
+  // Our own limit is on their words; an office's is on the whole letter it gets.
   const maxLength = Math.min(
     MAX_MESSAGE,
-    ...d.offices.filter(isOn).map((o) => o.maxLength - o.greetingLength),
+    ...d.offices
+      .filter(isOn)
+      .flatMap((o) => (o.maxLength === null ? [] : [o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)])),
   );
   const over = message.length > maxLength;
+  // The office whose limit is the one in the way, to name it.
+  const tightest = d.offices
+    .filter(isOn)
+    .filter((o) => o.maxLength !== null && message.length > o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length))
+    .map((o) => o.name)[0];
 
   // Suggest each office's topic as the person writes (debounced).
   useEffect(() => {
@@ -497,9 +549,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </div>
               )}
               <input type="hidden" name="a" value={d.token} />
-              {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
-              {d.campaign && <input type="hidden" name="mode" value={mode} />}
-              {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
+              {d.campaign && !closed && <input type="hidden" name="c" value={d.campaign.slug} />}
+              {d.campaign && !closed && <input type="hidden" name="mode" value={mode} />}
+              {d.campaign && !closed && <input type="hidden" name="v" value={d.campaign.versionId} />}
 
               <div className="border-b border-line pb-5">
                 {d.campaign && (
@@ -509,6 +561,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       {d.campaign.title}
                       {embed && <NewTab />}
                     </Link>
+                    {d.campaign.closes && !closed && <span className="normal-case tracking-normal text-muted"> · closes {d.campaign.closes}</span>}
                   </p>
                 )}
                 <h1
@@ -670,7 +723,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </div>
               </fieldset>
 
-              {d.campaign && (
+              {d.campaign && !closed && (
                 <div className="flex gap-1.5 rounded-[6px] border border-line bg-sand p-1" role="radiogroup" aria-label="How to send">
                   {(["as-written", "own"] as const).map((m) =>
                     m === "own" && !d.campaign!.allowStories ? null : (
@@ -709,7 +762,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   Message
                 </label>
                 <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
-                  {greetingHelp(d.offices.filter(isOn))}
+                  {greetingHelp(d.offices.filter(isOn), d.place, editable)}
                   {editable && (
                     <>
                       {" "}
@@ -771,9 +824,15 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </span>
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
-                  {editable ? "" : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
+                  {editable ? "" : d.campaign?.allowStories ? "The campaign letter. Switch to \"Make it my own\" to add your story. " : "The campaign letter. "}
                   {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
-                  {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
+                  {over &&
+                    !editable &&
+                    (d.campaign?.allowStories
+                      ? " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."
+                      : d.offices.filter(isOn).length > 1 && tightest
+                        ? ` This letter is longer than ${tightest}'s office accepts. Untick that office to send to the others.`
+                        : ` This letter is longer than ${tightest ? `${tightest}'s office` : "this office"} accepts, so it can't go through Democracy.io. You could send it through the office's own website.`)}
                 </span>
               </div>
 
@@ -839,11 +898,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   </label>
                   <label className={labelClass}>
                     First name
-                    <input name="firstName" required autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} className={inputClass} />
+                    <input name="firstName" required maxLength={MAX_NAME} autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} onChange={(e) => setNames((n) => ({ ...n, first: e.target.value }))} className={inputClass} />
                   </label>
                   <label className={labelClass}>
                     Last name
-                    <input name="lastName" required autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} className={inputClass} />
+                    <input name="lastName" required maxLength={MAX_NAME} autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} onChange={(e) => setNames((n) => ({ ...n, last: e.target.value }))} className={inputClass} />
                   </label>
                   <label className={`${labelClass} sm:col-span-2 md:col-span-2`}>
                     Email
@@ -871,7 +930,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     </p>
                   )}
                   <Check name="copy">{d.userEmail ? `Email a copy of my message to ${d.userEmail}` : "Email me a copy of my message"}</Check>
-                  {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
+                  {d.campaign?.showPublicLetters && !closed && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
                   {ORGANIZER_UPDATES && d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
                 </div>
               </section>
@@ -963,10 +1022,12 @@ async function siteStartHref(start: { c: string | null; to: string | null; topic
   return "/#start";
 }
 
-/** The greeting we add, named for the offices actually ticked, so the person doesn't write their own. */
-function greetingHelp(offices: { greeting: string }[]): string {
-  if (offices.length === 1) return `Start with your message. We'll add "${offices[0].greeting}" for you.`;
-  return "Start with your message. We'll add each office's greeting for you.";
+/** The greeting and signature we add, named for the offices actually ticked, so the person doesn't write their own. */
+function greetingHelp(offices: { greeting: string }[], place: string, editable: boolean): string {
+  const start = editable ? "Start with your message. " : "";
+  const sign = `sign it with your name${place ? ` and ${place}` : ""}`;
+  if (offices.length === 1) return `${start}We'll add "${offices[0].greeting}" at the top and ${sign}.`;
+  return `${start}We'll add each office's greeting ("Dear Senator …,") and ${sign}.`;
 }
 
 /** The optional apartment or unit, added to the verified address on send (withUnit). */

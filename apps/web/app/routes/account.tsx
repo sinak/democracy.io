@@ -23,8 +23,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
     env.DB.prepare("SELECT id, text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ id: string; text: string }>(),
     messageHistory(env.DB, user.id),
-    env.DB.prepare("SELECT slug, title, status, moderation_status FROM campaigns WHERE organizer_user_id = ? ORDER BY created_at DESC").bind(user.id).all<{
-      slug: string; title: string; status: CampaignRow["status"]; moderation_status: CampaignRow["moderation_status"];
+    env.DB.prepare("SELECT slug, title, status, moderation_status, ends_at FROM campaigns WHERE organizer_user_id = ? ORDER BY created_at DESC").bind(user.id).all<{
+      slug: string; title: string; status: CampaignRow["status"]; moderation_status: CampaignRow["moderation_status"]; ends_at: string | null;
     }>(),
   ]);
   if (!profile?.visibility) throw redirect("/welcome?next=/account");
@@ -163,11 +163,16 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 <li key={c.slug} className="flex flex-wrap items-center justify-between gap-2 p-4">
                   <Link to={`/c/${c.slug}`} className="font-semibold">{c.title}</Link>
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-                    {campaignStatusLabel(c.status)}
+                    {campaignStatusLabel(c.status, c.ends_at)}
                     {c.moderation_status === "blocked" ? " · blocked" : ""}
                     {c.embeddable && (
                       <Link to={`/c/${c.slug}#embed`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Embed on your site: ${c.title}`}>
                         Embed on your site
+                      </Link>
+                    )}
+                    {c.status !== "draft" && (
+                      <Link to={`/c/${c.slug}/stats`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Results: ${c.title}`}>
+                        Results
                       </Link>
                     )}
                     <Link to={`/c/${c.slug}/edit`} className="inline-flex min-h-[44px] items-center underline" aria-label={`Edit: ${c.title}`}>

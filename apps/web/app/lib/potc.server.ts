@@ -1,6 +1,7 @@
 // Calls to Action Network's Phantom of the Capitol (POTC), always through the
 // fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
 import { parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { letterBody } from "./letter";
 
 export interface RelayConfig {
   url?: string;
@@ -274,14 +275,15 @@ export function phoneRequired(forms: LegislatorForm[]): boolean {
 
 /**
  * Checks a message against each office's own form before anything is sent:
- * length (including the greeting we add), accepted titles and a required phone.
+ * length (including the greeting and signature we add), accepted titles and a required phone.
+ * `place` is the sender's "City, ST", which the signature ends with.
  */
 export function officeErrors(
   forms: LegislatorForm[],
   offices: Array<{ bioguideId: string; name: string; greeting: string }>,
   message: string,
-  sender: { namePrefix?: string; phone?: string },
-  { checkPrefix = true }: { checkPrefix?: boolean } = {},
+  sender: { namePrefix?: string; phone?: string; firstName?: string; lastName?: string },
+  { checkPrefix = true, place = "" }: { checkPrefix?: boolean; place?: string } = {},
 ): string[] {
   const errors: string[] = [];
   for (const o of offices) {
@@ -300,8 +302,12 @@ export function officeErrors(
       continue;
     }
     const max = messageMaxLength([form]);
-    const room = max === null ? null : max - o.greeting.length - 2;
-    if (room !== null && message.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${message.length.toLocaleString()}.`);
+    if (max !== null) {
+      // What the office gets is longer than what they wrote: the greeting and signature count too.
+      const added = letterBody(o.greeting, message, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - message.trim().length;
+      const room = max - added;
+      if (message.trim().length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${message.trim().length.toLocaleString()}.`);
+    }
     const prefixes = officePrefixes(form);
     if (checkPrefix && prefixes && (!sender.namePrefix || !prefixes.includes(sender.namePrefix))) {
       errors.push(`${o.name}'s office needs one of these titles: ${prefixes.join(", ")}.`);

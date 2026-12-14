@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Form, Link, redirect, useNavigation } from "react-router";
+import { Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/embed";
 import { ErrorList, Steps, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
@@ -8,6 +8,9 @@ import { env } from "~/lib/config.server";
 import { pagePath } from "~/lib/auth.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
+import { letterPreview } from "~/lib/letter";
+import { formatEnd, hasEnded } from "~/lib/campaign-end";
+import { LetterParagraphs } from "~/components/letter-preview";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssue, getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
@@ -61,8 +64,10 @@ export async function loader({ request }: Route.LoaderArgs) {
         title: row.title,
         summary: row.summary,
         joinable: isJoinable(row) && Boolean(v),
-        letter: v ? { subject: v.subject, text: v.letter_text } : null,
+        letter: v ? { subject: v.subject, ...letterPreview(v.letter_text) } : null,
         recipients: row.recipients,
+        closedOn: row.status === "published" && row.ends_at && hasEnded(row.ends_at) ? formatEnd(row.ends_at, row.ends_tz) : null,
+        closes: isJoinable(row) && row.ends_at ? formatEnd(row.ends_at, row.ends_tz) : null,
       },
     };
   }
@@ -94,6 +99,11 @@ export async function loader({ request }: Route.LoaderArgs) {
     return { kind: "missing" as const, next: "", missing: "The topic this form was set up for isn't available any more." };
   }
   return { kind: "general" as const, next: "" };
+}
+
+/** A 410 (the campaign closed while the form was open): reload, so it shows closed, inside the frame. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 410 ? true : defaultShouldRevalidate;
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -144,11 +154,14 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
             {!compact && (
               <p className="mt-1.5 text-[15.5px] leading-snug text-body">
                 {d.kind === "campaign"
-                  ? (d.campaign.summary ?? "Add your voice: we'll send this letter to your own legislators.")
+                  ? (d.campaign.summary ?? (d.campaign.joinable ? "Add your voice: we'll send this letter to your own legislators." : ""))
                   : d.kind === "legislator"
                     ? "Offices answer mail from their own constituents. Enter your address: if they don't represent you, we'll pick who does."
                     : "Reach your representative and both senators in two minutes. Free and nonpartisan."}
               </p>
+            )}
+            {d.kind === "campaign" && d.campaign.closes && (
+              <p className={`text-[14px] text-muted ${compact ? "mt-1" : "mt-1.5"}`}>Closes {d.campaign.closes}</p>
             )}
             {d.kind === "legislator" && d.legislator.noForm && (
               <p role="status" className="mt-3 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
@@ -191,14 +204,13 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                 <div className="pt-1 pb-2.5 text-[15px] leading-relaxed text-body">
                   <p className="text-[14px] font-semibold text-muted">Subject: {d.campaign.letter.subject}</p>
                   <div className="mt-2 flex max-h-[320px] flex-col gap-2.5 overflow-y-auto">
-                    {d.campaign.letter.text.split(/\n{2,}/).map((p, i) => (
-                      <p key={i} className="whitespace-pre-line">{p}</p>
-                    ))}
+                    <p className="text-muted">Dear [your legislator],</p>
+                    <LetterParagraphs text={d.campaign.letter.body} tail={d.campaign.letter.tail} attached={d.campaign.letter.attached} />
                   </div>
                 </div>
               </details>
             )}
-            {!compact && (
+            {!compact && !(d.kind === "campaign" && !d.campaign.joinable) && (
               <div className="mt-3 flex justify-center">
                 <Steps current={1} />
               </div>
@@ -206,7 +218,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
 
             {d.kind === "campaign" && !d.campaign.joinable ? (
               <p className="mt-4 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
-                This campaign isn't taking new letters right now.{" "}
+                {d.campaign.closedOn ? `This campaign closed on ${d.campaign.closedOn}.` : "This campaign isn't taking new letters right now."}{" "}
                 <Link to={withEmbed("/embed", options)}>Write your own message instead</Link>.
               </p>
             ) : (

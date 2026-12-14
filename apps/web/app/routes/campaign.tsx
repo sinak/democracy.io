@@ -1,5 +1,8 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import { campaignStatusLabel } from "~/lib/campaign-status";
+import { formatEnd, hasEnded } from "~/lib/campaign-end";
+import { letterPreview } from "~/lib/letter";
+import { LetterParagraphs } from "~/components/letter-preview";
 import type { Route } from "./+types/campaign";
 import { ErrorList, JsonLd, Page, SITE_URL, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ShareButtons } from "~/components/share";
@@ -49,9 +52,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       orgName: c.organization_name,
       orgUrl: c.organization_url,
       firstPublished: c.first_published_at,
+      // Formatted here, in the zone the organizer picked, so server and browser render the same text.
+      ends: c.ends_at ? { text: formatEnd(c.ends_at, c.ends_tz), passed: hasEnded(c.ends_at) } : null,
+      statusLabel: campaignStatusLabel(c.status, c.ends_at),
       updatedAt: v?.updated_at ?? c.updated_at,
     },
-    letter: v ? { subject: v.subject, text: v.letter_text, number: v.version_number } : null,
+    // As supporters will send it: our greeting replaces theirs, and the signature shows with placeholders.
+    letter: v ? { subject: v.subject, ...previewOf(v.letter_text), number: v.version_number } : null,
     versionCount: all.length,
     count,
     letters,
@@ -69,7 +76,7 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Campaign not found · Democracy.io" }];
   const description = d.c.summary ?? "Join this campaign on Democracy.io: add why it matters to you and send it to your own members of Congress.";
   const url = `${SITE_URL}/c/${d.c.slug}`;
-  const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
+  const noindex = d.c.status !== "published" || d.c.moderation !== "approved" || Boolean(d.c.ends?.passed);
   const origin = siteOrigin(matches);
   const path = `/c/${d.c.slug}`;
   // Only approved campaigns get their own image (routes/og.ts); others show the campaigns card.
@@ -87,7 +94,8 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
           organizer: d.organizer?.reviewed ? d.organizer.name : null,
           people: d.count.people,
           goal: d.c.goal,
-          status: d.c.status,
+          // A campaign past its end date shows as ended, like one the organizer ended.
+          status: d.c.ends?.passed && d.c.status === "published" ? "archived" : d.c.status,
         }),
         imageAlt: `Campaign: ${d.c.title}. Write to your members of Congress on Democracy.io.`,
       })
@@ -101,6 +109,11 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   ];
 }
 
+/** A 410 (the campaign closed while the page was open): reload, so the page shows it closed. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 410 ? true : defaultShouldRevalidate;
+}
+
 export async function action({ params, request }: Route.ActionArgs) {
   const c = await getCampaignBySlug(env.DB, params.slug);
   if (!c) throw data(null, { status: 404 });
@@ -108,6 +121,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   const intent = String(form.get("intent"));
   if (intent === "join") {
     const { values, lookup } = readAddressForm(form);
+    if (!isJoinable(c)) return data({ intent, errors: ["This campaign isn't taking new letters any more, so nothing was sent."], choices: null, values }, { status: 410 });
     if (!lookup) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null, values }, { status: 400 });
     const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
     if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null, values }, { status: 429 });
@@ -185,6 +199,8 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               <strong className="text-ink">{d.count.people.toLocaleString()}</strong> {d.count.people === 1 ? "person has" : "people have"} written
             </span>
             <span>{to}</span>
+            {d.c.ends && d.joinable && <span>Closes {d.c.ends.text}</span>}
+            {d.c.ends?.passed && d.c.status === "published" && <strong className="text-ink">Closed {d.c.ends.text}</strong>}
             {d.versionCount > 1 && d.letter && <span>Letter version {d.letter.number}</span>}
           </div>
           {pct !== null && (
@@ -230,7 +246,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
                 <p className="text-sm font-semibold text-muted">Subject: {d.letter.subject}</p>
                 <p className="mt-3 text-[15px] text-muted">Dear [your legislator],</p>
                 <div className="mt-2 flex flex-col gap-3 text-base leading-relaxed">
-                  {d.letter.text.split(/\n{2,}/).map((p, i) => <p key={i} className="whitespace-pre-line">{p}</p>)}
+                  <LetterParagraphs text={d.letter.text} tail={d.letter.tail} attached={d.letter.attached} />
                 </div>
               </div>
             </section>
@@ -289,7 +305,19 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               </Form>
             </>
           ) : (
-            <p className="text-[15px] text-body">{d.c.status === "archived" ? "This campaign has ended." : "This campaign isn't accepting letters right now."}</p>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="font-display text-2xl font-semibold">{d.c.status === "archived" || d.c.ends?.passed ? "This campaign has closed" : "Not taking letters"}</h2>
+              <p className="text-[15px] text-body">
+                {d.c.status === "published" && d.c.ends?.passed
+                  ? `It stopped taking letters on ${d.c.ends.text}. Thank you to everyone who wrote.`
+                  : d.c.status === "archived"
+                    ? "The organizer ended it. Thank you to everyone who wrote."
+                    : "This campaign isn't accepting letters right now."}
+              </p>
+              <p className="text-[15px] text-body">
+                You can still <Link to="/">write to your legislators</Link> in your own words.
+              </p>
+            </div>
           )}
           {/* While the launch box shows, its share buttons and embed code replace these. */}
           {!showLaunch && (
@@ -320,12 +348,13 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
     <div className="flex flex-col gap-3 rounded-xl border border-line bg-sand p-4 text-[15px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
-          You organize this campaign · <strong>{campaignStatusLabel(d.c.status)}</strong>
+          You organize this campaign · <strong>{d.c.statusLabel}</strong>
           {d.c.status === "published" && d.c.moderation === "pending" && " · content review pending"}
           {d.c.status === "published" && d.c.moderation === "limited" && " · live, but kept out of Trending"}
         </span>
         <span className="flex flex-wrap gap-2">
           {d.joinable && !d.justPublished && <a href="#embed" className={buttonOutline}>Embed on your site</a>}
+          {d.c.status !== "draft" && <Link to={`/c/${d.c.slug}/stats`} className={buttonOutline}>See results</Link>}
           <Link to={`/c/${d.c.slug}/edit`} className={buttonOutline}>Edit campaign</Link>
         </span>
       </div>
@@ -349,4 +378,9 @@ function OrganizerBar({ d, actionData, busy }: { d: Route.ComponentProps["loader
       )}
     </div>
   );
+}
+
+function previewOf(text: string) {
+  const p = letterPreview(text);
+  return { text: p.body, tail: p.tail, attached: p.attached };
 }

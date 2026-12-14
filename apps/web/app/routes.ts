@@ -19,6 +19,8 @@ export default [
   route("campaigns/new", "routes/campaigns-new.tsx"),
   route("c/:slug", "routes/campaign.tsx"),
   route("c/:slug/edit", "routes/campaign-edit.tsx"),
+  route("c/:slug/stats", "routes/campaign-stats.tsx"),
+  route("c/:slug/stats.csv", "routes/campaign-stats-csv.ts"),
   // Assistants (MCP)
   route("mcp", "routes/mcp.ts"),
   route("confirm", "routes/confirm.tsx"),

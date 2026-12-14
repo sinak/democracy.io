@@ -1,4 +1,7 @@
 import { ORGANIZER_UPDATES } from "./constants";
+import { publicText, substantive } from "./letter";
+import { captchaCutoff, outcomeSql } from "./campaign-stats.server";
+import { DEFAULT_END_TZ, hasEnded, utcToZonedInput, validTimeZone, zonedToUtc } from "./campaign-end";
 // Campaigns: create, edit with versioned letters, publish, join, and counts.
 //
 // Versioning: each campaign has letter versions. A minor edit (typos, a
@@ -38,6 +41,9 @@ export interface CampaignRow {
   moderation_status: "pending" | "approved" | "limited" | "blocked";
   moderation_reason: string | null;
   current_version_id: string | null;
+  /** When it stops taking letters (UTC ISO), and the zone the organizer chose it in. */
+  ends_at: string | null;
+  ends_tz: string | null;
   first_published_at: string | null;
   created_at: string;
   updated_at: string;
@@ -69,6 +75,15 @@ export interface CampaignInput {
   askForUpdates: boolean;
   organizationName: string;
   organizationUrl: string;
+  /** The end time as typed ("YYYY-MM-DDTHH:MM"), its zone, and the UTC time they make (null: no end, or not a real time). */
+  endsLocal: string;
+  /**
+   * The end-time fields came back as the form showed them (or the form had none, like a page
+   * opened before end times existed): keep what's saved, so a second tab can't undo a deadline.
+   */
+  endsUntouched?: boolean;
+  endsTz: string;
+  endsAt: string | null;
 }
 
 export function parseCampaignForm(form: FormData): CampaignInput {
@@ -89,11 +104,40 @@ export function parseCampaignForm(form: FormData): CampaignInput {
     askForUpdates: ORGANIZER_UPDATES && form.get("askForUpdates") === "on",
     organizationName: s("organizationName"),
     organizationUrl: s("organizationUrl"),
+    ...parseEnd(s("endsAt"), s("endsTz")),
+    endsUntouched: endsUntouched(form),
   };
 }
 
-export function validateCampaign(c: CampaignInput, { publishing }: { publishing: boolean }): string[] {
+function endsUntouched(form: FormData): boolean {
+  if (!form.has("endsAt")) return true;
+  const was = form.get("endsWas");
+  if (typeof was !== "string") return false;
+  const [wasLocal, wasTz = ""] = was.split("|");
+  const local = String(form.get("endsAt") ?? "").slice(0, 16);
+  return local === wasLocal && (local === "" || String(form.get("endsTz") ?? "") === wasTz);
+}
+
+function parseEnd(local: string, tz: string): Pick<CampaignInput, "endsLocal" | "endsTz" | "endsAt"> {
+  const endsLocal = local.slice(0, 16);
+  // A zone we don't know makes the time unreadable ("Check the end date and time"), never quietly Eastern.
+  if (tz && !validTimeZone(tz)) return { endsLocal, endsTz: DEFAULT_END_TZ, endsAt: null };
+  const zone = tz || DEFAULT_END_TZ;
+  return { endsLocal, endsTz: zone, endsAt: endsLocal ? zonedToUtc(endsLocal, zone) : null };
+}
+
+/** The furthest ahead an end time can be set. */
+export const MAX_END_DAYS = 2 * 366;
+
+export function validateCampaign(
+  c: CampaignInput,
+  { publishing, previousEndsAt = null, now = Date.now() }: { publishing: boolean; previousEndsAt?: string | null; now?: number },
+): string[] {
   const e: string[] = [];
+  if (c.endsLocal && !c.endsAt) e.push("Check the end date and time.");
+  // A time that has passed is only an error when it's new: an ended campaign can still be edited.
+  else if (c.endsAt && c.endsAt !== previousEndsAt && hasEnded(c.endsAt, now)) e.push("Pick an end time in the future, or leave it empty.");
+  else if (c.endsAt && Date.parse(c.endsAt) > now + MAX_END_DAYS * 86400_000) e.push("Pick an end time within the next two years.");
   if (c.title.length < 8) e.push("Give the campaign a title of at least 8 characters.");
   if (c.title.length > LIMITS.title) e.push(`Keep the title under ${LIMITS.title} characters.`);
   if (c.summary.length > LIMITS.summary) e.push(`Keep the one-line summary under ${LIMITS.summary} characters.`);
@@ -106,7 +150,7 @@ export function validateCampaign(c: CampaignInput, { publishing }: { publishing:
   if (publishing) {
     if (!c.body) e.push('Explain "Why this matters" before publishing.');
     if (!c.subject) e.push("Add a subject line for the letter.");
-    if (c.letter.length < 50) e.push("Write the letter (at least a few sentences) before publishing.");
+    if (substantive(c.letter).length < 50) e.push("Write the letter (at least a few sentences) before publishing.");
     if (!c.issueId) e.push("Pick a topic.");
   }
   return e;
@@ -151,13 +195,13 @@ export async function createCampaign(
     db
       .prepare(
         `INSERT INTO campaigns (id, organizer_user_id, organizer_email, title, slug, summary, body_markdown, organization_name, organization_url,
-           issue_id, recipients, goal, allow_stories, show_public_letters, ask_for_updates, current_version_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           issue_id, recipients, goal, allow_stories, show_public_letters, ask_for_updates, current_version_id, ends_at, ends_tz)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id, user.id, user.email, input.title, slug, input.summary || null, input.body || null, input.organizationName || null,
         input.organizationUrl || null, input.issueId, input.recipients, input.goal, +input.allowStories, +input.showPublicLetters,
-        +input.askForUpdates, versionId,
+        +input.askForUpdates, versionId, input.endsAt, input.endsTz,
       ),
     db
       .prepare(
@@ -251,12 +295,15 @@ export async function updateCampaign(
       .prepare(
         `UPDATE campaigns SET title = ?, summary = ?, body_markdown = ?, organization_name = ?, organization_url = ?, issue_id = ?,
            recipients = ?, goal = ?, allow_stories = ?, show_public_letters = ?, ask_for_updates = ?, current_version_id = ?, updated_at = ?,
+           ends_at = CASE WHEN ? THEN ends_at ELSE ? END,
+           ends_tz = CASE WHEN ? AND ends_at IS NOT NULL THEN ends_tz ELSE ? END,
            moderation_status = CASE WHEN ? AND status = 'published' THEN 'pending' ELSE moderation_status END
          WHERE id = ?`,
       )
       .bind(
         input.title, input.summary || null, input.body || null, input.organizationName || null, input.organizationUrl || null, input.issueId,
-        input.recipients, input.goal, +input.allowStories, +input.showPublicLetters, +input.askForUpdates, versionId, now, textChanged ? 1 : 0,
+        input.recipients, input.goal, +input.allowStories, +input.showPublicLetters, +input.askForUpdates, versionId, now,
+        input.endsUntouched ? 1 : 0, input.endsAt, input.endsUntouched ? 1 : 0, input.endsTz, textChanged ? 1 : 0,
         campaign.id,
       ),
   );
@@ -284,10 +331,11 @@ export async function setStatus(db: D1Database, campaign: CampaignRow, status: "
 export async function campaignCount(db: D1Database, campaignId: string): Promise<{ letters: number; people: number }> {
   const r = await db
     .prepare(
-      `SELECT count(*) AS letters, count(DISTINCT batch_id) AS people FROM message_submissions
-       WHERE campaign_id = ? AND lower(delivery_status) <> 'error'`,
+      // The same rule as the organizer's results (campaign-stats.server.ts): delivered or on its way.
+      `SELECT count(*) AS letters, count(DISTINCT batch_id) AS people FROM message_submissions m
+       WHERE m.campaign_id = ?1 AND ${outcomeSql("m.", "?2")} <> 'failed'`,
     )
-    .bind(campaignId)
+    .bind(campaignId, captchaCutoff())
     .first<{ letters: number; people: number }>();
   return { letters: r?.letters ?? 0, people: r?.people ?? 0 };
 }
@@ -312,8 +360,8 @@ export async function publicLetters(db: D1Database, campaignId: string, limit = 
     )
     .bind(campaignId, limit)
     .all<PublicLetter>();
-  // Each office got its own greeting; show the letter without it.
-  return r.results.map((l) => ({ ...l, text: l.text.replace(/^Dear [^\n]*,\n\n/, "") }));
+  // Each office got its own greeting, and the signature has the sender's full name and city: show neither.
+  return r.results.map((l) => ({ ...l, text: publicText(l.text) }));
 }
 
 export async function followCampaign(db: D1Database, campaignId: string, email: string): Promise<void> {
@@ -331,9 +379,14 @@ export async function campaignsCreatedToday(db: D1Database, userId: string): Pro
   return r?.n ?? 0;
 }
 
-/** Whether people can send through this campaign right now. */
-export function isJoinable(c: Pick<CampaignRow, "status" | "moderation_status">): boolean {
-  return c.status === "published" && c.moderation_status !== "blocked";
+/** Whether people can send through this campaign right now: published, not blocked, and before its end time. */
+export function isJoinable(c: Pick<CampaignRow, "status" | "moderation_status" | "ends_at">, now: number = Date.now()): boolean {
+  return c.status === "published" && c.moderation_status !== "blocked" && !hasEnded(c.ends_at, now);
+}
+
+/** Published, but past the end time the organizer set. */
+export function endedByDate(c: Pick<CampaignRow, "status" | "ends_at">, now: number = Date.now()): boolean {
+  return c.status === "published" && hasEnded(c.ends_at, now);
 }
 
 export async function issueOptions(db: D1Database): Promise<Array<{ id: string; name: string }>> {
@@ -358,11 +411,15 @@ export function formValuesFrom(c: CampaignRow, v: LetterVersion | null) {
     askForUpdates: Boolean(c.ask_for_updates),
     organizationName: c.organization_name ?? "",
     organizationUrl: c.organization_url ?? "",
+    endsAt: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "",
+    // An end time saved without a zone was read as Eastern; show it that way, not in the browser's zone.
+    endsTz: c.ends_tz ?? (c.ends_at ? DEFAULT_END_TZ : ""),
   };
 }
 
 export function inputToFormValues(i: CampaignInput) {
-  return { ...i, issueId: i.issueId ?? "", goal: i.goal ? String(i.goal) : "" };
+  const { endsLocal, endsAt: _utc, ...rest } = i;
+  return { ...rest, issueId: i.issueId ?? "", goal: i.goal ? String(i.goal) : "", endsAt: endsLocal, endsTz: i.endsTz };
 }
 
 /** Browse list: published, not blocked or limited, most active first. */
@@ -371,15 +428,15 @@ export async function browseCampaigns(db: D1Database, { issueId, limit = 30 }: {
   const r = await db
     .prepare(
       `SELECT c.slug, c.title, c.summary, i.name AS topic,
-              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error') AS count,
-              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error' AND ms.submitted_at >= ?) AS recent,
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ${outcomeSql("ms.", "?2")} <> 'failed') AS count,
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ${outcomeSql("ms.", "?2")} <> 'failed' AND ms.submitted_at >= ?1) AS recent,
               coalesce(c.organization_name, CASE WHEN (p.visibility = 'public' OR (p.visibility = 'selective' AND p.show_campaigns = 1)) AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
        FROM campaigns c LEFT JOIN issues i ON i.id = c.issue_id LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
-       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') ${issueId ? "AND c.issue_id = ?" : ""}
+       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') AND (c.ends_at IS NULL OR c.ends_at > ?3) ${issueId ? "AND c.issue_id = ?5" : ""}
        ORDER BY recent DESC, c.first_published_at DESC
-       LIMIT ?`,
+       LIMIT ?4`,
     )
-    .bind(...(issueId ? [since, issueId, limit] : [since, limit]))
+    .bind(...[since, captchaCutoff(), new Date().toISOString(), limit, ...(issueId ? [issueId] : [])])
     .all<{ slug: string; title: string; summary: string | null; topic: string | null; count: number; recent: number; organizer: string | null }>();
   return r.results;
 }

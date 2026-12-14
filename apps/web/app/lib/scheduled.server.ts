@@ -14,6 +14,7 @@ import { WEEKLY_DIGEST_CRON } from "./cron";
 import { senderAddress } from "./email-address";
 import { runHeldLetters } from "./held-letters.server";
 import { heldDeps } from "./held-letters-env.server";
+import { publicText } from "./letter";
 
 async function runHeld() {
   const deps = heldDeps();
@@ -79,7 +80,8 @@ export async function moderatePendingLetters(env: CronEnv, limit = 25) {
     .all<{ batch_id: string; subject: string | null; body: string; signature: string | null }>();
   // Everything shown publicly is reviewed: the subject and the signature as well as the letter.
   for (const l of pending.results) {
-    const text = `Subject: ${l.subject ?? ""}\nSigned: ${l.signature ?? ""}\n\n${l.body}`;
+    // Reviewed as shown (lib/letter.ts publicText): without the greeting or the full-name signature.
+    const text = `Subject: ${l.subject ?? ""}\nSigned: ${l.signature ?? ""}\n\n${publicText(l.body)}`;
     await moderate(env.DB, llm, { type: "letter", id: l.batch_id, text }, "publish");
   }
 }

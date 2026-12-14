@@ -50,13 +50,13 @@ export async function activeCampaignsInState(
       `SELECT c.slug AS slug, c.title AS title, count(DISTINCT ms.batch_id) AS count
        FROM campaigns c
        JOIN message_submissions ms ON ms.campaign_id = c.id
-       WHERE c.status = 'published' AND c.moderation_status = 'approved' AND lower(ms.delivery_status) <> 'error'
+       WHERE c.status = 'published' AND c.moderation_status = 'approved' AND (c.ends_at IS NULL OR c.ends_at > ?) AND lower(ms.delivery_status) <> 'error'
          AND ms.state_abbreviation = ? AND ms.submitted_at >= ?
        GROUP BY c.id
        ORDER BY count DESC
        LIMIT ?`,
     )
-    .bind(state.toUpperCase(), since, limit)
+    .bind(now.toISOString(), state.toUpperCase(), since, limit)
     .all<ActiveCampaign>();
   return results;
 }

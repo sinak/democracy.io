@@ -6,9 +6,10 @@ import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, ty
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { holdable, holdStatement } from "./held-letters.server";
+import { letterBody, placeLine, storedBody, substantive } from "./letter";
 
 export const MAX_SUBJECT = 200;
-import { MAX_MESSAGE } from "./constants";
+import { MAX_MESSAGE, MAX_NAME } from "./constants";
 export { MAX_MESSAGE };
 
 export interface Recipient {
@@ -86,9 +87,12 @@ export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sen
   if (!req.recipients.length) errors.push("Choose at least one legislator.");
   if (!req.subject.trim()) errors.push("Add a subject.");
   if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
-  if (req.message.trim().length < 10) errors.push("Write a message (at least a sentence).");
+  // Placeholders alone ("[Your full name]") aren't a message.
+  if (substantive(req.message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString()} characters.`);
   if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
+  // The name signs the letter; office forms take short names.
+  else if (req.sender.firstName.trim().length > MAX_NAME || req.sender.lastName.trim().length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.sender.email)) errors.push("Add a valid email address.");
   if (req.sender.phone && req.sender.phone.replace(/\D/g, "").length < 10) errors.push("Phone numbers need 10 digits.");
   return errors;
@@ -106,7 +110,10 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
 
   await Promise.all(
     req.recipients.map(async (r) => {
-      const body = `${r.greeting}\n\n${req.message.trim()}`;
+      // The office gets the greeting, their text and a signed closing with their name and city;
+      // we keep only the greeting and their text (lib/letter.ts), never the signature.
+      const body = storedBody(r.greeting, req.message, req.sender);
+      const signedBody = letterBody(r.greeting, req.message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;
       const build = () =>
@@ -115,7 +122,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
             bioguideId: r.bioguideId,
             topic,
             subject: req.subject.trim(),
-            message: body,
+            message: signedBody,
             sender: req.sender,
             canonicalAddress: req.address,
           },

@@ -75,7 +75,10 @@ describe("sendMessages", () => {
       ["P000145", "queued"],
     ]);
     const schiff = seen.find((s) => s.body.bio_id === "S001150")!.body;
-    expect(schiff.fields.$MESSAGE).toBe("Dear Senator Schiff,\n\nOur schools need more counselors. Please support the bill.");
+    expect(schiff.fields.$MESSAGE).toBe("Dear Senator Schiff,\n\nOur schools need more counselors. Please support the bill.\n\nSincerely,\nJo Rivera\nLaguna Hills, CA");
+    // We keep the letter without the signature: no full name or city in what's stored.
+    const stored = await db.prepare("SELECT message_body FROM message_submissions WHERE bioguide_id = 'S001150'").first<{ message_body: string }>();
+    expect(stored?.message_body).toBe("Dear Senator Schiff,\n\nOur schools need more counselors. Please support the bill.");
     expect(schiff.fields.$TOPIC).toBe("Education");
     expect(schiff.fields.$PHONE).toBe("949-555-0100");
     expect(schiff.campaign_tag).toMatch(/^democracy\.io-[0-9a-f]{32}$/);

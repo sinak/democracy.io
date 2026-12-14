@@ -350,8 +350,6 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {allDone && onItsWay > 0 && !embed && <NoteFromSina />}
-
         {!result.signedIn && allDone && !embed && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 className="font-display text-xl font-semibold">Save time next time</h2>
@@ -363,6 +361,8 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           <Link to={embed ? embedStartHref(embed, loaderData.start) : "/"} className={buttonPrimary}>Write another message</Link>
           {!embed && <Link to="/campaigns" className={buttonOutline}>Browse campaigns</Link>}
         </div>}
+
+        {allDone && onItsWay > 0 && !embed && <NoteFromSina />}
       </main>
   );
   return embed ? (

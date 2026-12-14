@@ -1,5 +1,9 @@
 [
+  {"bioguide": "B001288", "name": "Sen. Cory Booker", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.booker.senate.gov/contact/write-to-cory/form"},
   {"bioguide": "D000563", "name": "Sen. Dick Durbin", "reason": "retiring", "since": "2026-12-12"},
   {"bioguide": "H001104", "name": "Sen. Jon Husted", "reason": "leaving", "since": "2026-12-12"},
-  {"bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12"}
+  {"bioguide": "K000393", "name": "Sen. John Kennedy", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.kennedy.senate.gov/contact/email-me-form/"},
+  {"bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12"},
+  {"bioguide": "S001194", "name": "Sen. Brian Schatz", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.schatz.senate.gov/contact/share-your-thoughts/form"},
+  {"bioguide": "W000779", "name": "Sen. Ron Wyden", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.wyden.senate.gov/contact/email-ron/"}
 ]

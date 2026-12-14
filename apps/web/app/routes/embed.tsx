@@ -8,6 +8,9 @@ import { env } from "~/lib/config.server";
 import { pagePath } from "~/lib/auth.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
+import { letterPreview } from "~/lib/letter";
+import { formatEnd, hasEnded } from "~/lib/campaign-end";
+import { LetterParagraphs } from "~/components/letter-preview";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssue, getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
@@ -61,8 +64,9 @@ export async function loader({ request }: Route.LoaderArgs) {
         title: row.title,
         summary: row.summary,
         joinable: isJoinable(row) && Boolean(v),
-        letter: v ? { subject: v.subject, text: v.letter_text } : null,
+        letter: v ? { subject: v.subject, ...letterPreview(v.letter_text) } : null,
         recipients: row.recipients,
+        closedOn: row.status === "published" && row.ends_at && hasEnded(row.ends_at) ? formatEnd(row.ends_at, row.ends_tz) : null,
       },
     };
   }
@@ -191,9 +195,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                 <div className="pt-1 pb-2.5 text-[15px] leading-relaxed text-body">
                   <p className="text-[14px] font-semibold text-muted">Subject: {d.campaign.letter.subject}</p>
                   <div className="mt-2 flex max-h-[320px] flex-col gap-2.5 overflow-y-auto">
-                    {d.campaign.letter.text.split(/\n{2,}/).map((p, i) => (
-                      <p key={i} className="whitespace-pre-line">{p}</p>
-                    ))}
+                    <LetterParagraphs text={d.campaign.letter.body} tail={d.campaign.letter.tail} attached={d.campaign.letter.attached} />
                   </div>
                 </div>
               </details>
@@ -206,7 +208,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
 
             {d.kind === "campaign" && !d.campaign.joinable ? (
               <p className="mt-4 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
-                This campaign isn't taking new letters right now.{" "}
+                {d.campaign.closedOn ? `This campaign closed on ${d.campaign.closedOn}.` : "This campaign isn't taking new letters right now."}{" "}
                 <Link to={withEmbed("/embed", options)}>Write your own message instead</Link>.
               </p>
             ) : (

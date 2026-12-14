@@ -6,6 +6,7 @@ import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, ty
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { holdable, holdStatement } from "./held-letters.server";
+import { letterBody, placeLine } from "./letter";
 
 export const MAX_SUBJECT = 200;
 import { MAX_MESSAGE } from "./constants";
@@ -106,7 +107,8 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
 
   await Promise.all(
     req.recipients.map(async (r) => {
-      const body = `${r.greeting}\n\n${req.message.trim()}`;
+      // Greeting, their text, and a signed closing with their name and city (lib/letter.ts).
+      const body = letterBody(r.greeting, req.message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;
       const build = () =>

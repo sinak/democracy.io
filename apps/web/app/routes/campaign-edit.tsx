@@ -11,6 +11,7 @@ import {
   formValuesFrom,
   getCampaignBySlug,
   inputToFormValues,
+  endedByDate,
   isJoinable,
   issueOptions,
   parseCampaignForm,
@@ -21,6 +22,7 @@ import {
   versions,
 } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
+import { formatEnd, hasEnded } from "~/lib/campaign-end";
 
 export function meta() {
   return [{ title: "Edit campaign · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -39,6 +41,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   return {
     slug: c.slug,
     status: c.status,
+    statusLabel: campaignStatusLabel(c.status, c.ends_at),
+    // Closed by its end date (still "published"): a later date, or none, opens it again.
+    endedOn: endedByDate(c) ? formatEnd(c.ends_at!, c.ends_tz) : null,
     embeddable: isJoinable(c),
     values: formValuesFrom(c, v),
     original: v ? { subject: v.subject, letter: v.letter_text } : null,
@@ -60,7 +65,9 @@ export async function action({ params, request }: Route.ActionArgs) {
   const input = parseCampaignForm(form);
   // "republish" reopens an ended campaign with what's on screen, so it's validated like a publish.
   const publishing = intent === "publish" || intent === "republish" || c.status === "published";
-  const errors = validateCampaign(input, { publishing });
+  const errors = validateCampaign(input, { publishing, previousEndsAt: c.ends_at });
+  // Opening it to letters with an end time that has already passed would leave it closed.
+  if ((intent === "publish" || intent === "republish") && hasEnded(input.endsAt)) errors.push("The end date has passed. Pick a later one, or remove it, to take letters again.");
   if (errors.length) return data({ errors, values: inputToFormValues(input) }, { status: 400 });
 
   const cur = await currentVersion(env.DB, c);
@@ -84,7 +91,13 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           <div>
             <h1 className="font-display text-[clamp(2rem,4.5vw,2.5rem)] leading-tight font-bold">Edit campaign</h1>
             <p className="mt-2 text-[15px] text-muted">
-              Status: {campaignStatusLabel(d.status)} · <Link to={`/c/${d.slug}`}>View page</Link>
+              Status: {d.statusLabel} · <Link to={`/c/${d.slug}`}>View page</Link>
+              {d.status !== "draft" && (
+                <>
+                  {" · "}
+                  <Link to={`/c/${d.slug}/stats`}>See results</Link>
+                </>
+              )}
               {d.embeddable && (
                 <>
                   {" · "}
@@ -94,7 +107,10 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
             </p>
             {d.saved && <p role="status" className="mt-2 text-sm font-medium text-success">Draft saved.</p>}
           </div>
-          {d.status === "published" && (
+          {d.endedOn && (
+            <p className="max-w-xs text-sm text-muted">This campaign closed on {d.endedOn}. To take letters again, set a later end date or remove it, then save.</p>
+          )}
+          {d.status === "published" && !d.endedOn && (
             <Form method="post">
               <button name="intent" value="archive" className={buttonOutline}>End campaign</button>
             </Form>

@@ -24,6 +24,7 @@ import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
+import { CLOSING, placeLine, withoutGreeting } from "~/lib/letter";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
@@ -55,6 +56,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   }
 
   const joined = await loadCampaign(url.searchParams.get("c"));
+  // The campaign closed (its end time passed, or the organizer ended it) after they started: its page or embed says so.
+  if (start.c && !joined) {
+    if (embed) throw redirect(embedStartHref(embed, start));
+    throw redirect(`/c/${encodeURIComponent(start.c)}`);
+  }
   const campaignTopicSlug = joined?.campaign.issue_id
     ? ((await env.DB.prepare("SELECT slug FROM issues WHERE id = ? AND status = 'active'").bind(joined.campaign.issue_id).first<{ slug: string }>())?.slug ?? null)
     : null;
@@ -97,8 +103,11 @@ export async function loader({ request }: Route.LoaderArgs) {
     ? (await env.DB.prepare("SELECT text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ text: string }>()).results.map((f) => f.text)
     : [];
 
+  const place = placeLine(address.components, address.state);
+  const signReserve = 2 + CLOSING.length + 1 + 40 + 1 + place.length;
   return {
     token: token!,
+    place,
     // The unit field: none once the address has a unit; tucked behind a link for what the
     // Postal Service lists as one delivery point (houses, but also some duplexes); else shown.
     address: {
@@ -128,7 +137,8 @@ export async function loader({ request }: Route.LoaderArgs) {
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
         greeting: greetingFor(l),
-        greetingLength: greetingFor(l).length + 2,
+        // The greeting and our signature ("Sincerely," name, city) count toward the office's limit; names are allowed 40 characters here, the send checks exactly.
+        greetingLength: greetingFor(l).length + 2 + signReserve,
       };
     }),
     relayDown,
@@ -150,7 +160,8 @@ export async function loader({ request }: Route.LoaderArgs) {
           title: joined.campaign.title,
           versionId: joined.version.id,
           subject: joined.version.subject,
-          letter: joined.version.letter_text,
+          // Without the organizer's own "Dear …," line: each office gets its own greeting (lib/letter.ts).
+          letter: withoutGreeting(joined.version.letter_text),
           allowStories: Boolean(joined.campaign.allow_stories),
           showPublicLetters: Boolean(joined.campaign.show_public_letters),
           askForUpdates: Boolean(joined.campaign.ask_for_updates),
@@ -218,7 +229,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (!errors.length) {
     lookup = await formsFor(picked.map((l) => l.bioguideId));
     const { forms } = lookup;
-    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender));
+    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { place: placeLine(address.components, address.state) }));
   }
   if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
 
@@ -431,7 +442,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   }, [editable]);
   const subject = editable ? customSubject : d.campaign!.subject;
   const message = editable ? customMessage : d.campaign!.letter;
-  // Each office has its own limit, and we add a greeting ("Dear Senator …,") to the text.
+  // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature to the text.
   const maxLength = Math.min(
     MAX_MESSAGE,
     ...d.offices.filter(isOn).map((o) => o.maxLength - o.greetingLength),
@@ -709,7 +720,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   Message
                 </label>
                 <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
-                  {greetingHelp(d.offices.filter(isOn))}
+                  {greetingHelp(d.offices.filter(isOn), d.place, editable)}
                   {editable && (
                     <>
                       {" "}
@@ -963,10 +974,12 @@ async function siteStartHref(start: { c: string | null; to: string | null; topic
   return "/#start";
 }
 
-/** The greeting we add, named for the offices actually ticked, so the person doesn't write their own. */
-function greetingHelp(offices: { greeting: string }[]): string {
-  if (offices.length === 1) return `Start with your message. We'll add "${offices[0].greeting}" for you.`;
-  return "Start with your message. We'll add each office's greeting for you.";
+/** The greeting and signature we add, named for the offices actually ticked, so the person doesn't write their own. */
+function greetingHelp(offices: { greeting: string }[], place: string, editable: boolean): string {
+  const start = editable ? "Start with your message. " : "";
+  const sign = `sign it with your name${place ? ` and ${place}` : ""}`;
+  if (offices.length === 1) return `${start}We'll add "${offices[0].greeting}" at the top and ${sign}.`;
+  return `${start}We'll add each office's greeting ("Dear Senator …,") and ${sign}.`;
 }
 
 /** The optional apartment or unit, added to the verified address on send (withUnit). */

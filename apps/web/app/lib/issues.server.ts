@@ -118,7 +118,7 @@ export async function campaignsForTopic(db: D1Database, issue: Pick<Issue, "id" 
               (SELECT count(*) FROM message_submissions ms WHERE ms.campaign_id = c.id) AS count,
               coalesce(c.organization_name, CASE WHEN (p.visibility = 'public' OR (p.visibility = 'selective' AND p.show_campaigns = 1)) AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
        FROM campaigns c LEFT JOIN issues i ON i.id = c.issue_id LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
-       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') AND ${where}
+       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') AND (c.ends_at IS NULL OR c.ends_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AND ${where}
        ORDER BY count DESC, c.first_published_at DESC LIMIT ?2`,
     )
     .bind(issue.id, limit)

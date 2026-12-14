@@ -52,7 +52,7 @@ export async function trendingCampaigns(
        JOIN message_submissions ms ON ms.campaign_id = c.id AND ms.submitted_at >= ? AND lower(ms.delivery_status) <> 'error'
        LEFT JOIN issues i ON i.id = c.issue_id
        LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
-       WHERE c.status = 'published' AND c.moderation_status = 'approved'
+       WHERE c.status = 'published' AND c.moderation_status = 'approved' AND (c.ends_at IS NULL OR c.ends_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
        GROUP BY c.id
        HAVING count(DISTINCT ms.batch_id) >= ?
        ORDER BY count DESC

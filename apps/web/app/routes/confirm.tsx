@@ -7,6 +7,7 @@ import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
+import { placeLine } from "~/lib/letter";
 import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
@@ -111,7 +112,7 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: ["Who can receive this message changed since you opened this page. Check the list below and press Send again."] }, { status: 409 });
   }
   const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
-  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender);
+  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender, { place: placeLine(pending.address.components, pending.address.state) });
   if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));

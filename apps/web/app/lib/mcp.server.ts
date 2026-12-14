@@ -9,6 +9,7 @@ import { browseCampaigns, campaignCount } from "./campaigns.server";
 import { env, siteUrl } from "./config.server";
 import { emailKey, createPendingSend, PENDING_TTL_HOURS } from "./pending-sends.server";
 import { campaignAllows, loadCampaign } from "./deliver.server";
+import { placeLine } from "./letter";
 import { districtLabel, formsFor, legislatorsFor, greetingFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
 import { getLegislatorData } from "./legislators.server";
 import { officeErrors } from "./potc.server";
@@ -212,6 +213,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         "Democracy.io emails the person a link; the message is delivered only after they open it, review it and press Send.",
         "Use the address_token from find_legislators. Ask the person for their real first name, last name and email; never make them up.",
         "To join a campaign, pass campaign_slug; leave message empty to send the campaign letter as written, or pass the letter with the person's own story added.",
+        "Leave out a greeting and a signature: each office gets its own greeting (\"Dear Senator Durbin,\"), and the letter is signed with the person's name, city and state.",
       ].join(" "),
       inputSchema: z.object({
         address_token: z.string().max(2000),
@@ -275,7 +277,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       if (input.phone && !phone.phone) errors.push("Phone numbers need 10 digits.");
       const forms = candidateForms.filter((f) => picked.some((l) => l.bioguideId === f.bioguideId));
       // The person picks a title on the confirmation page if the assistant didn't give an accepted one.
-      errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { checkPrefix: false }));
+      errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { checkPrefix: false, place: placeLine(address.components, address.state) }));
       if (errors.length) return fail(errors.join(" "));
 
       const ek = await emailKey(sender.email);

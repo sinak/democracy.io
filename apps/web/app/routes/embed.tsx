@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Form, Link, redirect, useNavigation } from "react-router";
+import { Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/embed";
 import { ErrorList, Steps, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
@@ -101,6 +101,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { kind: "general" as const, next: "" };
 }
 
+/** A 410 (the campaign closed while the form was open): reload, so it shows closed, inside the frame. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 410 ? true : defaultShouldRevalidate;
+}
+
 export async function action({ request }: Route.ActionArgs) {
   const options = readEmbed(new URL(request.url).searchParams) ?? DEFAULT_EMBED;
   return addressStep(request, await request.formData(), (href) => withEmbed(href, options));
@@ -149,7 +154,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
             {!compact && (
               <p className="mt-1.5 text-[15.5px] leading-snug text-body">
                 {d.kind === "campaign"
-                  ? (d.campaign.summary ?? "Add your voice: we'll send this letter to your own legislators.")
+                  ? (d.campaign.summary ?? (d.campaign.joinable ? "Add your voice: we'll send this letter to your own legislators." : ""))
                   : d.kind === "legislator"
                     ? "Offices answer mail from their own constituents. Enter your address: if they don't represent you, we'll pick who does."
                     : "Reach your representative and both senators in two minutes. Free and nonpartisan."}
@@ -205,7 +210,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                 </div>
               </details>
             )}
-            {!compact && (
+            {!compact && !(d.kind === "campaign" && !d.campaign.joinable) && (
               <div className="mt-3 flex justify-center">
                 <Steps current={1} />
               </div>

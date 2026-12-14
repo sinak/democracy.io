@@ -1,6 +1,6 @@
 import { ORGANIZER_UPDATES } from "~/lib/constants";
-import { useEffect, useState } from "react";
-import { DEFAULT_END_TZ, END_TIME_ZONES, validTimeZone } from "~/lib/campaign-end";
+import { useEffect, useRef, useState } from "react";
+import { DEFAULT_END_TZ, END_TIME_ZONES, formatEnd, validTimeZone, zonedToUtc } from "~/lib/campaign-end";
 import { Form } from "react-router";
 import { suggestChangeKind as suggestKind } from "~/lib/letter-diff";
 import { ErrorList, buttonOutline, buttonPrimary, inputClass, labelClass } from "./site";
@@ -225,14 +225,30 @@ function EndField({ endsAt, endsTz }: { endsAt: string; endsTz: string }) {
   const [value, setValue] = useState(endsAt);
   const [tz, setTz] = useState(endsTz || DEFAULT_END_TZ);
   const [extra, setExtra] = useState<string | null>(endsTz && !END_TIME_ZONES.some((z) => z.id === endsTz) ? endsTz : null);
-  // A new end time starts in the organizer's own zone.
+  const input = useRef<HTMLInputElement>(null);
+  const [half, setHalf] = useState(false);
+  // A new end time starts in the organizer's own zone (never moving one that's already set).
   useEffect(() => {
-    if (endsTz) return;
+    if (endsTz || endsAt) return;
     const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (!own || !validTimeZone(own)) return;
     if (!END_TIME_ZONES.some((z) => z.id === own)) setExtra(own);
     setTz(own);
-  }, [endsTz]);
+  }, [endsTz, endsAt]);
+  // "Save draft" skips the browser's checks, so a date with no time yet would save as no end date.
+  useEffect(() => {
+    const form = input.current?.form;
+    if (!form) return;
+    const check = (e: SubmitEvent) => {
+      if (!input.current?.validity.badInput) return;
+      e.preventDefault();
+      setHalf(true);
+      input.current.focus();
+    };
+    form.addEventListener("submit", check, { capture: true });
+    return () => form.removeEventListener("submit", check, { capture: true });
+  }, []);
+  const utc = value ? zonedToUtc(value, tz) : null;
   const field = "min-h-[44px] max-w-full min-w-0 rounded-lg border border-field bg-paper px-2.5 py-2 text-base text-ink focus:border-ink";
   return (
     <div className="flex flex-col gap-1.5 border-t border-line pt-3">
@@ -241,7 +257,19 @@ function EndField({ endsAt, endsTz }: { endsAt: string; endsTz: string }) {
           <span>
             End date and time <span className="text-muted">(optional)</span>
           </span>
-          <input type="datetime-local" name="endsAt" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="ends-help" className={field} />
+          <input
+            ref={input}
+            type="datetime-local"
+            name="endsAt"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setHalf(false);
+            }}
+            aria-describedby="ends-help ends-when"
+            aria-invalid={half || (Boolean(value) && !utc) || undefined}
+            className={field}
+          />
         </label>
         <label className="flex max-w-full min-w-0 flex-col gap-1 text-[15px]">
           <span>Time zone</span>
@@ -258,6 +286,16 @@ function EndField({ endsAt, endsTz }: { endsAt: string; endsTz: string }) {
           </button>
         )}
       </div>
+      <input type="hidden" name="endsWas" value={`${endsAt}|${endsTz}`} />
+      <span id="ends-when" className="text-[14px] empty:hidden" role="status">
+        {half ? (
+          <span className="font-medium text-danger">Pick a time as well as a date, or clear the date.</span>
+        ) : value && !utc ? (
+          <span className="font-medium text-danger">That time doesn't exist there (the clocks skip it). Pick another time.</span>
+        ) : utc ? (
+          <span className="text-body">Closes {formatEnd(utc, tz)}</span>
+        ) : null}
+      </span>
       <span id="ends-help" className="text-[13px] text-muted">
         Useful before a vote or committee deadline. After this time, the page says the campaign has closed and stops taking letters.
       </span>

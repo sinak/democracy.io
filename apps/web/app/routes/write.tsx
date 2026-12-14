@@ -135,7 +135,8 @@ export async function loader({ request }: Route.LoaderArgs) {
         website: l.website ?? null,
         checked: form.supported && !toBlocked && (!to || Boolean(toMissing) || to === l.bioguideId),
         topics: topicOptions(form),
-        maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
+        // The office's own limit on the whole letter, or null when it has none.
+        maxLength: messageMaxLength([form]) ?? null,
         greeting: greetingFor(l),
 
       };
@@ -216,7 +217,11 @@ export async function action({ request }: Route.ActionArgs) {
   }
   if (!joined && s("c")) {
     return data(
-      { errors: ["This campaign closed while you were writing, so nothing was sent. Copy your words if you'd like to send them as your own letter: start again from the home page."], unit: unit.slice(0, 40) },
+      {
+        errors: ["This campaign closed while you were writing, so nothing was sent. The letter is yours to edit now: press Send to send it as your own message."],
+        unit: unit.slice(0, 40),
+        closed: true as const,
+      },
       { status: 410 },
     );
   }
@@ -345,6 +350,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const nav = useNavigation();
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
+  // The campaign closed while they wrote: what's on screen becomes their own message.
+  const closed = Boolean(actionData && "closed" in actionData && actionData.closed);
+  useEffect(() => {
+    if (closed) setMode("own");
+  }, [closed]);
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
   // The boxes are uncontrolled so a tick or untick made before the page finished loading (slow phones)
   // isn't silently undone by hydration. Read what the boxes say once React takes over, and again
@@ -446,6 +456,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const noneTicked = count === 0 && (hydrated || !d.offices.some((o) => o.supported));
   const editable = !d.campaign || mode === "own";
   const [names, setNames] = useState({ first: d.saved?.first_name ?? "", last: d.saved?.last_name ?? "" });
+  // Names typed before the page finished loading, or restored by the browser, count too.
+  useEffect(() => {
+    const read = (n: string) => document.querySelector<HTMLInputElement>(`input[name="${n}"]`)?.value;
+    const first = read("firstName");
+    const last = read("lastName");
+    if (first !== undefined || last !== undefined) setNames((was) => ({ first: first ?? was.first, last: last ?? was.last }));
+  }, []);
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
     if (!editable) finishTyping();
@@ -455,9 +472,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature
   // with their name and city, as typed (a typical length until they type it), exactly as the send does.
   const signer = { firstName: names.first.trim() || "Firstname", lastName: names.last.trim() || "Lastname" };
+  // Our own limit is on their words; an office's is on the whole letter it gets.
   const maxLength = Math.min(
     MAX_MESSAGE,
-    ...d.offices.filter(isOn).map((o) => o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)),
+    ...d.offices
+      .filter(isOn)
+      .flatMap((o) => (o.maxLength === null ? [] : [o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)])),
   );
   const over = message.length > maxLength;
 
@@ -520,9 +540,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </div>
               )}
               <input type="hidden" name="a" value={d.token} />
-              {d.campaign && <input type="hidden" name="c" value={d.campaign.slug} />}
-              {d.campaign && <input type="hidden" name="mode" value={mode} />}
-              {d.campaign && <input type="hidden" name="v" value={d.campaign.versionId} />}
+              {d.campaign && !closed && <input type="hidden" name="c" value={d.campaign.slug} />}
+              {d.campaign && !closed && <input type="hidden" name="mode" value={mode} />}
+              {d.campaign && !closed && <input type="hidden" name="v" value={d.campaign.versionId} />}
 
               <div className="border-b border-line pb-5">
                 {d.campaign && (
@@ -795,9 +815,13 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </span>
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
-                  {editable ? "" : "The campaign letter. Switch to \"Make it my own\" to add your story. "}
+                  {editable ? "" : d.campaign?.allowStories ? "The campaign letter. Switch to \"Make it my own\" to add your story. " : "The campaign letter. "}
                   {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
-                  {over && !editable && " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."}
+                  {over &&
+                    !editable &&
+                    (d.campaign?.allowStories
+                      ? " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."
+                      : " This letter is longer than one of your offices accepts. Untick that office to send to the others.")}
                 </span>
               </div>
 
@@ -895,7 +919,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     </p>
                   )}
                   <Check name="copy">{d.userEmail ? `Email a copy of my message to ${d.userEmail}` : "Email me a copy of my message"}</Check>
-                  {d.campaign?.showPublicLetters && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
+                  {d.campaign?.showPublicLetters && !closed && <Check name="public">Show my letter on the campaign page (first name and state only)</Check>}
                   {ORGANIZER_UPDATES && d.campaign?.askForUpdates && <Check name="followUpdates">The organizer may email me updates about this campaign</Check>}
                 </div>
               </section>

@@ -32,7 +32,8 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
             <p className="mt-2 text-[15px] text-muted">
               Written on{" "}
               {new Date(copy.sentAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}.
-              {copy.offices.length > 1 && " Each office got its own greeting."}
+              {copy.offices.length > 1 ? " Each office got its own greeting, " : " The office's copy was "}
+              {copy.offices.length > 1 ? "and each was " : ""}signed with your name, city and state.
             </p>
             <ul className="mt-4 flex flex-col gap-1 text-[15px]">
               {copy.offices.map((o) => (

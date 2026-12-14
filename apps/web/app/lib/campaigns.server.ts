@@ -1,5 +1,6 @@
 import { ORGANIZER_UPDATES } from "./constants";
-import { publicText } from "./letter";
+import { publicText, substantive } from "./letter";
+import { captchaCutoff, outcomeSql } from "./campaign-stats.server";
 import { DEFAULT_END_TZ, hasEnded, utcToZonedInput, validTimeZone, zonedToUtc } from "./campaign-end";
 // Campaigns: create, edit with versioned letters, publish, join, and counts.
 //
@@ -76,6 +77,11 @@ export interface CampaignInput {
   organizationUrl: string;
   /** The end time as typed ("YYYY-MM-DDTHH:MM"), its zone, and the UTC time they make (null: no end, or not a real time). */
   endsLocal: string;
+  /**
+   * The end-time fields came back as the form showed them (or the form had none, like a page
+   * opened before end times existed): keep what's saved, so a second tab can't undo a deadline.
+   */
+  endsUntouched?: boolean;
   endsTz: string;
   endsAt: string | null;
 }
@@ -99,12 +105,24 @@ export function parseCampaignForm(form: FormData): CampaignInput {
     organizationName: s("organizationName"),
     organizationUrl: s("organizationUrl"),
     ...parseEnd(s("endsAt"), s("endsTz")),
+    endsUntouched: endsUntouched(form),
   };
 }
 
+function endsUntouched(form: FormData): boolean {
+  if (!form.has("endsAt")) return true;
+  const was = form.get("endsWas");
+  if (typeof was !== "string") return false;
+  const [wasLocal, wasTz = ""] = was.split("|");
+  const local = String(form.get("endsAt") ?? "").slice(0, 16);
+  return local === wasLocal && (local === "" || String(form.get("endsTz") ?? "") === wasTz);
+}
+
 function parseEnd(local: string, tz: string): Pick<CampaignInput, "endsLocal" | "endsTz" | "endsAt"> {
-  const zone = validTimeZone(tz) ? tz : DEFAULT_END_TZ;
   const endsLocal = local.slice(0, 16);
+  // A zone we don't know makes the time unreadable ("Check the end date and time"), never quietly Eastern.
+  if (tz && !validTimeZone(tz)) return { endsLocal, endsTz: DEFAULT_END_TZ, endsAt: null };
+  const zone = tz || DEFAULT_END_TZ;
   return { endsLocal, endsTz: zone, endsAt: endsLocal ? zonedToUtc(endsLocal, zone) : null };
 }
 
@@ -132,7 +150,7 @@ export function validateCampaign(
   if (publishing) {
     if (!c.body) e.push('Explain "Why this matters" before publishing.');
     if (!c.subject) e.push("Add a subject line for the letter.");
-    if (c.letter.length < 50) e.push("Write the letter (at least a few sentences) before publishing.");
+    if (substantive(c.letter).length < 50) e.push("Write the letter (at least a few sentences) before publishing.");
     if (!c.issueId) e.push("Pick a topic.");
   }
   return e;
@@ -312,10 +330,11 @@ export async function setStatus(db: D1Database, campaign: CampaignRow, status: "
 export async function campaignCount(db: D1Database, campaignId: string): Promise<{ letters: number; people: number }> {
   const r = await db
     .prepare(
-      `SELECT count(*) AS letters, count(DISTINCT batch_id) AS people FROM message_submissions
-       WHERE campaign_id = ? AND lower(delivery_status) <> 'error'`,
+      // The same rule as the organizer's results (campaign-stats.server.ts): delivered or on its way.
+      `SELECT count(*) AS letters, count(DISTINCT batch_id) AS people FROM message_submissions m
+       WHERE m.campaign_id = ?1 AND ${outcomeSql("m.", "?2")} <> 'failed'`,
     )
-    .bind(campaignId)
+    .bind(campaignId, captchaCutoff())
     .first<{ letters: number; people: number }>();
   return { letters: r?.letters ?? 0, people: r?.people ?? 0 };
 }
@@ -392,7 +411,8 @@ export function formValuesFrom(c: CampaignRow, v: LetterVersion | null) {
     organizationName: c.organization_name ?? "",
     organizationUrl: c.organization_url ?? "",
     endsAt: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "",
-    endsTz: c.ends_tz ?? "",
+    // An end time saved without a zone was read as Eastern; show it that way, not in the browser's zone.
+    endsTz: c.ends_tz ?? (c.ends_at ? DEFAULT_END_TZ : ""),
   };
 }
 
@@ -407,15 +427,15 @@ export async function browseCampaigns(db: D1Database, { issueId, limit = 30 }: {
   const r = await db
     .prepare(
       `SELECT c.slug, c.title, c.summary, i.name AS topic,
-              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error') AS count,
-              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND lower(ms.delivery_status) <> 'error' AND ms.submitted_at >= ?) AS recent,
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ${outcomeSql("ms.", "?2")} <> 'failed') AS count,
+              (SELECT count(DISTINCT ms.batch_id) FROM message_submissions ms WHERE ms.campaign_id = c.id AND ${outcomeSql("ms.", "?2")} <> 'failed' AND ms.submitted_at >= ?1) AS recent,
               coalesce(c.organization_name, CASE WHEN (p.visibility = 'public' OR (p.visibility = 'selective' AND p.show_campaigns = 1)) AND p.moderation_status <> 'blocked' THEN p.display_name END) AS organizer
        FROM campaigns c LEFT JOIN issues i ON i.id = c.issue_id LEFT JOIN profiles p ON p.user_id = c.organizer_user_id
-       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') AND (c.ends_at IS NULL OR c.ends_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ${issueId ? "AND c.issue_id = ?" : ""}
+       WHERE c.status = 'published' AND c.moderation_status IN ('approved', 'pending') AND (c.ends_at IS NULL OR c.ends_at > ?3) ${issueId ? "AND c.issue_id = ?5" : ""}
        ORDER BY recent DESC, c.first_published_at DESC
-       LIMIT ?`,
+       LIMIT ?4`,
     )
-    .bind(...(issueId ? [since, issueId, limit] : [since, limit]))
+    .bind(...[since, captchaCutoff(), new Date().toISOString(), limit, ...(issueId ? [issueId] : [])])
     .all<{ slug: string; title: string; summary: string | null; topic: string | null; count: number; recent: number; organizer: string | null }>();
   return r.results;
 }

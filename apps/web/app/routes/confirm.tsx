@@ -54,9 +54,9 @@ async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor
   };
 }
 
-/** After a 409 (who can receive it changed), reload the review so it shows the new list. */
+/** After a 409 (who can receive it changed) or 410 (closed or used), reload so the page shows where things stand. */
 export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
-  return actionStatus === 409 ? true : defaultShouldRevalidate;
+  return actionStatus === 409 || actionStatus === 410 ? true : defaultShouldRevalidate;
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -66,7 +66,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const p = state.payload;
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
   // The campaign closed (or was taken down) since the assistant prepared it: say so before they press Send.
-  if (p.campaignSlug && !campaign) return { state: "closed" as const, token: null, review: null };
+  // The token stays so they can delete the prepared message (and their details) at once.
+  if (p.campaignSlug && !campaign) return { state: "closed" as const, token, review: null };
   const { recipients, forms, dropped } = await reviewedRecipients(p, campaign);
   const place = placeLine(p.address.components, p.address.state);
   return {
@@ -189,7 +190,15 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
     return (
       <Shell title={loaderData.state === "used" ? "Already used" : loaderData.state === "closed" ? "This campaign has closed" : "Link not valid"}>
         <p className="text-lg text-body">{text}</p>
-        <Link to="/" className={buttonOutline + " mt-6"}>Write a message yourself</Link>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Link to="/" className={buttonOutline}>Write a message yourself</Link>
+          {loaderData.state === "closed" && loaderData.token && (
+            <Form method="post">
+              <input type="hidden" name="t" value={loaderData.token} />
+              <button name="intent" value="cancel" className={buttonOutline}>Delete this message now</button>
+            </Form>
+          )}
+        </div>
       </Shell>
     );
   }

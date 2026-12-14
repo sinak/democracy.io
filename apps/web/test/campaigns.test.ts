@@ -146,12 +146,23 @@ describe("campaign end dates", () => {
     expect(formatEnd("2026-12-18T23:00:00.000Z", "America/Chicago", { weekday: false })).toMatch(/^Dec 18(, 2026)? at 5:00 PM CST$/);
   });
 
-  it("reads the form, falling back to Eastern time for an unknown zone", () => {
+  it("reads the form, refusing a zone it doesn't know rather than guessing", () => {
     const a = parseCampaignForm(form({ endsAt: "2026-12-18T17:00", endsTz: "America/Chicago" }));
     expect([a.endsAt, a.endsTz]).toEqual(["2026-12-18T23:00:00.000Z", "America/Chicago"]);
     const b = parseCampaignForm(form({ endsAt: "2026-12-18T17:00", endsTz: "Mars/Olympus" }));
-    expect([b.endsAt, b.endsTz]).toEqual(["2026-12-18T22:00:00.000Z", "America/New_York"]);
+    expect(b.endsAt).toBeNull();
+    expect(validateCampaign(b, { publishing: true })).toContain("Check the end date and time.");
+    expect(parseCampaignForm(form({ endsAt: "2026-12-18T17:00" })).endsAt).toBe("2026-12-18T22:00:00.000Z");
     expect(parseCampaignForm(form({ endsAt: "" })).endsAt).toBeNull();
+  });
+
+  it("keeps a saved end time when the form's end fields come back untouched", () => {
+    // A second tab opened before the deadline was set, or a page from before end times existed.
+    expect(parseCampaignForm(form({ endsAt: "", endsTz: "America/Chicago", endsWas: "|" })).endsUntouched).toBe(true);
+    expect(parseCampaignForm(form({ title: "No end fields" })).endsUntouched).toBe(true);
+    // Removing or changing it on purpose is a change.
+    expect(parseCampaignForm(form({ endsAt: "", endsTz: "America/Chicago", endsWas: "2026-12-18T17:00|America/Chicago" })).endsUntouched).toBe(false);
+    expect(parseCampaignForm(form({ endsAt: "2026-12-18T17:00", endsTz: "America/Denver", endsWas: "2026-12-18T17:00|America/Chicago" })).endsUntouched).toBe(false);
   });
 
   it("refuses a new end time in the past, but lets an ended campaign be edited", () => {
@@ -250,6 +261,32 @@ describe("campaign results", () => {
     expect(s.periods.reduce((n, p) => n + p.sends, 0)).toBe(1);
     // The representative's name still shows, from the letter that failed.
     expect(s.districts).toEqual([{ district: "IL-8", representative: "Rep. Raja Krishnamoorthi", sends: 1, houseLetters: 0 }]);
+  });
+
+  it("leaves out House districts when no letter went to a House office, and names both members of a seat that changed hands", async () => {
+    const senateOnly = await seed("Senate only campaign");
+    await senateOnly.send("a", "2026-12-03T15:00:00.000Z", "IL", "8", [["D000563", "Sen. Dick Durbin"]]);
+    const a = await campaignStats(db, { id: senateOnly.id, ends_at: null, ends_tz: "America/Chicago" }, { now: NOW });
+    expect([a.districts, a.senate, a.states.length]).toEqual([[], true, 1]);
+
+    const turnover = await seed("Turnover campaign");
+    await turnover.send("a", "2026-12-01T15:00:00.000Z", "IL", "8", [["K000391", "Rep. Old Member"]]);
+    await turnover.send("b", "2026-12-03T15:00:00.000Z", "IL", "8", [["N000001", "Rep. New Member"]]);
+    const b = await campaignStats(db, { id: turnover.id, ends_at: null, ends_tz: "America/Chicago" }, { now: NOW });
+    expect(b.districts).toEqual([{ district: "IL-8", representative: "Rep. New Member and Rep. Old Member", sends: 2, houseLetters: 2 }]);
+    expect(b.senate).toBe(false);
+  });
+
+  it("counts the public total the same way as the results page", async () => {
+    const { id, send } = await seed("Matching counts campaign");
+    const recent = new Date(Date.now() - 3600_000).toISOString();
+    const old = new Date(Date.now() - 3 * 86400_000).toISOString();
+    await send("a", recent, "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi"]]);
+    await send("b", old, "IL", "8", [["D000563", "Sen. Dick Durbin", "captcha_needed"]]);
+    await send("c", recent, "IL", "8", [["D000622", "Sen. Tammy Duckworth", "captcha_needed"]]);
+    const s = await campaignStats(db, { id, ends_at: null, ends_tz: "America/Chicago" });
+    expect((await campaignCount(db, id)).people).toBe(s.sends);
+    expect(s.sends).toBe(2);
   });
 
   it("groups a long campaign by week, ending where the campaign ended", async () => {

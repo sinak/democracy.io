@@ -26,7 +26,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     slug: c.slug,
     title: c.title,
     status: campaignStatusLabel(c.status, c.ends_at),
-    ends: c.ends_at ? { text: formatEnd(c.ends_at, c.ends_tz), passed: hasEnded(c.ends_at, now) } : null,
+    // Only a published campaign closes by date; an archived, taken-down or draft one says so instead.
+    ends: c.status === "published" && c.ends_at ? { text: formatEnd(c.ends_at, c.ends_tz), passed: hasEnded(c.ends_at, now) } : null,
     joinable: isJoinable(c, now),
     goal: c.goal,
     zoneName: zone ? `${zone.label} time` : stats.timeZone.replace(/_/g, " "),
@@ -54,7 +55,7 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
             ) : (
               <>
                 <strong className="font-semibold text-ink">{d.status[0].toUpperCase() + d.status.slice(1)}</strong>
-                {d.ends && d.status === "published" && ` · closes ${d.ends.text}`}
+                {d.ends && d.joinable && ` · closes ${d.ends.text}`}
               </>
             )}
           </p>
@@ -67,11 +68,15 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
           <section className="rounded-xl border border-line bg-sand p-6">
             <h2 className="font-display text-xl font-semibold">No letters yet</h2>
             <p className="mt-2 text-[15px] text-body">
-              Once people write through your campaign, you'll see how many letters went out each day, and where.
-              {d.joinable && (
+              {d.joinable ? (
                 <>
-                  {" "}
+                  Once people write through your campaign, you'll see how many letters went out each day, and where.{" "}
                   <Link to={`/c/${d.slug}#embed`}>Share it or put it on your website</Link> to get started.
+                </>
+              ) : (
+                <>
+                  Nobody wrote through this campaign, and it isn't taking letters now.{" "}
+                  <Link to={`/c/${d.slug}/edit`}>Edit it</Link> to open it again.
                 </>
               )}
             </p>
@@ -79,7 +84,7 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
         ) : (
           <>
             <section aria-label="Totals" className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-              <Tile value={s.sends} label={s.sends === 1 ? "send" : "sends"} note={d.goal ? `Goal: ${fmt(d.goal)}` : "Each time someone wrote, to up to three offices"} />
+              <Tile value={s.sends} label={s.sends === 1 ? "send" : "sends"} note={d.goal ? `Goal: ${fmt(d.goal)}, counted the same way` : "Each time someone wrote, if any office got it or will"} />
               <Tile value={s.delivered} label={s.delivered === 1 ? "letter delivered" : "letters delivered"} note="One per office" />
               {s.onTheWay > 0 && <Tile value={s.onTheWay} label="on the way" note="Still sending, or waiting on an office's form" />}
               {s.failed > 0 && <Tile value={s.failed} label="didn't go through" note="The office's form refused it, or the sender cancelled" />}
@@ -90,11 +95,15 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
             {s.states.length > 0 && (
               <section className="flex flex-col gap-3" aria-labelledby="states-h">
                 <h2 id="states-h" className="font-display text-[25px] font-semibold">By state</h2>
-                <p className="text-[15px] text-muted">Sends from each state, and how many letters went to its two senators. DC and the territories have no senators.</p>
+                <p className="text-[15px] text-muted">
+                  {s.senate
+                    ? "Sends from each state, and how many letters its two senators got or are about to get. DC and the territories have no senators."
+                    : "Sends from each state."}
+                </p>
                 <CountTable
-                  caption="Sends and Senate letters by state"
-                  headers={["State", "Sends", "Letters to senators"]}
-                  rows={s.states.map((r) => [r.name, r.sends, NO_SENATORS.has(r.state) && !r.senateLetters ? "—" : r.senateLetters])}
+                  caption={s.senate ? "Sends and Senate letters by state" : "Sends by state"}
+                  headers={s.senate ? ["State", "Sends", "Letters to senators"] : ["State", "Sends"]}
+                  rows={s.states.map((r) => (s.senate ? [r.name, r.sends, NO_SENATORS.has(r.state) && !r.senateLetters ? "—" : r.senateLetters] : [r.name, r.sends]))}
                 />
               </section>
             )}
@@ -102,11 +111,11 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
             {s.districts.length > 0 && (
               <section className="flex flex-col gap-3" aria-labelledby="districts-h">
                 <h2 id="districts-h" className="font-display text-[25px] font-semibold">By House district</h2>
-                <p className="text-[15px] text-muted">Sends from each congressional district, and how many letters went to its representative.</p>
+                <p className="text-[15px] text-muted">Sends from each congressional district, and how many letters its representative got or is about to get.</p>
                 <CountTable
                   caption="Sends and House letters by congressional district"
                   headers={["District", "Representative", "Sends", "Letters"]}
-                  rows={s.districts.map((r) => [r.district, r.representative ?? "", r.sends, r.houseLetters])}
+                  rows={s.districts.map((r) => [r.district, r.representative ?? "No letter to this office", r.sends, r.houseLetters])}
                 />
               </section>
             )}
@@ -146,7 +155,7 @@ function CountTable({ caption, headers, rows }: { caption: string; headers: stri
           <thead className="bg-sand text-[14px] text-muted">
             <tr>
               {headers.map((h, i) => (
-                <th key={h} scope="col" className={`px-3 py-2 font-semibold ${typeof rows[0]?.[i] === "number" ? "text-right" : ""}`}>
+                <th key={h} scope="col" className={`px-3 py-2 font-semibold ${typeof rows[0]?.[i] === "number" || rows[0]?.[i] === "—" ? "text-right" : ""}`}>
                   {h}
                 </th>
               ))}
@@ -184,7 +193,9 @@ function PeriodChart({ periods: days, grain, zoneName }: { periods: Array<{ star
   const peakDay = days.reduce((a, b) => (b.sends > a.sends ? b : a), days[0]);
   const step = niceStep(peakDay.sends);
   const max = Math.max(step, Math.ceil(peakDay.sends / step) * step);
-  const index = active !== null && active < n ? active : n - 1;
+  // Before anyone writes today, start on the last whole period rather than a 0.
+  const resting = n > 1 && days[n - 1].current && !days[n - 1].sends ? n - 2 : n - 1;
+  const index = active !== null && active < n ? active : resting;
   const day = days[index];
   const gridlines = Array.from({ length: Math.round(max / step) }, (_, k) => (k + 1) * step);
   const track = (e: PointerEvent<HTMLDivElement>) => {
@@ -237,7 +248,7 @@ function PeriodChart({ periods: days, grain, zoneName }: { periods: Array<{ star
           <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 flex justify-center" style={{ left: `${(index / n) * 100}%`, width: `${100 / n}%` }}>
             <div className="h-full w-px bg-ink/60" />
           </div>
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-end gap-[2px]">
+          <div aria-hidden="true" className={`pointer-events-none absolute inset-0 flex items-end ${n > 60 ? "gap-px" : "gap-[2px]"}`}>
             {days.map((x, i) => (
               <div key={x.start} className="flex h-full min-w-0 flex-1 items-end justify-center">
                 {x.sends > 0 && (

@@ -1,4 +1,4 @@
-import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import { campaignStatusLabel } from "~/lib/campaign-status";
 import { formatEnd, hasEnded } from "~/lib/campaign-end";
 import { letterPreview } from "~/lib/letter";
@@ -76,7 +76,7 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   if (!d) return [{ title: "Campaign not found · Democracy.io" }];
   const description = d.c.summary ?? "Join this campaign on Democracy.io: add why it matters to you and send it to your own members of Congress.";
   const url = `${SITE_URL}/c/${d.c.slug}`;
-  const noindex = d.c.status !== "published" || d.c.moderation !== "approved";
+  const noindex = d.c.status !== "published" || d.c.moderation !== "approved" || Boolean(d.c.ends?.passed);
   const origin = siteOrigin(matches);
   const path = `/c/${d.c.slug}`;
   // Only approved campaigns get their own image (routes/og.ts); others show the campaigns card.
@@ -109,6 +109,11 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
   ];
 }
 
+/** A 410 (the campaign closed while the page was open): reload, so the page shows it closed. */
+export function shouldRevalidate({ actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  return actionStatus === 410 ? true : defaultShouldRevalidate;
+}
+
 export async function action({ params, request }: Route.ActionArgs) {
   const c = await getCampaignBySlug(env.DB, params.slug);
   if (!c) throw data(null, { status: 404 });
@@ -116,7 +121,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   const intent = String(form.get("intent"));
   if (intent === "join") {
     const { values, lookup } = readAddressForm(form);
-    if (!isJoinable(c)) return data({ intent, errors: ["This campaign isn't taking new letters any more. Reload the page to see what you can do instead."], choices: null, values }, { status: 410 });
+    if (!isJoinable(c)) return data({ intent, errors: ["This campaign isn't taking new letters any more, so nothing was sent."], choices: null, values }, { status: 410 });
     if (!lookup) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null, values }, { status: 400 });
     const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
     if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null, values }, { status: 429 });
@@ -195,6 +200,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
             </span>
             <span>{to}</span>
             {d.c.ends && d.joinable && <span>Closes {d.c.ends.text}</span>}
+            {d.c.ends?.passed && d.c.status === "published" && <strong className="text-ink">Closed {d.c.ends.text}</strong>}
             {d.versionCount > 1 && d.letter && <span>Letter version {d.letter.number}</span>}
           </div>
           {pct !== null && (
@@ -281,7 +287,6 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
           {d.joinable ? (
             <>
               <h2 className="font-display text-2xl font-semibold">Add your voice</h2>
-              {d.c.ends && <p className="-mt-2 text-[15px] font-semibold text-ink">Closes {d.c.ends.text}</p>}
               <p className="text-[15px] text-body">Enter your address and we'll send this letter to your own legislators. {d.c.allowStories ? "You can add your own story first." : ""}</p>
               <Form method="post" className="flex flex-col gap-3">
                 <input type="hidden" name="intent" value="join" />

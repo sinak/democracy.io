@@ -6,7 +6,7 @@ import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, ty
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { holdable, holdStatement } from "./held-letters.server";
-import { letterBody, placeLine, storedBody } from "./letter";
+import { letterBody, placeLine, storedBody, substantive } from "./letter";
 
 export const MAX_SUBJECT = 200;
 import { MAX_MESSAGE, MAX_NAME } from "./constants";
@@ -87,7 +87,8 @@ export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sen
   if (!req.recipients.length) errors.push("Choose at least one legislator.");
   if (!req.subject.trim()) errors.push("Add a subject.");
   if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
-  if (req.message.trim().length < 10) errors.push("Write a message (at least a sentence).");
+  // Placeholders alone ("[Your full name]") aren't a message.
+  if (substantive(req.message).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString()} characters.`);
   if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.
@@ -111,7 +112,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
     req.recipients.map(async (r) => {
       // The office gets the greeting, their text and a signed closing with their name and city;
       // we keep only the greeting and their text (lib/letter.ts), never the signature.
-      const body = storedBody(r.greeting, req.message);
+      const body = storedBody(r.greeting, req.message, req.sender);
       const signedBody = letterBody(r.greeting, req.message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;

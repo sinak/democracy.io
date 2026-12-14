@@ -22,7 +22,7 @@ import {
   versions,
 } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
-import { formatEnd, hasEnded } from "~/lib/campaign-end";
+import { DEFAULT_END_TZ, formatEnd, hasEnded, utcToZonedInput } from "~/lib/campaign-end";
 
 export function meta() {
   return [{ title: "Edit campaign · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -62,7 +62,11 @@ export async function action({ params, request }: Route.ActionArgs) {
     await setStatus(env.DB, c, "archived");
     throw redirect(`/c/${c.slug}`);
   }
-  const input = parseCampaignForm(form);
+  const parsed = parseCampaignForm(form);
+  // End-time fields the organizer didn't touch keep what's saved now (another tab may have changed it).
+  const input = parsed.endsUntouched
+    ? { ...parsed, endsAt: c.ends_at, endsTz: c.ends_tz ?? parsed.endsTz, endsLocal: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "" }
+    : parsed;
   // "republish" reopens an ended campaign with what's on screen, so it's validated like a publish.
   const publishing = intent === "publish" || intent === "republish" || c.status === "published";
   const errors = validateCampaign(input, { publishing, previousEndsAt: c.ends_at });

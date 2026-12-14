@@ -1,6 +1,6 @@
 // The greeting and signature every office gets (lib/letter.ts), and what public views keep of it.
 import { describe, expect, it } from "vitest";
-import { letterBody, letterPreview, placeLine, publicText, signed, storedBody, withoutGreeting } from "../app/lib/letter";
+import { letterBody, letterPreview, placeLine, publicText, signed, storedBody, substantive, withoutGreeting } from "../app/lib/letter";
 import { officeErrors } from "../app/lib/potc.server";
 
 const jo = { firstName: "Jo", lastName: "Rivera" };
@@ -64,6 +64,45 @@ describe("publicText", () => {
 
   it("leaves letters sent before greetings were stored alone", () => {
     expect(publicText("Please act.")).toBe("Please act.");
+  });
+});
+
+describe("letter edge cases from review", () => {
+  it("keeps prose that only looks like a greeting, and drops greetings with abbreviations", () => {
+    expect(withoutGreeting("Senators should fund our clinics,\nnot close them.")).toBe("Senators should fund our clinics,\nnot close them.");
+    expect(withoutGreeting("Dear Sen. Durbin,\n\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Rep. Kim,\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Members of Congress:\nDear Senator,\n\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Dear Senator\n\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Dear Senator, iPads for every school.")).toBe("iPads for every school.");
+    expect(withoutGreeting("Please fund.\n\n[State funding for hospitals]")).toBe("Please fund.\n\n[State funding for hospitals]");
+    expect(withoutGreeting("Please fund.\n\nSincerely,\n[Your name], [Your city]")).toBe("Please fund.\n\nSincerely,");
+    expect(withoutGreeting("Please fund.\n\n[First Name] [Last Name]")).toBe("Please fund.");
+  });
+
+  it("signs a letter whose last sentence starts with their name, or with their first name as a word", () => {
+    expect(signed("Jo Rivera Elementary needs funding.", jo, place)).toBe("Jo Rivera Elementary needs funding.\n\nSincerely,\nJo Rivera\nChicago, IL");
+    const will = { firstName: "Will", lastName: "Green" };
+    expect(signed("Thank you for your time.\nWill you vote yes?", will, place)).toMatch(/\n\nSincerely,\nWill Green\nChicago, IL$/);
+    expect(signed("Please act.\n\nSincerely,\n\nJo", jo, place)).toBe("Please act.\n\nSincerely,\n\nJo\nChicago, IL");
+    expect(signed("Please act.\n\nSincerely,\nJo Rivera\nChicago, Illinois", jo, place)).toBe("Please act.\n\nSincerely,\nJo Rivera\nChicago, Illinois");
+  });
+
+  it("treats a message of placeholders as empty", () => {
+    expect(substantive("[Your full name]")).toBe("");
+    expect(substantive("Dear Senator,\n\nSincerely,\n[Your full name]")).toBe("");
+    expect(substantive("Please act.")).toBe("Please act.");
+  });
+
+  it("keeps a signature they typed out of what we store, but sends it to the office", () => {
+    const text = "Please act.\n\nSincerely,\nJo M. Rivera";
+    expect(storedBody("Dear Senator Durbin,", text, jo)).toBe("Dear Senator Durbin,\n\nPlease act.\n\nSincerely,");
+    expect(publicText(storedBody("Dear Senator Durbin,", text, jo))).toBe("Please act.");
+    expect(letterBody("Dear Senator Durbin,", text, jo, place)).toContain("Jo M. Rivera\nChicago, IL");
+    expect(storedBody("Dear Senator Durbin,", "Please act.\n\nJo Rivera\nChicago, IL", jo)).toBe("Dear Senator Durbin,\n\nPlease act.");
+    // A mention of a name in the letter stays.
+    expect(storedBody("Dear Senator Durbin,", "Please act. My neighbor Jo and I hike there.", jo)).toBe("Dear Senator Durbin,\n\nPlease act. My neighbor Jo and I hike there.");
+    expect(storedBody("Dear Senator Durbin,", "Please act.\n\nThanks,\nP.S. Visit the park this week.", jo)).toContain("P.S. Visit");
   });
 });
 

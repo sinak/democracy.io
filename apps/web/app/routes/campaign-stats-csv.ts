@@ -14,19 +14,19 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const s = await campaignStats(env.DB, c);
   const rows: Array<Array<string | number>> = [
     ["Totals"],
-    ["Sends (each time someone wrote)", s.sends],
+    ["Sends (each time someone wrote, if any office got it or will)", s.sends],
     ["Letters delivered", s.delivered],
     ["Letters on the way", s.onTheWay],
     ["Letters that didn't go through", s.failed],
     [],
-    [`${s.grain === "day" ? "Day" : s.grain === "week" ? "Week starting" : "Month starting"} (${s.timeZone})`, "Sends"],
-    ...s.periods.map((d) => [d.start, d.sends]),
+    [`Day (${s.timeZone})`, "Sends"],
+    ...s.days.map((d) => [d.day, d.sends]),
     [],
-    ["State", "Sends", "Letters to senators"],
-    ...s.states.map((r) => [r.state, r.sends, r.senateLetters]),
-    [],
-    ["District", "Representative", "Sends", "Letters to representative"],
-    ...s.districts.map((r) => [r.district, r.representative ?? "", r.sends, r.houseLetters]),
+    s.senate ? ["State", "Sends", "Letters to senators (delivered or on the way)"] : ["State", "Sends"],
+    ...s.states.map((r) => (s.senate ? [r.state, r.sends, r.senateLetters] : [r.state, r.sends])),
+    ...(s.districts.length
+      ? [[], ["District", "Representative", "Sends", "Letters to representative (delivered or on the way)"], ...s.districts.map((r) => [r.district, r.representative ?? "", r.sends, r.houseLetters])]
+      : []),
   ];
   const csv = rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
   return new Response(csv, {

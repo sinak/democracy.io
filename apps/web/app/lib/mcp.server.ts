@@ -6,6 +6,7 @@ import { z } from "zod";
 import { legislatorPath, noFormOffice, noFormReasonText, stateByCode, type Legislator } from "@dio/core";
 import { AddressError } from "./address.server";
 import { browseCampaigns, campaignCount } from "./campaigns.server";
+import { formatEnd } from "./campaign-end";
 import { env, siteUrl } from "./config.server";
 import { emailKey, createPendingSend, PENDING_TTL_HOURS } from "./pending-sends.server";
 import { campaignAllows, loadCampaign } from "./deliver.server";
@@ -179,6 +180,8 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         accepts_personal_stories: Boolean(c.allow_stories),
         people_joined: counts.people,
         goal: c.goal,
+        closes: c.ends_at ? formatEnd(c.ends_at, c.ends_tz) : null,
+        closes_at: c.ends_at,
         letter: { subject: v.subject, text: v.letter_text, version: v.version_number },
         url: `${siteUrl()}/c/${c.slug}`,
       };
@@ -299,6 +302,9 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         client: ctx.clientName,
       });
       const link = `${siteUrl()}/confirm?t=${token}`;
+      // A campaign that closes before the link expires: the deadline is the real limit.
+      const closesFirst = joined?.campaign.ends_at && Date.parse(joined.campaign.ends_at) < Date.now() + PENDING_TTL_HOURS * 3_600_000;
+      const window = closesFirst ? `the campaign closes ${formatEnd(joined!.campaign.ends_at!, joined!.campaign.ends_tz)}, so send it before then` : `the link works for ${PENDING_TTL_HOURS} hours`;
       const names = picked.map(recipientName).join(", ");
       try {
         await sendEmail({
@@ -307,7 +313,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
           text: [
             `An AI assistant prepared a message from you to ${names}. Nothing has been sent yet.`,
             "",
-            `Review it and send it here (the link works for ${PENDING_TTL_HOURS} hours):`,
+            `Review it and send it here (${window}):`,
             link,
             "",
             "If you didn't ask an assistant to do this, ignore this email and nothing will be sent.",
@@ -318,7 +324,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
             [
               `An AI assistant prepared a message from you to ${names}. Nothing has been sent yet.`,
               `Subject: ${subject}`,
-              `The link works for ${PENDING_TTL_HOURS} hours. If you didn't ask an assistant to do this, ignore this email and nothing will be sent.`,
+              `${window.charAt(0).toUpperCase()}${window.slice(1)}. If you didn't ask an assistant to do this, ignore this email and nothing will be sent.`,
             ],
             { label: "Review and send", url: link },
           ),
@@ -332,12 +338,13 @@ export function buildMcpServer(ctx: McpContext): McpServer {
         recipients: picked.map(describeLegislator),
         ...(skipped.length ? { not_sent_to: skipped.map(describeLegislator) } : {}),
         expires_in_hours: PENDING_TTL_HOURS,
+        ...(closesFirst ? { campaign_closes_at: joined!.campaign.ends_at } : {}),
       };
       const skippedText = skipped.length
         ? ` Not sent to ${skipped.map((l) => `${recipientName(l)} (the office can't take messages through Democracy.io; ${otherWay(l)})`).join(", ")}: tell the person.`
         : "";
       return ok(
-        `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (the link works for ${PENDING_TTL_HOURS} hours). Ask them to check their inbox and spam folder.${skippedText}`,
+        `Prepared. We emailed ${maskEmail(sender.email)} a link to review and send the message to ${names}. Nothing is sent until they open the email and press Send (${window}). Ask them to check their inbox and spam folder.${skippedText}`,
         data,
       );
     },

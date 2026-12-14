@@ -98,10 +98,12 @@ export function chooseTopic(o: { chosen?: string; options: Array<{ value: string
 
 /**
  * An office's topic option for a message, by keywords. Greeting lines ("Dear Senator
- * Banks,") are left out so a name can't match a topic ("Banking").
+ * Banks,") and our added signature are left out so a name can't match a topic ("Banking").
  */
 export function topicFromForm(options: Array<{ label: string; value: string }>, text: string): string | undefined {
   const body = text
+    // The signature we add (name, city) can't pick a topic either ("Banks", "Commerce, CA").
+    .replace(/\n\nSincerely,\n[^\n]*(?:\n[^\n]*)?$/, "")
     .split("\n")
     .filter((line) => !/^dear\b.*,$/i.test(line.trim()))
     .join("\n");

@@ -351,10 +351,14 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   // The campaign closed while they wrote: what's on screen becomes their own message.
-  const closed = Boolean(actionData && "closed" in actionData && actionData.closed);
+  // Latched: a later error (a missing phone) mustn't hand the letter back to the closed campaign.
+  const [closed, setClosed] = useState(false);
   useEffect(() => {
-    if (closed) setMode("own");
-  }, [closed]);
+    if (actionData && "closed" in actionData && actionData.closed) {
+      setClosed(true);
+      setMode("own");
+    }
+  }, [actionData]);
   const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(d.offices.map((o) => [o.bioguideId, o.checked])));
   // The boxes are uncontrolled so a tick or untick made before the page finished loading (slow phones)
   // isn't silently undone by hydration. Read what the boxes say once React takes over, and again
@@ -480,6 +484,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
       .flatMap((o) => (o.maxLength === null ? [] : [o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)])),
   );
   const over = message.length > maxLength;
+  // The office whose limit is the one in the way, to name it.
+  const tightest = d.offices
+    .filter(isOn)
+    .filter((o) => o.maxLength !== null && message.length > o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length))
+    .map((o) => o.name)[0];
 
   // Suggest each office's topic as the person writes (debounced).
   useEffect(() => {
@@ -552,7 +561,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       {d.campaign.title}
                       {embed && <NewTab />}
                     </Link>
-                    {d.campaign.closes && <span className="normal-case tracking-normal text-muted"> · closes {d.campaign.closes}</span>}
+                    {d.campaign.closes && !closed && <span className="normal-case tracking-normal text-muted"> · closes {d.campaign.closes}</span>}
                   </p>
                 )}
                 <h1
@@ -714,7 +723,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </div>
               </fieldset>
 
-              {d.campaign && (
+              {d.campaign && !closed && (
                 <div className="flex gap-1.5 rounded-[6px] border border-line bg-sand p-1" role="radiogroup" aria-label="How to send">
                   {(["as-written", "own"] as const).map((m) =>
                     m === "own" && !d.campaign!.allowStories ? null : (
@@ -821,7 +830,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                     !editable &&
                     (d.campaign?.allowStories
                       ? " This letter is longer than one of your offices accepts. Switch to \"Make it my own\" to shorten it."
-                      : " This letter is longer than one of your offices accepts. Untick that office to send to the others.")}
+                      : d.offices.filter(isOn).length > 1 && tightest
+                        ? ` This letter is longer than ${tightest}'s office accepts. Untick that office to send to the others.`
+                        : ` This letter is longer than ${tightest ? `${tightest}'s office` : "this office"} accepts, so it can't go through Democracy.io. You could send it through the office's own website.`)}
                 </span>
               </div>
 

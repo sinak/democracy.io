@@ -295,14 +295,15 @@ export async function updateCampaign(
       .prepare(
         `UPDATE campaigns SET title = ?, summary = ?, body_markdown = ?, organization_name = ?, organization_url = ?, issue_id = ?,
            recipients = ?, goal = ?, allow_stories = ?, show_public_letters = ?, ask_for_updates = ?, current_version_id = ?, updated_at = ?,
-           ends_at = ?, ends_tz = ?,
+           ends_at = CASE WHEN ? THEN ends_at ELSE ? END,
+           ends_tz = CASE WHEN ? AND ends_at IS NOT NULL THEN ends_tz ELSE ? END,
            moderation_status = CASE WHEN ? AND status = 'published' THEN 'pending' ELSE moderation_status END
          WHERE id = ?`,
       )
       .bind(
         input.title, input.summary || null, input.body || null, input.organizationName || null, input.organizationUrl || null, input.issueId,
         input.recipients, input.goal, +input.allowStories, +input.showPublicLetters, +input.askForUpdates, versionId, now,
-        input.endsAt, input.endsTz, textChanged ? 1 : 0,
+        input.endsUntouched ? 1 : 0, input.endsAt, input.endsUntouched ? 1 : 0, input.endsTz, textChanged ? 1 : 0,
         campaign.id,
       ),
   );

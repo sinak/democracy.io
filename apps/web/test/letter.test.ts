@@ -106,6 +106,32 @@ describe("letter edge cases from review", () => {
   });
 });
 
+describe("letter edge cases from the third review", () => {
+  it("never drops letter text under a closing that isn't a signature, and keeps a P.S.", () => {
+    expect(storedBody("Dear S,", "Please act.\n\nThank you.\nPlease vote yes.", jo)).toBe("Dear S,\n\nPlease act.\n\nThank you.\nPlease vote yes.");
+    expect(storedBody("Dear S,", "Please act.\n\nSincerely,\nJo Rivera\nP.S. Please vote yes.", jo)).toBe("Dear S,\n\nPlease act.\n\nSincerely,\nP.S. Please vote yes.");
+    expect(storedBody("Dear S,", "We need:\nGreen energy\nClean water", { firstName: "Will", lastName: "Green" })).toBe("Dear S,\n\nWe need:\nGreen energy\nClean water");
+  });
+
+  it("drops longer sign-offs, one-line ones and names written without a space", () => {
+    expect(storedBody("Dear S,", "Please act.\n\nSincerely,\nJo M. Rivera\n123 Main St\nChicago, IL 60601\n(312) 555-0199", jo)).toBe("Dear S,\n\nPlease act.\n\nSincerely,");
+    expect(storedBody("Dear S,", "Please act.\n\nJo M. Rivera\n123 Main St\nChicago, IL 60601", jo)).toBe("Dear S,\n\nPlease act.");
+    expect(storedBody("Dear S,", "Please act.\n\nSincerely, Jo M. Rivera", jo)).toBe("Dear S,\n\nPlease act.\n\nSincerely,");
+    expect(storedBody("Dear S,", "Please act.\n\n王明", { firstName: "明", lastName: "王" })).toBe("Dear S,\n\nPlease act.");
+  });
+
+  it("doesn't sign twice, and refuses a greeting or sign-off with no message", () => {
+    expect(signed("Please act.\n\nSincerely,\n王明", { firstName: "明", lastName: "王" }, place)).toBe("Please act.\n\nSincerely,\n王明\nChicago, IL");
+    expect(signed("Please act.\n\nSincerely,\nJo M. Rivera\nChicago, IL", jo, place)).toBe("Please act.\n\nSincerely,\nJo M. Rivera\nChicago, IL");
+    expect(signed("Please act.\n\nSincerely, Jo M. Rivera", jo, place)).toBe("Please act.\n\nSincerely, Jo M. Rivera\nChicago, IL");
+    expect(substantive("Dear Senator,")).toBe("");
+    expect(substantive("Dear Senator,\n\nSincerely,\nJo Rivera\nChicago, IL", jo)).toBe("");
+    expect(withoutGreeting("Dear Del. Norton,\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Dear Sen. Durbin\n\nPlease act.")).toBe("Please act.");
+    expect(withoutGreeting("Please act.\n\n[City, State ZIP]")).toBe("Please act.");
+  });
+});
+
 describe("officeErrors length check", () => {
   const form = (max: number) => ({
     bioguideId: "D000563",

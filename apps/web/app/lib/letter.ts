@@ -13,7 +13,7 @@ export const CLOSING = "Sincerely,";
  * A greeting at the start: "Dear Senator," / "To the Honorable Jane Doe:" / "Hello Rep. Kim," and
  * the like. A period only after a title or initial ("Sen.", "J."), so a sentence never matches.
  */
-const GREETING_PREFIX = /^(?:dear|hello|hi|greetings|to the honou?rable|to whom it may concern)\b(?:[^,:\n.!?]|(?<=\b(?:sen|rep|mr|mrs|ms|dr|hon|jr|sr|[a-z]))\.){0,40}[,:]\s*/i;
+const GREETING_PREFIX = /^(?:dear|hello|hi|greetings|to the honou?rable|to whom it may concern)\b(?:[^,:\n.!?]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|jr|sr|[a-z]))\.){0,40}[,:]\s*/i;
 /** The start of a line that is only a form of address: "Senator Durbin," "Rep. Kim," "Members of Congress:" */
 const ADDRESS_TITLE =
   /^(?:the\s+)?(?:senators?|representatives?|congress(?:wo)?m[ae]n|congressmembers?|congressional representatives?|rep\.|rep|sen\.|sen|members? of congress|lawmakers|my legislators?|honou?rable|delegates?|del\.|resident commissioner)(?![\p{L}])/iu;
@@ -37,7 +37,7 @@ const CLOSING_LINE =
 const DETAIL = String.raw`(?:your\s+|sender'?s?\s+)?(?:full\s+|first\s+|last\s+|printed\s+|street\s+|home\s+)?(?:name|signature|city|state|town|address|zip(?:\s*code)?|e-?mail(?:\s+address)?|phone(?:\s+number)?)`;
 /** "[Your name]", "<NAME>", "{City, State}", "[Name], [City]", "Your Name": a line that is only spots for the sender's details. */
 const PLACEHOLDER_LINE = new RegExp(
-  String.raw`^(?:[[<{(]\s*${DETAIL}(?:\s*(?:,|/|and|&)\s*${DETAIL})*\s*[\]>})][,\s]*)+$|^your\s+(?:full\s+)?name$|^your\s+city(?:,?\s*state)?$`,
+  String.raw`^(?:[[<{(]\s*${DETAIL}(?:\s*(?:,|/|and|&|\s)\s*${DETAIL})*\s*[\]>})][,\s]*)+$|^your\s+(?:full\s+)?name$|^your\s+city(?:,?\s*state)?$`,
   "i",
 );
 
@@ -97,7 +97,7 @@ function dropGreeting(text: string): string {
     if (m && t.length > m[0].length) {
       const rest = t.slice(m[0].length).replace(/^\n+/, "");
       t = /^[a-z]+(?![\p{L}])/u.test(rest) ? rest.charAt(0).toUpperCase() + rest.slice(1) : rest;
-    } else if (nl !== -1 && /^dear\s+[^\n.!?,:]{1,50}$/i.test(first.trim()) && first.trim().split(/\s+/).length <= 5) {
+    } else if (nl !== -1 && /^dear\s+(?:[^\n.!?,:]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|[a-z]))\.){1,50}$/i.test(first.trim()) && first.trim().split(/\s+/).length <= 5) {
       // "Dear Senator" on a line of its own, without a comma.
       t = t.slice(nl + 1).trim();
     }
@@ -113,8 +113,13 @@ function stripPlaceholders(t: string): string {
 }
 
 /** The text with nothing but template spots for the sender's details: "[Your full name]". */
-export function substantive(text: string): string {
-  const lines = withoutGreeting(text).split("\n");
+export function substantive(text: string, signer?: Signer): string {
+  const t0 = text.replace(/\r\n/g, "\n").trim();
+  // A greeting alone ("Dear Senator,") isn't a message.
+  const g = GREETING_PREFIX.exec(t0);
+  if ((g && g[0].trim() === t0) || isAddressLine(t0)) return "";
+  const kept = withoutGreeting(t0);
+  const lines = (signer ? withoutSignature(kept, signer) : kept).split("\n");
   // A closing left with nothing above it ("Sincerely," after the placeholders went) isn't a message either.
   while (lines.length && (!lines[lines.length - 1].trim() || CLOSING_LINE.test(lines[lines.length - 1].trim()))) lines.pop();
   const t = lines.join("\n").trim();
@@ -139,65 +144,93 @@ export function signed(text: string, signer: Signer, place: string): string {
   // "Sincerely," with nothing under it.
   if (CLOSING_LINE.test(last)) return `${t}\n${tail}`;
 
-  const n = norm(name);
-  const l = norm(last.replace(/^[-–—~\s]+/, ""));
+  // Signed already (withoutSignature finds their own sign-off): add the city if it's missing.
   const p = norm(place);
-  // Signed with their name and city on separate lines, or on one ("Jo Rivera, Chicago, IL").
-  if (p && l === p && norm(before).includes(n)) return t;
-  // … or the city with the state spelled out: "Jo Rivera\nChicago, Illinois".
   const city = norm(place.split(",")[0] ?? "");
-  if (city && city !== p && startsWithWord(l, city) && last.length <= 60 && norm(before).includes(n)) return t;
-  // Their name alone on the last line, or with their city: "Jo Rivera" / "Jo Rivera, Chicago, IL".
-  if (l === n) return p ? `${t}\n${place}` : t;
-  if (p && l === `${n} ${p}`) return t;
-  // Signed after a closing with a short form of their name: "Jo", "Ms. Rivera", "Dr. Jo Rivera", "— Jo".
-  // A sentence ("Will you vote yes?") is never a signature, even when it starts with their name.
-  const short =
-    last.length <= 60 &&
-    l.split(" ").length <= 5 &&
-    !sentenceEnd(last) &&
-    (startsWithWord(l, norm(signer.firstName)) || l.split(" ").includes(norm(signer.lastName)));
-  if (short && (CLOSING_LINE.test(before) || /^[-–—~]/.test(last))) return p && !l.includes(p) ? `${t}\n${place}` : t;
+  const dashed = /^[-–—~]/.test(last) && namesSigner(last, signer) && !sentenceEnd(last);
+  if (withoutSignature(t, signer) !== t || dashed) {
+    const end = norm(lines.slice(-6).join(" "));
+    const hasPlace = !p || end.includes(p) || (city !== "" && end.includes(city));
+    const ps = lines.slice(-6).some((x) => /^p\.?\s?s\b/i.test(x.trim()));
+    return hasPlace || ps ? t : `${t}\n${place}`;
+  }
   return `${t}\n\n${CLOSING}\n${tail}`;
 }
 
 /** Ends like a sentence ("… these lands."), not like a name with an initial ("Jo R."). */
 const sentenceEnd = (l: string) => /[!?]$/.test(l) || (/\.$/.test(l) && !/(?:^|\s)\p{L}\.$/u.test(l));
 
-/** Whether a short line names the signer: "Jo Rivera", "Jo M. Rivera", "Ms. Rivera", "— Jo", "Jo R., Chicago". */
-function namesSigner(line: string, signer: Signer): boolean {
+/** Their name run together, as names in some scripts are written: "王明" for 明 王. */
+const joined = (signer: Signer) => [norm(signer.lastName + signer.firstName), norm(signer.firstName + signer.lastName)].map((x) => x.replace(/ /g, ""));
+
+/** Whether a short line names the signer: "Jo Rivera", "Jo M. Rivera", "Ms. Rivera", "— Jo", "Jo R., Chicago", "王明". */
+function namesSigner(line: string, signer: Signer, strict = false): boolean {
   const l = norm(line.replace(/^[-–—~\s]+/, ""));
   const words = l.split(" ");
-  return line.trim().length <= 80 && (startsWithWord(l, norm(signer.firstName)) || words.includes(norm(signer.lastName)) || words.includes(norm(signer.firstName)));
+  if (line.trim().length > 80) return false;
+  if (joined(signer).includes(l.replace(/ /g, ""))) return true;
+  const first = words.includes(norm(signer.firstName)) || startsWithWord(l, norm(signer.firstName));
+  const last = words.includes(norm(signer.lastName));
+  // Without a closing above it, a line must have both names to count ("Green energy" isn't Will Green).
+  return strict ? first && last : first || last;
+}
+
+/** A line that could be part of a sign-off: short, not a sentence, not a list item. */
+const signOffLine = (l: string) => l.length <= 80 && l.split(/\s+/).length <= 8 && !sentenceEnd(l) && !/^[-*•]\s/.test(l);
+
+/** "Sincerely, Jo M. Rivera" on one line: the closing and what follows it. */
+function closingWithName(line: string): { closing: string; rest: string } | null {
+  const m = /^([^,]{2,40},)\s*(.+)$/.exec(line);
+  return m && CLOSING_LINE.test(m[1]) ? { closing: m[1], rest: m[2] } : null;
 }
 
 /**
- * The text without a signature block of the person's own: the lines under a closing
- * ("Sincerely,\nJo M. Rivera\nChicago, IL"), or a last line or two naming them. The
- * closing itself stays. The office gets their signature as written (letterBody); we keep
- * this, so a public letter never shows more than the first name and state they chose.
+ * The text without a signature block of the person's own: the lines naming them under a
+ * closing ("Sincerely,\nJo M. Rivera\n123 Main St\nChicago, IL"), or at the very end. The
+ * closing and any P.S. stay. The office gets their signature as written (letterBody); we
+ * keep this, so a public letter never shows more than the first name and state they chose.
  */
 export function withoutSignature(text: string, signer: Signer): string {
   const lines = text.split("\n");
   const filled = lines.map((l, i) => [l.trim(), i] as const).filter(([l]) => l);
-  // Under a closing: up to three short lines, none a sentence of the letter ("P.S. …").
-  for (let k = filled.length - 2; k >= Math.max(0, filled.length - 4); k--) {
-    if (!CLOSING_LINE.test(filled[k][0])) continue;
-    const under = filled.slice(k + 1).map(([l]) => l);
-    if (under.every((l) => l.length <= 80 && l.split(/\s+/).length <= 8 && !/^p\.?\s?s\b/i.test(l))) {
-      return lines.slice(0, filled[k][1] + 1).join("\n").trimEnd();
+  const n = filled.length;
+  // A P.S. at the end stays; the sign-off is what's above it.
+  let end = n;
+  for (let i = Math.max(1, n - 6); i < n; i++) {
+    if (/^p\.?\s?s\b/i.test(filled[i][0])) {
+      end = i;
+      break;
     }
+  }
+  const drop = new Set<number>();
+  const block = (from: number) => filled.slice(from, end);
+  // Under a closing: up to five sign-off lines, the first naming them.
+  for (let k = end - 2; k >= Math.max(0, end - 6); k--) {
+    if (!CLOSING_LINE.test(filled[k][0])) continue;
+    const under = block(k + 1);
+    if (under.length && under.every(([l]) => signOffLine(l)) && namesSigner(under[0][0], signer)) under.forEach(([, i]) => drop.add(i));
     break;
   }
-  // No closing: a last line with their name (and maybe one more line under it with the place).
-  const n = filled.length;
-  if (n >= 2 && namesSigner(filled[n - 1][0], signer) && filled[n - 1][0].split(/\s+/).length <= 6 && !sentenceEnd(filled[n - 1][0])) {
-    return lines.slice(0, filled[n - 1][1]).join("\n").trimEnd();
+  if (!drop.size && end >= 1) {
+    const one = closingWithName(filled[end - 1][0]);
+    if (one && namesSigner(one.rest, signer)) {
+      lines[filled[end - 1][1]] = one.closing;
+    } else {
+      // No closing: up to four sign-off lines at the end, the first with their whole name.
+      for (let k = Math.max(1, end - 4); k < end; k++) {
+        const tail = block(k);
+        if (tail.every(([l]) => signOffLine(l)) && namesSigner(tail[0][0], signer, true) && tail[0][0].split(/\s+/).length <= 6) {
+          tail.forEach(([, i]) => drop.add(i));
+          break;
+        }
+      }
+    }
   }
-  if (n >= 3 && namesSigner(filled[n - 2][0], signer) && filled[n - 2][0].split(/\s+/).length <= 6 && !sentenceEnd(filled[n - 2][0]) && filled[n - 1][0].length <= 40 && !sentenceEnd(filled[n - 1][0])) {
-    return lines.slice(0, filled[n - 2][1]).join("\n").trimEnd();
-  }
-  return text;
+  return lines
+    .filter((_, i) => !drop.has(i))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
 }
 
 /**

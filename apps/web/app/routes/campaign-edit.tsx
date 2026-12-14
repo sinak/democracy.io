@@ -64,8 +64,15 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
   const parsed = parseCampaignForm(form);
   // End-time fields the organizer didn't touch keep what's saved now (another tab may have changed it).
+  // (updateCampaign also leaves the saved end time alone then, in case another save lands first.)
+  // With no end time, the zone still sets the days on the results page, so a new one is kept.
   const input = parsed.endsUntouched
-    ? { ...parsed, endsAt: c.ends_at, endsTz: c.ends_tz ?? parsed.endsTz, endsLocal: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "" }
+    ? {
+        ...parsed,
+        endsAt: c.ends_at,
+        endsTz: c.ends_at ? (c.ends_tz ?? DEFAULT_END_TZ) : parsed.endsTz,
+        endsLocal: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "",
+      }
     : parsed;
   // "republish" reopens an ended campaign with what's on screen, so it's validated like a publish.
   const publishing = intent === "publish" || intent === "republish" || c.status === "published";
@@ -132,6 +139,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
           archived={d.status === "archived"}
           versionNote={d.version}
           original={d.status === "draft" ? null : d.original}
+          savedEnds={{ endsAt: d.values.endsAt, endsTz: d.values.endsTz }}
         />
         {d.history.length > 1 && (
           <section className="mt-10 max-w-[720px]">

@@ -156,6 +156,16 @@ describe("campaign end dates", () => {
     expect(parseCampaignForm(form({ endsAt: "" })).endsAt).toBeNull();
   });
 
+  it("leaves a saved end time alone in the database when the form didn't touch it", async () => {
+    const { id } = await createCampaign(db, user, { ...input, title: "Two tabs campaign" });
+    let c = (await getCampaignById(db, id))!;
+    await updateCampaign(db, c, { ...input, title: "Two tabs campaign", endsLocal: "2026-12-18T17:00", endsTz: "America/Chicago", endsAt: "2026-12-18T23:00:00.000Z" }, "minor");
+    // A tab opened before the deadline was set saves with the old (empty) fields.
+    await updateCampaign(db, c, { ...input, title: "Two tabs campaign, renamed", endsLocal: "", endsTz: "America/Denver", endsAt: null, endsUntouched: true }, "minor");
+    c = (await getCampaignById(db, id))!;
+    expect([c.title, c.ends_at, c.ends_tz]).toEqual(["Two tabs campaign, renamed", "2026-12-18T23:00:00.000Z", "America/Chicago"]);
+  });
+
   it("keeps a saved end time when the form's end fields come back untouched", () => {
     // A second tab opened before the deadline was set, or a page from before end times existed.
     expect(parseCampaignForm(form({ endsAt: "", endsTz: "America/Chicago", endsWas: "|" })).endsUntouched).toBe(true);

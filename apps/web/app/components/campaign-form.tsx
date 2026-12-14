@@ -50,6 +50,7 @@ export function CampaignForm({
   mode,
   versionNote,
   original,
+  savedEnds,
   archived = false,
 }: {
   values: CampaignFormValues;
@@ -59,6 +60,8 @@ export function CampaignForm({
   mode: "create" | "edit-draft" | "edit-published";
   versionNote?: { number: number } | null;
   original?: { subject: string; letter: string } | null;
+  /** The end time as saved (not as last submitted), so an untouched field keeps what's saved. */
+  savedEnds?: { endsAt: string; endsTz: string };
   /** An ended campaign: offer to reopen it with whatever is on screen. */
   archived?: boolean;
 }) {
@@ -147,7 +150,7 @@ export function CampaignForm({
             Goal (people who write)
             <input type="number" name="goal" min={1} max={10000000} defaultValue={values.goal} placeholder="500" className="w-[120px] rounded-lg border border-field bg-paper px-2.5 py-2 text-ink placeholder:text-placeholder focus:border-ink" />
           </label>
-          <EndField key={`${values.endsAt}|${values.endsTz}`} endsAt={values.endsAt} endsTz={values.endsTz} />
+          <EndField key={`${values.endsAt}|${values.endsTz}`} endsAt={values.endsAt} endsTz={values.endsTz} was={savedEnds ?? values} />
           <label className="flex items-center gap-2.5 text-[15px]">
             <input type="checkbox" checked={org} onChange={(e) => setOrg(e.target.checked)} className="size-4 accent-link" />
             Organized by an organization
@@ -221,7 +224,7 @@ function greetingHint(recipients: CampaignFormValues["recipients"]): string {
 }
 
 /** The optional end date: a date and time, in a time zone the organizer picks (their own by default). */
-function EndField({ endsAt, endsTz }: { endsAt: string; endsTz: string }) {
+function EndField({ endsAt, endsTz, was }: { endsAt: string; endsTz: string; was: { endsAt: string; endsTz: string } }) {
   const [value, setValue] = useState(endsAt);
   const [tz, setTz] = useState(endsTz || DEFAULT_END_TZ);
   const [extra, setExtra] = useState<string | null>(endsTz && !END_TIME_ZONES.some((z) => z.id === endsTz) ? endsTz : null);
@@ -286,7 +289,7 @@ function EndField({ endsAt, endsTz }: { endsAt: string; endsTz: string }) {
           </button>
         )}
       </div>
-      <input type="hidden" name="endsWas" value={`${endsAt}|${endsTz}`} />
+      <input type="hidden" name="endsWas" value={`${was.endsAt}|${was.endsTz}`} />
       <span id="ends-when" className="text-[14px] empty:hidden" role="status">
         {half ? (
           <span className="font-medium text-danger">Pick a time as well as a date, or clear the date.</span>

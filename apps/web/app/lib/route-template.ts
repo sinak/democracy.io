@@ -12,6 +12,8 @@ const DYNAMIC: Array<[RegExp, string]> = [
   [/^\/u\/[^/]+$/, "/u/[handle]"],
   [/^\/c\/[^/]+$/, "/c/[campaign]"],
   [/^\/c\/[^/]+\/edit$/, "/c/[campaign]/edit"],
+  [/^\/c\/[^/]+\/stats$/, "/c/[campaign]/stats"],
+  [/^\/c\/[^/]+\/stats\.csv$/, "/c/[campaign]/stats.csv"],
   [/^\/auth\/verify(?:\/.*)?$/, "/auth/verify"],
   // Public pages, but a mistyped or made-up slug could hold anything (a 404 still lands here).
   [/^\/topics\/[^/]+$/, "/topics/[topic]"],

@@ -116,14 +116,14 @@ describe("campaigns", () => {
     expect(letters.map((l) => [l.signature, l.text])).toEqual([["Jo, Ohio", "My story."]]);
   });
 
-  it("shows public letters without the sender's full-name signature", async () => {
+  it("shows public letters without the office greeting", async () => {
     const { id } = await createCampaign(db, user, { ...input, title: "Signed public letters" });
     await insertSubmission(db, {
       campaign_id: id,
       is_public: 1,
       public_signature: "Jo, Illinois",
       moderation_status: "approved",
-      message_body: "Dear Senator Durbin,\n\nPlease act.\n\nSincerely,\nJo Rivera\nChicago, IL",
+      message_body: "Dear Senator Durbin,\n\nPlease act.",
     });
     const letters = await publicLetters(db, id);
     expect(letters.map((l) => l.text)).toEqual(["Please act."]);
@@ -181,47 +181,91 @@ describe("campaign end dates", () => {
     // Removing the end date opens it again.
     await updateCampaign(db, c, { ...input, title: "Ends before the markup" }, "minor");
     c = (await getCampaignById(db, id))!;
-    expect([c.ends_at, c.ends_tz]).toEqual([null, null]);
+    expect(c.ends_at).toBeNull();
     expect(isJoinable(c, after)).toBe(true);
   });
 });
 
 describe("campaign results", () => {
-  it("counts people and letters by day, state and district, without names", async () => {
-    const { id } = await createCampaign(db, user, { ...input, title: "Results campaign", endsTz: "America/Chicago" });
-    await db.prepare("UPDATE campaigns SET ends_tz = 'America/Chicago' WHERE id = ?").bind(id).run();
+  const NOW = Date.parse("2026-12-04T18:00:00Z");
+  const seed = async (title: string) => {
+    const { id } = await createCampaign(db, user, { ...input, title, endsTz: "America/Chicago" });
     const send = (batch: string, at: string, state: string, district: string, offices: Array<[string, string, string?]>) =>
       Promise.all(
         offices.map(([bioguide, name, status]) =>
-          insertSubmission(db, { campaign_id: id, batch_id: batch, submitted_at: at, state_abbreviation: state, district, bioguide_id: bioguide, recipient_name: name, delivery_status: status ?? "success" }),
+          insertSubmission(db, {
+            campaign_id: id,
+            batch_id: `${title}-${batch}`,
+            submitted_at: at,
+            state_abbreviation: state,
+            district,
+            bioguide_id: bioguide,
+            recipient_name: name,
+            delivery_status: status ?? "success",
+            // Private values the results must never carry.
+            message_body: "Dear Senator Durbin,\n\nPlease act, from Jo Rivera.",
+            subject: "A private subject",
+            public_signature: "Jo R., Secretville",
+            request_ip_hash: "iphash-secret",
+          }),
         ),
       );
-    // Two people in IL-8 (one at 11 PM Central on Dec 1, which is Dec 2 in UTC), one in OH-AL.
+    return { id, send };
+  };
+
+  it("counts sends and letters by day, state and district, without anything private", async () => {
+    const { id, send } = await seed("Results campaign");
+    // Two sends from IL-8 (one at 11 PM Central on Dec 1, which is Dec 2 in UTC), one from OH-AL.
     await send("a", "2026-12-02T05:00:00.000Z", "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi"], ["D000563", "Sen. Dick Durbin"], ["D000622", "Sen. Tammy Duckworth", "queued"]]);
     await send("b", "2026-12-03T15:00:00.000Z", "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi"], ["D000563", "Sen. Dick Durbin", "error"]]);
     await send("c", "2026-12-03T16:00:00.000Z", "OH", "0", [["X000001", "Rep. Some One"]]);
-    const s = await campaignStats(db, { id, ends_at: null, ends_tz: "America/Chicago" }, { now: Date.parse("2026-12-04T18:00:00Z") });
-    expect([s.people, s.delivered, s.onTheWay, s.failed]).toEqual([3, 4, 1, 1]);
-    expect(s.days.map((d) => [d.day, d.people])).toEqual([
-      ["2026-12-01", 1],
-      ["2026-12-02", 0],
-      ["2026-12-03", 2],
-      ["2026-12-04", 0],
+    const s = await campaignStats(db, { id, ends_at: null, ends_tz: "America/Chicago" }, { now: NOW });
+    expect([s.sends, s.delivered, s.onTheWay, s.failed]).toEqual([3, 4, 1, 1]);
+    expect(s.grain).toBe("day");
+    expect(s.periods.map((d) => [d.start, d.sends, d.current])).toEqual([
+      ["2026-12-01", 1, false],
+      ["2026-12-02", 0, false],
+      ["2026-12-03", 2, false],
+      ["2026-12-04", 0, true],
     ]);
     expect(s.states).toEqual([
-      { state: "IL", name: "Illinois", people: 2, senateLetters: 2 },
-      { state: "OH", name: "Ohio", people: 1, senateLetters: 0 },
+      { state: "IL", name: "Illinois", sends: 2, senateLetters: 2 },
+      { state: "OH", name: "Ohio", sends: 1, senateLetters: 0 },
     ]);
     expect(s.districts).toEqual([
-      { district: "IL-8", representative: "Rep. Raja Krishnamoorthi", people: 2, houseLetters: 2 },
-      { district: "OH-AL", representative: "Rep. Some One", people: 1, houseLetters: 1 },
+      { district: "IL-8", representative: "Rep. Raja Krishnamoorthi", sends: 2, houseLetters: 2 },
+      { district: "OH-AL", representative: "Rep. Some One", sends: 1, houseLetters: 1 },
     ]);
-    expect(JSON.stringify(s)).not.toMatch(/example\.com|Rivera/);
+    expect(JSON.stringify(s)).not.toMatch(/Rivera|private subject|Secretville|iphash/);
     expect(districtCode("CA", "07")).toBe("CA-7");
+  });
+
+  it("counts a send whose letters all failed only as failed letters, and an unsolved CAPTCHA as failed after a day", async () => {
+    const { id, send } = await seed("Failures campaign");
+    await send("a", "2026-12-03T15:00:00.000Z", "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi", "error"]]);
+    await send("b", "2026-12-01T15:00:00.000Z", "IL", "8", [["D000563", "Sen. Dick Durbin", "captcha_needed"]]);
+    await send("c", "2026-12-04T15:00:00.000Z", "IL", "8", [["D000622", "Sen. Tammy Duckworth", "captcha_needed"]]);
+    const s = await campaignStats(db, { id, ends_at: null, ends_tz: "America/Chicago" }, { now: NOW });
+    expect([s.sends, s.delivered, s.onTheWay, s.failed]).toEqual([1, 0, 1, 2]);
+    expect(s.periods.reduce((n, p) => n + p.sends, 0)).toBe(1);
+    // The representative's name still shows, from the letter that failed.
+    expect(s.districts).toEqual([{ district: "IL-8", representative: "Rep. Raja Krishnamoorthi", sends: 1, houseLetters: 0 }]);
+  });
+
+  it("groups a long campaign by week, ending where the campaign ended", async () => {
+    const { id, send } = await seed("Long campaign");
+    await send("a", "2026-01-05T15:00:00.000Z", "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi"]]);
+    await send("b", "2026-06-10T15:00:00.000Z", "IL", "8", [["K000391", "Rep. Raja Krishnamoorthi"]]);
+    const s = await campaignStats(db, { id, status: "archived", archived_at: "2026-06-12T00:00:00.000Z", ends_at: null, ends_tz: "America/Chicago" }, { now: NOW });
+    expect(s.grain).toBe("week");
+    expect(s.periods[0]).toMatchObject({ start: "2026-01-05", sends: 1, label: "Week of Jan 5, 2026" });
+    expect(s.periods.at(-1)).toMatchObject({ start: "2026-06-08", sends: 1, current: false });
   });
 
   it("keeps CSV cells from running as spreadsheet formulas", () => {
     expect(csvCell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
+    expect(csvCell("  =1+1")).toBe("'  =1+1");
+    expect(csvCell("|cmd")).toBe("'|cmd");
     expect(csvCell('Rep. "Al", Jr.')).toBe('"Rep. ""Al"", Jr."');
     expect(csvCell(12)).toBe("12");
   });

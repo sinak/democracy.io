@@ -67,6 +67,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         letter: v ? { subject: v.subject, ...letterPreview(v.letter_text) } : null,
         recipients: row.recipients,
         closedOn: row.status === "published" && row.ends_at && hasEnded(row.ends_at) ? formatEnd(row.ends_at, row.ends_tz) : null,
+        closes: isJoinable(row) && row.ends_at ? formatEnd(row.ends_at, row.ends_tz) : null,
       },
     };
   }
@@ -154,6 +155,9 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                     : "Reach your representative and both senators in two minutes. Free and nonpartisan."}
               </p>
             )}
+            {d.kind === "campaign" && d.campaign.closes && (
+              <p className={`text-[14px] text-muted ${compact ? "mt-1" : "mt-1.5"}`}>Closes {d.campaign.closes}</p>
+            )}
             {d.kind === "legislator" && d.legislator.noForm && (
               <p role="status" className="mt-3 rounded-[6px] border border-line bg-sand px-3.5 py-2.5 text-[15px] text-body">
                 {d.legislator.noForm.why} Democracy.io can't deliver there right now
@@ -195,6 +199,7 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                 <div className="pt-1 pb-2.5 text-[15px] leading-relaxed text-body">
                   <p className="text-[14px] font-semibold text-muted">Subject: {d.campaign.letter.subject}</p>
                   <div className="mt-2 flex max-h-[320px] flex-col gap-2.5 overflow-y-auto">
+                    <p className="text-muted">Dear [your legislator],</p>
                     <LetterParagraphs text={d.campaign.letter.body} tail={d.campaign.letter.tail} attached={d.campaign.letter.attached} />
                   </div>
                 </div>

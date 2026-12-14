@@ -19,12 +19,13 @@ import {
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
-import { MAX_MESSAGE, ORGANIZER_UPDATES } from "~/lib/constants";
+import { MAX_MESSAGE, MAX_NAME, ORGANIZER_UPDATES } from "~/lib/constants";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
-import { CLOSING, placeLine, withoutGreeting } from "~/lib/letter";
+import { letterBody, placeLine, signed, withoutGreeting } from "~/lib/letter";
+import { formatEnd } from "~/lib/campaign-end";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
@@ -104,7 +105,6 @@ export async function loader({ request }: Route.LoaderArgs) {
     : [];
 
   const place = placeLine(address.components, address.state);
-  const signReserve = 2 + CLOSING.length + 1 + 40 + 1 + place.length;
   return {
     token: token!,
     place,
@@ -137,8 +137,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         topics: topicOptions(form),
         maxLength: Math.min(messageMaxLength([form]) ?? MAX_MESSAGE, MAX_MESSAGE),
         greeting: greetingFor(l),
-        // The greeting and our signature ("Sincerely," name, city) count toward the office's limit; names are allowed 40 characters here, the send checks exactly.
-        greetingLength: greetingFor(l).length + 2 + signReserve,
+
       };
     }),
     relayDown,
@@ -165,6 +164,7 @@ export async function loader({ request }: Route.LoaderArgs) {
           allowStories: Boolean(joined.campaign.allow_stories),
           showPublicLetters: Boolean(joined.campaign.show_public_letters),
           askForUpdates: Boolean(joined.campaign.ask_for_updates),
+          closes: joined.campaign.ends_at ? formatEnd(joined.campaign.ends_at, joined.campaign.ends_tz) : null,
         }
       : null,
     mode: url.searchParams.get("mode") === "own" ? "own" : "as-written",
@@ -179,6 +179,8 @@ export function shouldRevalidate({ formAction, actionStatus, defaultShouldRevali
   if (formAction?.startsWith("/api/")) return false;
   // 409: the offices changed under the person; reload them so the page shows the new list.
   if (actionStatus === 409) return true;
+  // 410: the campaign closed while they wrote. Reloading would take them to its page and lose their words.
+  if (actionStatus === 410) return false;
   return defaultShouldRevalidate;
 }
 
@@ -212,7 +214,12 @@ export async function action({ request }: Route.ActionArgs) {
   if (joined && s("v") && s("v") !== joined.version.id) {
     return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 40) }, { status: 409 });
   }
-  if (!joined && s("c")) return data({ errors: ["This campaign is no longer taking new letters."] }, { status: 410 });
+  if (!joined && s("c")) {
+    return data(
+      { errors: ["This campaign closed while you were writing, so nothing was sent. Copy your words if you'd like to send them as your own letter: start again from the home page."], unit: unit.slice(0, 40) },
+      { status: 410 },
+    );
+  }
 
   const phone = formatPhone(s("phone"));
   const sender = {
@@ -272,7 +279,9 @@ export async function action({ request }: Route.ActionArgs) {
   // Offices that took the message, or will once a CAPTCHA is solved on the next page.
   const kept = outcomes.filter((o) => o.status !== "error");
   if (form.get("copy") === "on" && kept.length) {
-    await sendCopy({ user, typedEmail: sender.email, subject, message, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
+    // Their copy reads as the offices got it: no greeting of their own, signed with their name and city.
+    const copyText = signed(withoutGreeting(message), sender, placeLine(address.components, address.state));
+    await sendCopy({ user, typedEmail: sender.email, subject, message: copyText, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
   }
 
   const result = await signValue(
@@ -436,16 +445,19 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   useEffect(() => setHydrated(true), []);
   const noneTicked = count === 0 && (hydrated || !d.offices.some((o) => o.supported));
   const editable = !d.campaign || mode === "own";
+  const [names, setNames] = useState({ first: d.saved?.first_name ?? "", last: d.saved?.last_name ?? "" });
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
     if (!editable) finishTyping();
   }, [editable]);
   const subject = editable ? customSubject : d.campaign!.subject;
   const message = editable ? customMessage : d.campaign!.letter;
-  // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature to the text.
+  // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature
+  // with their name and city, as typed (a typical length until they type it), exactly as the send does.
+  const signer = { firstName: names.first.trim() || "Firstname", lastName: names.last.trim() || "Lastname" };
   const maxLength = Math.min(
     MAX_MESSAGE,
-    ...d.offices.filter(isOn).map((o) => o.maxLength - o.greetingLength),
+    ...d.offices.filter(isOn).map((o) => o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)),
   );
   const over = message.length > maxLength;
 
@@ -520,6 +532,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                       {d.campaign.title}
                       {embed && <NewTab />}
                     </Link>
+                    {d.campaign.closes && <span className="normal-case tracking-normal text-muted"> · closes {d.campaign.closes}</span>}
                   </p>
                 )}
                 <h1
@@ -850,11 +863,11 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   </label>
                   <label className={labelClass}>
                     First name
-                    <input name="firstName" required autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} className={inputClass} />
+                    <input name="firstName" required maxLength={MAX_NAME} autoComplete="given-name" defaultValue={d.saved?.first_name ?? ""} onChange={(e) => setNames((n) => ({ ...n, first: e.target.value }))} className={inputClass} />
                   </label>
                   <label className={labelClass}>
                     Last name
-                    <input name="lastName" required autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} className={inputClass} />
+                    <input name="lastName" required maxLength={MAX_NAME} autoComplete="family-name" defaultValue={d.saved?.last_name ?? ""} onChange={(e) => setNames((n) => ({ ...n, last: e.target.value }))} className={inputClass} />
                   </label>
                   <label className={`${labelClass} sm:col-span-2 md:col-span-2`}>
                     Email

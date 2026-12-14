@@ -78,7 +78,11 @@ export default function Privacy() {
       </ul>
 
       <h2>Campaigns</h2>
-      <p>Organizers never see supporters' names, addresses or emails.</p>
+      <p>
+        Organizers never see supporters' names, addresses or emails. A campaign's organizer sees exact counts of the letters sent through it:
+        how many each day, from each state and from each congressional district. Those aren't rounded, so in a district where only a few
+        people wrote, the organizer can see that a few did.
+      </p>
 
       <h2>Feedback and error reports</h2>
       <ul>

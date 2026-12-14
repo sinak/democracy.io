@@ -14,19 +14,19 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const s = await campaignStats(env.DB, c);
   const rows: Array<Array<string | number>> = [
     ["Totals"],
-    ["People who wrote", s.people],
+    ["Sends (each time someone wrote)", s.sends],
     ["Letters delivered", s.delivered],
     ["Letters on the way", s.onTheWay],
     ["Letters that didn't go through", s.failed],
     [],
-    [`Day (${s.timeZone})`, "People"],
-    ...s.days.map((d) => [d.day, d.people]),
+    [`${s.grain === "day" ? "Day" : s.grain === "week" ? "Week starting" : "Month starting"} (${s.timeZone})`, "Sends"],
+    ...s.periods.map((d) => [d.start, d.sends]),
     [],
-    ["State", "People", "Letters to senators"],
-    ...s.states.map((r) => [r.state, r.people, r.senateLetters]),
+    ["State", "Sends", "Letters to senators"],
+    ...s.states.map((r) => [r.state, r.sends, r.senateLetters]),
     [],
-    ["District", "Representative", "People", "Letters to representative"],
-    ...s.districts.map((r) => [r.district, r.representative ?? "", r.people, r.houseLetters]),
+    ["District", "Representative", "Sends", "Letters to representative"],
+    ...s.districts.map((r) => [r.district, r.representative ?? "", r.sends, r.houseLetters]),
   ];
   const csv = rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
   return new Response(csv, {

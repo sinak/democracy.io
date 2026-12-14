@@ -116,6 +116,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   const intent = String(form.get("intent"));
   if (intent === "join") {
     const { values, lookup } = readAddressForm(form);
+    if (!isJoinable(c)) return data({ intent, errors: ["This campaign isn't taking new letters any more. Reload the page to see what you can do instead."], choices: null, values }, { status: 410 });
     if (!lookup) return data({ intent, errors: ["Enter your street address and a 5-digit ZIP code."], choices: null, values }, { status: 400 });
     const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
     if (ip && !(await hit(env.DB, `addr:${ip}`, { limit: 30, windowSeconds: 3600 })).ok) return data({ intent, errors: ["Too many lookups. Try again in an hour."], choices: null, values }, { status: 429 });

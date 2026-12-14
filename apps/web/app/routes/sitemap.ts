@@ -10,8 +10,9 @@ function escapeXml(s: string) {
 export async function loader() {
   const { index } = await getLegislatorData();
   const campaigns = await env.DB.prepare(
-    "SELECT slug, updated_at FROM campaigns WHERE status = 'published' AND moderation_status = 'approved' ORDER BY updated_at DESC LIMIT 5000",
+    "SELECT slug, updated_at FROM campaigns WHERE status = 'published' AND moderation_status = 'approved' AND (ends_at IS NULL OR ends_at > ?) ORDER BY updated_at DESC LIMIT 5000",
   )
+    .bind(new Date().toISOString())
     .all<{ slug: string; updated_at: string }>()
     .then((r) => r.results)
     .catch(() => []);

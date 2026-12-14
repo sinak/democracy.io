@@ -190,7 +190,7 @@ function compact<T extends Obj>(o: T): T {
  */
 // Pages only a signed-in person (or an admin) sees. Steps there would show what someone did in
 // their account, so requests to them are dropped and page changes say only "[signed-in]".
-const SIGNED_IN = /^(?:https?:\/\/[^/]+)?\/(?:account|admin|welcome|campaigns\/new|c\/\[campaign\]\/edit|auth)(?:[/.]|$)/;
+const SIGNED_IN = /^(?:https?:\/\/[^/]+)?\/(?:account|admin|welcome|campaigns\/new|c\/\[campaign\]\/(?:edit|stats)|auth)(?:[/.]|$)/;
 const signedIn = (url: string | undefined) => (url && SIGNED_IN.test(url) ? "[signed-in]" : url);
 
 export function sanitizeBreadcrumb(b: Breadcrumb | unknown): Breadcrumb | null {

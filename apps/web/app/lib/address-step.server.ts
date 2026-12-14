@@ -7,6 +7,7 @@ import { lookupAddress, signAddress, clientIp } from "./flow.server";
 import { readAddressForm } from "./address-form.server";
 import { hit } from "./rate-limit.server";
 import { hashIp } from "./crypto.server";
+import { getCampaignBySlug, isJoinable } from "./campaigns.server";
 
 /** The parameters /write understands, from a "next" field like "c=slug" or "to=A000360". */
 export function nextParams(raw: string): string {
@@ -24,6 +25,14 @@ export async function addressStep(request: Request, form: FormData, writeHref: (
   const next = nextParams(String(form.get("next") ?? ""));
   if (!lookup) {
     return data({ errors: ["Enter your street address and a 5-digit ZIP code."], values, choices: null, next }, { status: 400 });
+  }
+  // A campaign that closed while the page was open: say so before looking anything up.
+  const slug = new URLSearchParams(next).get("c");
+  if (slug) {
+    const c = await getCampaignBySlug(env.DB, slug);
+    if (!c || !isJoinable(c)) {
+      return data({ errors: ["This campaign isn't taking new letters any more. Reload the page to see what you can do instead."], values, choices: null, next }, { status: 410 });
+    }
   }
   const ipKey = await hashIp(env.IP_SALT ?? "", clientIp(request));
   if (ipKey && !(await hit(env.DB, `addr:${ipKey}`, { limit: 30, windowSeconds: 3600 })).ok) {

@@ -4,22 +4,25 @@
 import { stateByCode } from "@dio/core";
 import { DEFAULT_END_TZ, validTimeZone } from "./campaign-end";
 import { heldStatusSql } from "./held-letters.server";
+import { CAPTCHA_GIVE_UP_HOURS } from "./send-health";
+
+export type Grain = "day" | "week" | "month";
 
 export interface CampaignStats {
-  /** People who wrote (one per send, however many offices it went to). */
-  people: number;
-  /** Letters, one per office: delivered, on their way (queued, CAPTCHA, held for a form fix), or not delivered. */
+  /** Sends that reached or are on their way to at least one office (one per send, however many offices it went to). */
+  sends: number;
+  /** Letters, one per office: delivered, on their way (queued, waiting on a CAPTCHA, held for a form fix), or not delivered. */
   delivered: number;
   onTheWay: number;
   failed: number;
-  days: Array<{ day: string; label: string; people: number }>;
-  /** The zone days are counted in. */
+  /** Sends per day, week or month (when the campaign has run a long time), empty ones as 0. */
+  periods: Array<{ start: string; label: string; sends: number; current: boolean }>;
+  grain: Grain;
+  /** The zone periods are counted in. */
   timeZone: string;
-  states: Array<{ state: string; name: string; people: number; senateLetters: number }>;
-  districts: Array<{ district: string; representative: string | null; people: number; houseLetters: number }>;
+  states: Array<{ state: string; name: string; sends: number; senateLetters: number }>;
+  districts: Array<{ district: string; representative: string | null; sends: number; houseLetters: number }>;
 }
-
-const SENT = new Set(["success", "queued", "captcha_needed", "held"]);
 
 export function districtCode(state: string, district: string | null): string {
   const d = (district ?? "").replace(/^0+(?=\d)/, "");
@@ -31,102 +34,139 @@ function dayIn(ms: number, tz: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 }
 
-function dayLabel(ymd: string): string {
-  return new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const noon = (ymd: string) => new Date(`${ymd}T12:00:00Z`);
+
+function addDays(ymd: string, n: number): string {
+  const d = noon(ymd);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 
-function nextDay(ymd: string): string {
-  const d = new Date(`${ymd}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
+/** The first day of the period a day falls in: itself, its week's Monday, or the 1st. */
+function periodStart(ymd: string, grain: Grain): string {
+  if (grain === "day") return ymd;
+  if (grain === "month") return `${ymd.slice(0, 7)}-01`;
+  return addDays(ymd, -((noon(ymd).getUTCDay() + 6) % 7));
+}
+
+function nextPeriod(ymd: string, grain: Grain): string {
+  if (grain === "day") return addDays(ymd, 1);
+  if (grain === "week") return addDays(ymd, 7);
+  const d = noon(ymd);
+  d.setUTCMonth(d.getUTCMonth() + 1, 1);
   return d.toISOString().slice(0, 10);
+}
+
+function periodLabel(ymd: string, grain: Grain): string {
+  const fmt = (o: Intl.DateTimeFormatOptions) => noon(ymd).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+  if (grain === "month") return fmt({ month: "long", year: "numeric" });
+  if (grain === "week") return `Week of ${fmt({ month: "short", day: "numeric", year: "numeric" })}`;
+  return fmt({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+}
+
+/** Each office's letter as one outcome. A CAPTCHA nobody solved within a day won't be. */
+function outcomeSql(): string {
+  return `CASE lower(${heldStatusSql("m.")})
+    WHEN 'success' THEN 'delivered'
+    WHEN 'queued' THEN 'waiting'
+    WHEN 'held' THEN 'waiting'
+    WHEN 'captcha_needed' THEN CASE WHEN m.submitted_at >= ?2 THEN 'waiting' ELSE 'failed' END
+    ELSE 'failed' END`;
 }
 
 export async function campaignStats(
   db: D1Database,
-  c: { id: string; ends_at: string | null; ends_tz: string | null },
+  c: { id: string; status?: string; ends_at: string | null; ends_tz: string | null; archived_at?: string | null },
   { now = Date.now() }: { now?: number } = {},
 ): Promise<CampaignStats> {
   const tz = c.ends_tz && validTimeZone(c.ends_tz) ? c.ends_tz : DEFAULT_END_TZ;
-  const [byOffice, byPlace, byHour] = await db.batch([
+  const captchaCutoff = new Date(now - CAPTCHA_GIVE_UP_HOURS * 3_600_000).toISOString();
+  const rows = `WITH r AS (
+    SELECT m.batch_id, m.submitted_at, m.recipient_name, m.state_abbreviation AS state, m.district, ${outcomeSql()} AS outcome
+    FROM message_submissions m WHERE m.campaign_id = ?1
+  )`;
+  // A send counts once wherever any of its letters is delivered or on its way.
+  const sent = `SELECT batch_id, min(submitted_at) AS first, max(state) AS state, max(district) AS district FROM r WHERE outcome <> 'failed' GROUP BY batch_id`;
+  const [byOffice, byPlace, byQuarter] = await db.batch([
+    db.prepare(`${rows} SELECT recipient_name AS name, state, district, outcome, count(*) AS n FROM r GROUP BY recipient_name, state, district, outcome`).bind(c.id, captchaCutoff),
+    db.prepare(`${rows} SELECT state, district, count(*) AS sends FROM (${sent}) GROUP BY state, district`).bind(c.id, captchaCutoff),
+    // Quarter hours (UTC), so zones with half- and quarter-hour offsets still count days right.
     db
       .prepare(
-        `SELECT recipient_name AS name, state_abbreviation AS state, district, ${heldStatusSql("m.")} AS status, count(*) AS n
-         FROM message_submissions m WHERE campaign_id = ?
-         GROUP BY bioguide_id, recipient_name, state_abbreviation, district, status`,
+        `${rows} SELECT substr(first, 1, 14) || printf('%02d', (CAST(substr(first, 15, 2) AS INTEGER) / 15) * 15) AS q, count(*) AS sends
+         FROM (${sent}) GROUP BY q ORDER BY q`,
       )
-      .bind(c.id),
-    db
-      .prepare(
-        `SELECT state_abbreviation AS state, district, count(DISTINCT batch_id) AS people
-         FROM message_submissions WHERE campaign_id = ? AND lower(delivery_status) <> 'error'
-         GROUP BY state_abbreviation, district`,
-      )
-      .bind(c.id),
-    // Each send counted once, in the hour it started (a send to three offices takes a few seconds).
-    db
-      .prepare(
-        `SELECT substr(first, 1, 13) AS hour, count(*) AS people FROM (
-           SELECT batch_id, min(submitted_at) AS first FROM message_submissions
-           WHERE campaign_id = ? AND lower(delivery_status) <> 'error' GROUP BY batch_id
-         ) GROUP BY hour ORDER BY hour`,
-      )
-      .bind(c.id),
+      .bind(c.id, captchaCutoff),
   ]);
-  const offices = byOffice.results as Array<{ name: string | null; state: string | null; district: string | null; status: string; n: number }>;
-  const places = byPlace.results as Array<{ state: string | null; district: string | null; people: number }>;
-  const hours = byHour.results as Array<{ hour: string; people: number }>;
+  const offices = byOffice.results as Array<{ name: string | null; state: string | null; district: string | null; outcome: string; n: number }>;
+  const places = byPlace.results as Array<{ state: string | null; district: string | null; sends: number }>;
+  const quarters = byQuarter.results as Array<{ q: string; sends: number }>;
 
   let delivered = 0;
   let onTheWay = 0;
   let failed = 0;
   const senate = new Map<string, number>();
-  const house = new Map<string, { letters: number; rep: string | null }>();
+  const house = new Map<string, number>();
+  // Who represents each district, from any of its letters (even one that wasn't delivered).
+  const reps = new Map<string, string>();
   for (const o of offices) {
-    if (o.status === "success") delivered += o.n;
-    else if (SENT.has(o.status)) onTheWay += o.n;
+    if (o.outcome === "delivered") delivered += o.n;
+    else if (o.outcome === "waiting") onTheWay += o.n;
     else failed += o.n;
-    if (!SENT.has(o.status) || !o.state) continue;
-    if (o.name?.startsWith("Sen.")) senate.set(o.state, (senate.get(o.state) ?? 0) + o.n);
-    else if (o.name?.startsWith("Rep.")) {
+    if (!o.state) continue;
+    const counted = o.outcome !== "failed";
+    if (o.name?.startsWith("Sen.")) {
+      if (counted) senate.set(o.state, (senate.get(o.state) ?? 0) + o.n);
+    } else if (o.name?.startsWith("Rep.")) {
       const key = districtCode(o.state, o.district);
-      const cur = house.get(key) ?? { letters: 0, rep: null };
-      house.set(key, { letters: cur.letters + o.n, rep: cur.rep ?? o.name });
+      if (!reps.has(key)) reps.set(key, o.name);
+      if (counted) house.set(key, (house.get(key) ?? 0) + o.n);
     }
   }
 
-  const statePeople = new Map<string, number>();
-  const districtPeople = new Map<string, number>();
-  let people = 0;
+  const stateSends = new Map<string, number>();
+  const districtSends = new Map<string, number>();
+  let sends = 0;
   for (const p of places) {
-    people += p.people;
+    sends += p.sends;
     if (!p.state) continue;
-    statePeople.set(p.state, (statePeople.get(p.state) ?? 0) + p.people);
+    stateSends.set(p.state, (stateSends.get(p.state) ?? 0) + p.sends);
     const key = districtCode(p.state, p.district);
-    districtPeople.set(key, (districtPeople.get(key) ?? 0) + p.people);
+    districtSends.set(key, (districtSends.get(key) ?? 0) + p.sends);
   }
 
-  // Days in the campaign's zone, from the first send to today (or the end date), with empty days as 0.
+  // Days in the campaign's zone, from the first send to today (or the day it ended).
   const perDay = new Map<string, number>();
-  for (const h of hours) {
-    const ms = Date.parse(`${h.hour}:00:00Z`);
+  for (const q of quarters) {
+    const ms = Date.parse(`${q.q}:00Z`);
     if (!Number.isFinite(ms)) continue;
     const day = dayIn(ms, tz);
-    perDay.set(day, (perDay.get(day) ?? 0) + h.people);
+    perDay.set(day, (perDay.get(day) ?? 0) + q.sends);
   }
-  const days: CampaignStats["days"] = [];
+  const periods: CampaignStats["periods"] = [];
+  let grain: Grain = "day";
   if (perDay.size) {
+    const ended = [c.ends_at, c.status === "archived" ? c.archived_at : null].map((t) => (t ? Date.parse(t) : NaN)).filter(Number.isFinite);
+    const endMs = Math.min(now, ...ended);
+    const today = dayIn(now, tz);
     const first = [...perDay.keys()].sort()[0];
-    const endMs = c.ends_at ? Math.min(now, Date.parse(c.ends_at)) : now;
     const last = [dayIn(endMs, tz), ...perDay.keys()].sort().at(-1)!;
-    for (let d = first, i = 0; d <= last && i < 800; d = nextDay(d), i++) days.push({ day: d, label: dayLabel(d), people: perDay.get(d) ?? 0 });
+    const span = (noon(last).getTime() - noon(first).getTime()) / 86_400_000;
+    grain = span > 730 ? "month" : span > 92 ? "week" : "day";
+    const per = new Map<string, number>();
+    for (const [d, n] of perDay) per.set(periodStart(d, grain), (per.get(periodStart(d, grain)) ?? 0) + n);
+    for (let p = periodStart(first, grain); p <= last; p = nextPeriod(p, grain)) {
+      const current = p <= today && today < nextPeriod(p, grain) && endMs === now;
+      periods.push({ start: p, label: periodLabel(p, grain), sends: per.get(p) ?? 0, current });
+    }
   }
 
-  const states = [...new Set([...statePeople.keys(), ...senate.keys()])]
-    .map((s) => ({ state: s, name: stateByCode(s)?.name ?? s, people: statePeople.get(s) ?? 0, senateLetters: senate.get(s) ?? 0 }))
-    .sort((a, b) => b.people - a.people || b.senateLetters - a.senateLetters || a.state.localeCompare(b.state));
-  const districts = [...new Set([...districtPeople.keys(), ...house.keys()])]
-    .map((d) => ({ district: d, representative: house.get(d)?.rep ?? null, people: districtPeople.get(d) ?? 0, houseLetters: house.get(d)?.letters ?? 0 }))
-    .sort((a, b) => b.people - a.people || b.houseLetters - a.houseLetters || a.district.localeCompare(b.district, "en", { numeric: true }));
+  const states = [...new Set([...stateSends.keys(), ...senate.keys()])]
+    .map((s) => ({ state: s, name: stateByCode(s)?.name ?? s, sends: stateSends.get(s) ?? 0, senateLetters: senate.get(s) ?? 0 }))
+    .sort((a, b) => b.sends - a.sends || b.senateLetters - a.senateLetters || a.state.localeCompare(b.state));
+  const districts = [...new Set([...districtSends.keys(), ...house.keys()])]
+    .map((d) => ({ district: d, representative: reps.get(d) ?? null, sends: districtSends.get(d) ?? 0, houseLetters: house.get(d) ?? 0 }))
+    .sort((a, b) => b.sends - a.sends || b.houseLetters - a.houseLetters || a.district.localeCompare(b.district, "en", { numeric: true }));
 
-  return { people, delivered, onTheWay, failed, days, timeZone: tz, states, districts };
+  return { sends, delivered, onTheWay, failed, periods, grain, timeZone: tz, states, districts };
 }

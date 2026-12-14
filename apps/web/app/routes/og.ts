@@ -8,6 +8,7 @@
  * Each image is drawn once per version and kept in Cloudflare's cache.
  */
 import { createElement, type ReactElement } from "react";
+import { hasEnded } from "~/lib/campaign-end";
 import { waitUntil } from "cloudflare:workers";
 import { captureException } from "@sentry/cloudflare";
 import { stateBySlug } from "@dio/core";
@@ -71,7 +72,8 @@ async function findCard(kind: string, key: string): Promise<Found> {
         organizer: organizer?.reviewed ? organizer.name : null,
         people: count.people,
         goal: c.goal,
-        status: c.status,
+        // Same as the campaign page: past its end date reads as ended.
+        status: c.status === "published" && hasEnded(c.ends_at) ? "archived" : c.status,
       };
       return {
         key: c.slug,

@@ -7,7 +7,7 @@ import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
 import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
-import { placeLine } from "~/lib/letter";
+import { letterBody, placeLine } from "~/lib/letter";
 import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
@@ -65,7 +65,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (state.status !== "ready") return { state: state.status, token: null, review: null };
   const p = state.payload;
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
+  // The campaign closed (or was taken down) since the assistant prepared it: say so before they press Send.
+  if (p.campaignSlug && !campaign) return { state: "closed" as const, token: null, review: null };
   const { recipients, forms, dropped } = await reviewedRecipients(p, campaign);
+  const place = placeLine(p.address.components, p.address.state);
   return {
     state: "ready" as const,
     token,
@@ -76,7 +79,9 @@ export async function loader({ request }: Route.LoaderArgs) {
       from: `${p.sender.firstName} ${p.sender.lastName}`,
       address: p.address.address,
       subject: p.subject,
-      message: p.message,
+      // As the first office will get it: its greeting, their text, and the signature with their name and city.
+      message: recipients.length ? letterBody(greetingFor(recipients[0]), p.message, p.sender, place) : p.message,
+      eachGreeting: recipients.length > 1,
       campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
       prefix: p.sender.namePrefix ?? "",
       prefixes: prefixOptions(forms.filter((f) => recipients.some((l) => l.bioguideId === f.bioguideId))),
@@ -174,13 +179,15 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
   }
   if (loaderData.state !== "ready" || !loaderData.review) {
     const text =
-      loaderData.state === "used"
+      loaderData.state === "closed"
+        ? "This campaign closed or was taken down after your assistant prepared the message, so it can't be sent. You can still write to your legislators in your own words."
+        : loaderData.state === "used"
         ? "This message was already sent or cancelled. Each link works once."
         : loaderData.state === "expired"
           ? "This link has expired. Ask your assistant to prepare the message again, or write it yourself."
           : "We couldn't find this message. The link may be incomplete: try copying the whole link from the email.";
     return (
-      <Shell title={loaderData.state === "used" ? "Already used" : "Link not valid"}>
+      <Shell title={loaderData.state === "used" ? "Already used" : loaderData.state === "closed" ? "This campaign has closed" : "Link not valid"}>
         <p className="text-lg text-body">{text}</p>
         <Link to="/" className={buttonOutline + " mt-6"}>Write a message yourself</Link>
       </Shell>
@@ -221,6 +228,7 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       <article className="mt-6 rounded-[14px] border border-line bg-sand p-5">
         <h2 className="font-semibold text-ink">{r.subject}</h2>
         <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-body">{r.message}</div>
+        {r.eachGreeting && <p className="mt-3 text-sm text-muted">Each office gets its own greeting.</p>}
       </article>
       <Form method="post" className="mt-6 flex flex-col gap-4">
         <input type="hidden" name="t" value={loaderData.token ?? ""} />

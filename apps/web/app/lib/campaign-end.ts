@@ -36,6 +36,7 @@ function offsetAt(utcMs: number, tz: string): number {
   return asUtc - Math.floor(utcMs / 1000) * 1000;
 }
 
+const DAY = 86_400_000;
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
 /** "2026-12-18T17:00" in a zone, as a UTC ISO string; null if it isn't a real date and time. */
@@ -46,10 +47,13 @@ export function zonedToUtc(local: string, tz: string): string | null {
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
   const wall = Date.UTC(y, mo - 1, d, h, mi);
   if (new Date(wall).getUTCDate() !== d) return null;
-  // Two passes settle the offset across a daylight saving change.
-  let utc = wall - offsetAt(wall, tz);
-  utc = wall - offsetAt(utc, tz);
-  return new Date(utc).toISOString();
+  // The zone's offset a day either side covers any daylight saving change. A wall time that
+  // happens twice (clocks going back) takes the first; one that never happens (clocks going
+  // forward) isn't a real time there.
+  const offsets = [...new Set([offsetAt(wall - DAY, tz), offsetAt(wall + DAY, tz)])];
+  const valid = offsets.map((o) => wall - o).filter((utc) => offsetAt(utc, tz) === wall - utc);
+  if (!valid.length) return null;
+  return new Date(Math.min(...valid)).toISOString();
 }
 
 /** A stored UTC time as the form's "YYYY-MM-DDTHH:MM" in the zone. */
@@ -63,7 +67,8 @@ export function utcToZonedInput(iso: string, tz: string): string {
 export function formatEnd(iso: string, tz: string | null | undefined, { weekday = true }: { weekday?: boolean } = {}): string {
   const zone = tz && validTimeZone(tz) ? tz : DEFAULT_END_TZ;
   const d = new Date(iso);
-  const sameYear = d.getUTCFullYear() === new Date().getUTCFullYear();
+  const year = (t: Date) => new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric" }).format(t);
+  const sameYear = year(d) === year(new Date());
   const date = new Intl.DateTimeFormat("en-US", { timeZone: zone, ...(weekday ? { weekday: "long" } : {}), month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(d);
   const time = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(d);
   return `${date} at ${time}`;

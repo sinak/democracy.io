@@ -1,6 +1,6 @@
 // The greeting and signature every office gets (lib/letter.ts), and what public views keep of it.
 import { describe, expect, it } from "vitest";
-import { letterBody, letterPreview, placeLine, publicText, signed, withoutGreeting } from "../app/lib/letter";
+import { letterBody, letterPreview, placeLine, publicText, signed, storedBody, withoutGreeting } from "../app/lib/letter";
 import { officeErrors } from "../app/lib/potc.server";
 
 const jo = { firstName: "Jo", lastName: "Rivera" };
@@ -27,7 +27,8 @@ describe("letterBody", () => {
   it("leaves a letter they already signed, adding only the city", () => {
     expect(signed("Please act.\n\nSincerely,\nJo Rivera", jo, place)).toBe("Please act.\n\nSincerely,\nJo Rivera\nChicago, IL");
     expect(signed("Please act.\n\nSincerely,\nJo Rivera\nChicago, IL", jo, place)).toBe("Please act.\n\nSincerely,\nJo Rivera\nChicago, IL");
-    expect(signed("Please act.\n\nBest,\nJo", jo, place)).toBe("Please act.\n\nBest,\nJo");
+    expect(signed("Please act.\n\nBest,\nJo", jo, place)).toBe("Please act.\n\nBest,\nJo\nChicago, IL");
+    expect(signed("Please act.\n\nThanks,\n— Jo", jo, place)).toBe("Please act.\n\nThanks,\n— Jo\nChicago, IL");
   });
 
   it("replaces a greeting line of their own with the office's", () => {
@@ -50,15 +51,19 @@ describe("letterBody", () => {
 });
 
 describe("publicText", () => {
-  it("drops the greeting and the signature block, keeping the letter", () => {
-    const body = letterBody("Dear Senator Durbin,", "Please protect public lands.\n\nMy family hikes there.", jo, place);
-    expect(publicText(body)).toBe("Please protect public lands.\n\nMy family hikes there.");
-    expect(publicText(letterBody("Dear Senator Durbin,", "Please act.\n\nSincerely,\nJo Rivera", jo, place))).toBe("Please act.");
-    expect(publicText(body)).not.toContain("Rivera");
+  it("stores letters without the signature, so public views never hold the sender's name", () => {
+    const stored = storedBody("Dear Senator Durbin,", "Please protect public lands.\n\nMy family hikes there.");
+    expect(stored).toBe("Dear Senator Durbin,\n\nPlease protect public lands.\n\nMy family hikes there.");
+    expect(publicText(stored)).toBe("Please protect public lands.\n\nMy family hikes there.");
   });
 
-  it("leaves letters sent before signatures alone", () => {
-    expect(publicText("Dear Senator Durbin,\n\nPlease act.")).toBe("Please act.");
+  it("keeps text that only looks like a signature", () => {
+    const text = "Please act.\n\nSincerely,\nYour constituents in Chicago, IL";
+    expect(publicText(storedBody("Dear Senator Durbin,", text))).toBe(text);
+  });
+
+  it("leaves letters sent before greetings were stored alone", () => {
+    expect(publicText("Please act.")).toBe("Please act.");
   });
 });
 

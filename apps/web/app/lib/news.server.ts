@@ -140,7 +140,7 @@ async function topicsToRefresh(db: D1Database, limit: number, now: Date) {
          SELECT i.id, i.name, a.name AS area, b.generated_at,
                 (i.id IN (SELECT issue_id FROM message_topics WHERE submitted_at >= ?)
                  OR i.id IN (SELECT policy_area_id FROM message_topics WHERE submitted_at >= ?)
-                 OR i.id IN (SELECT issue_id FROM campaigns WHERE status = 'published' AND issue_id IS NOT NULL)) AS busy,
+                 OR i.id IN (SELECT issue_id FROM campaigns WHERE status = 'published' AND issue_id IS NOT NULL AND (ends_at IS NULL OR ends_at > ?))) AS busy,
                 i.kind
          FROM issues i
          LEFT JOIN issues a ON a.id = i.policy_area_id
@@ -152,7 +152,7 @@ async function topicsToRefresh(db: D1Database, limit: number, now: Date) {
        ORDER BY busy DESC, generated_at IS NOT NULL, generated_at
        LIMIT ?`,
     )
-    .bind(since, since, stale, limit)
+    .bind(since, since, now.toISOString(), stale, limit)
     .all<{ id: string; name: string; area: string | null }>();
   return results;
 }

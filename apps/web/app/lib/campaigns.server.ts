@@ -183,7 +183,7 @@ export async function createCampaign(
       .bind(
         id, user.id, user.email, input.title, slug, input.summary || null, input.body || null, input.organizationName || null,
         input.organizationUrl || null, input.issueId, input.recipients, input.goal, +input.allowStories, +input.showPublicLetters,
-        +input.askForUpdates, versionId, input.endsAt, input.endsAt ? input.endsTz : null,
+        +input.askForUpdates, versionId, input.endsAt, input.endsTz,
       ),
     db
       .prepare(
@@ -284,7 +284,7 @@ export async function updateCampaign(
       .bind(
         input.title, input.summary || null, input.body || null, input.organizationName || null, input.organizationUrl || null, input.issueId,
         input.recipients, input.goal, +input.allowStories, +input.showPublicLetters, +input.askForUpdates, versionId, now,
-        input.endsAt, input.endsAt ? input.endsTz : null, textChanged ? 1 : 0,
+        input.endsAt, input.endsTz, textChanged ? 1 : 0,
         campaign.id,
       ),
   );

@@ -10,6 +10,7 @@ import { getLegislatorData } from "./legislators.server";
 import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
 import { updateSendCounts } from "./send-counts.server";
+import { WEEKLY_DIGEST_CRON } from "./cron";
 import { senderAddress } from "./email-address";
 import { runHeldLetters } from "./held-letters.server";
 import { heldDeps } from "./held-letters-env.server";
@@ -63,7 +64,7 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   // Up to three topics an hour, each about once a day (about $0.03 each with search):
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
-  if (cron === "0 14 * * 1") await sendWeeklyDigest(env);
+  if (cron === WEEKLY_DIGEST_CRON) await sendWeeklyDigest(env);
 }
 
 /** Public letters are reviewed in the background, a batch at a time. */

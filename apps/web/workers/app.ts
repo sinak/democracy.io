@@ -6,6 +6,7 @@ import { processResend, type QueuedResend } from "../app/lib/held-letters.server
 import { heldDeps } from "../app/lib/held-letters-env.server";
 import { sweep } from "../app/lib/rate-limit.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
+import { WEEKLY_DIGEST_CRON } from "../app/lib/cron";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
 import { frameHeaders, frameable } from "../app/lib/embed";
@@ -33,10 +34,13 @@ const SECURITY_HEADERS: Record<string, string> = {
 // their .data loader requests: never stored by browsers or shared caches, signed in or not.
 const NO_STORE_PATHS = /^\/(?:write|sent|copy|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
 
-/** Sentry cron monitor for each schedule in wrangler.jsonc. Any other schedule (or a manual run) checks in nowhere. */
-const CRON_MONITORS: Record<string, string> = {
-  "17 * * * *": "hourly-jobs",
-  "0 14 * * 1": "weekly-digest",
+/**
+ * Sentry cron monitor for each schedule in wrangler.jsonc, with the schedule in Sentry's standard
+ * crontab (weekday 1 = Monday; Cloudflare's 1 is Sunday). Any other schedule (or a manual run) checks in nowhere.
+ */
+const CRON_MONITORS: Record<string, { slug: string; schedule: string }> = {
+  "17 * * * *": { slug: "hourly-jobs", schedule: "17 * * * *" },
+  [WEEKLY_DIGEST_CRON]: { slug: "weekly-digest", schedule: "0 14 * * 1" },
 };
 
 // Trace headers a caller sends would otherwise be copied into our Sentry events.
@@ -128,11 +132,11 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
     };
     // In production, each run checks in with a Sentry cron monitor, so a run that never happens,
     // hangs or fails raises an alert. Awaited, not handed to waitUntil: withSentry sends its events when this returns.
-    const slug = env.SENTRY_ENVIRONMENT === "production" ? CRON_MONITORS[controller.cron] : undefined;
+    const monitor = env.SENTRY_ENVIRONMENT === "production" ? CRON_MONITORS[controller.cron] : undefined;
     try {
-      if (slug) {
-        await Sentry.withMonitor(slug, run, {
-          schedule: { type: "crontab", value: controller.cron },
+      if (monitor) {
+        await Sentry.withMonitor(monitor.slug, run, {
+          schedule: { type: "crontab", value: monitor.schedule },
           timezone: "Etc/UTC",
           checkinMargin: 10,
           maxRuntime: 15,

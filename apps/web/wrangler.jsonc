@@ -31,7 +31,8 @@
 	"send_email": [{ "name": "EMAIL" }],
 	// Workers AI: Whisper turns voice notes into text (app/lib/transcribe.server.ts).
 	"ai": { "binding": "AI" },
-	"triggers": { "crons": ["17 * * * *", "0 14 * * 1"] },
+	// Cloudflare numbers weekdays from 1 = Sunday, unlike most crons: name the day instead (app/lib/cron.ts).
+	"triggers": { "crons": ["17 * * * *", "0 14 * * MON"] },
 	// democracy.io and www are Custom Domains of this Worker (docs/production.md). wrangler deploy
 	// keeps exactly this set attached and, when not run from a terminal, replaces any A/CNAME record
 	// that holds the name. workers.dev stays on so the Worker can still be reached directly.

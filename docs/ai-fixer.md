@@ -89,6 +89,8 @@ Each entry is `{ "bioguide", "name", "reason", "since" }`, plus an optional `for
 
 **Removing an office.** Live sends use contact-congress master, so an office comes off the list only when master works for it: any YAML fix is merged upstream (Action Network merges those, not you), the Form check passes on master (a `Form is back` issue says so), and one real TEST message has been delivered with that YAML. A TEST already delivered through your fix branch (Broken forms, step 5) counts if master now has the same YAML; otherwise send one with master's YAML (it needs Sina's Mac, so an unattended run that can't do it labels the issue `needs-sina`). Never send a second TEST to an office for the same YAML. Then open a PR that removes the entry; once it has merged, comment its merge sha on the `Form is back` issue and close it.
 
+**Offices listed because Phantom itself fails.** Some `unavailable` entries (Wyden, Booker, Schatz and Kennedy, added 2026-12-14 in PR 241) are there because Phantom's own browser fails their forms while contact-congress master works in a current browser and has delivered a TEST. Their Form check passes, so `Form is back` issues will open for them; that alone isn't enough. Remove one only once Phantom delivers again: its `/recent-statuses-detailed/<bioguide>` (read from the relay droplet on Sina's Mac) shows recent successes, or prod D1 shows real sends to that office delivered. An unattended run labels the `Form is back` issue `needs-sina` and leaves the entry.
+
 Entries for people no longer in office no longer show anywhere, but queued retries and CAPTCHA follow-ups still check them, so remove one only two days or more after the person left office, in any PR.
 
 ## When there's nothing to do

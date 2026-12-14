@@ -87,7 +87,7 @@ describe("sendHealth", () => {
     await insertSubmission(db, {
       batch_id: "b6b",
       request_ip_hash: "ip4",
-      bioguide_id: "K000394",
+      bioguide_id: "S001181",
       delivery_status: "captcha_needed",
       endpoint: "/write",
       submitted_at: "2026-12-10T10:00:00.000Z",
@@ -141,11 +141,11 @@ describe("sendHealth", () => {
     expect(h.offices[0]).toMatchObject({ bioguideId: "W000779", failed: 2, delivered: 0, topReason: "Couldn't fill in the office's form", issue: 41 });
     expect(h.offices.map((o) => o.bioguideId)).not.toContain("M001111");
     // An office with only an unfinished CAPTCHA still shows, with the no-form list's own label.
-    expect(h.offices.find((o) => o.bioguideId === "K000394")).toMatchObject({
+    expect(h.offices.find((o) => o.bioguideId === "S001181")).toMatchObject({
       unsolved: 1,
       failed: 0,
       topReason: "CAPTCHA not finished",
-      noForm: "Can't send from here",
+      noForm: "No form – retiring",
     });
     expect(h.officeTotal).toBe(h.offices.length);
 
@@ -164,7 +164,7 @@ describe("sendHealth", () => {
     expect(json).not.toContain('"OR"');
 
     const sources = Object.fromEntries(h.sources.map((s) => [s.source, s]));
-    // The unfinished CAPTCHA (K000394, from /write) counts as failed here too, like the headline.
+    // The unfinished CAPTCHA (S001181, from /write) counts as failed here too, like the headline.
     expect(sources["Democracy.io"]).toMatchObject({ sends: 5, messages: 7, delivered: 2, failed: 4, waiting: 1 });
     expect(sources["Embedded forms"]).toMatchObject({ sends: 1, failed: 1 });
     expect(sources["AI assistants"]).toMatchObject({ sends: 1, messages: 1, waiting: 1 });

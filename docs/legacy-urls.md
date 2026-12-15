@@ -26,7 +26,7 @@ address form is now the home page, so they all land on `/`.
 
 ## How it works
 
-- **Hashes** never reach the server. An inline script at the top of `<head>` (`LEGACY_HASH_SCRIPT`)
+- **Hashes** never reach the server. An inline script at the top of `<head>` (`LEGACY_URL_SCRIPT`)
   drops any hash starting `#!`, `#/`, `#%21`, `#%2F` or `#%23` with `history.replaceState`, before
   React hydrates, and again on `hashchange`. The path and query stay, so the server-rendered page is
   still the right one. Ordinary anchors (`#join`, `#faq`) are untouched. The 2015 app's `#/about`
@@ -55,3 +55,7 @@ keep showing it from their HTTP cache for days after the switch. Its script
 reaches the Worker (real assets are answered before it) now gets `STALE_ASSET_SCRIPT`
 (`app/lib/legacy-urls.ts`): it re-fetches the page with `cache: "reload"` and reloads, and the
 response carries `Clear-Site-Data: "cache"`. A 30-second sessionStorage guard prevents loops.
+
+A stale shared module can fail to link before that reload code runs. The home page's
+inline URL script also catches missing exports during startup. It uses the same reload
+guard and stops listening on the first input or when the page finishes loading.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_HASH_SCRIPT, STALE_ASSET_SCRIPT, isLegacyHash, legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
+import { LEGACY_URL_SCRIPT, STALE_ASSET_SCRIPT, isLegacyHash, legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
 
 /** Runs the exact inline <head> script against a pretend browser and returns the address bar after it. */
 function runHashScript(href: string): string {
@@ -22,7 +22,7 @@ function runHashScript(href: string): string {
       },
     },
   };
-  new Function("window", LEGACY_HASH_SCRIPT)(window);
+  new Function("window", LEGACY_URL_SCRIPT)(window);
   return current;
 }
 
@@ -106,14 +106,14 @@ describe("legacy hash links (inline script)", () => {
         },
       },
     };
-    new Function("window", LEGACY_HASH_SCRIPT)(window);
+    new Function("window", LEGACY_URL_SCRIPT)(window);
     window.location.hash = "#!/compose";
     listeners.hashchange();
     expect(current).toBe("/");
   });
 
   it("never throws, even without history", () => {
-    expect(() => new Function("window", LEGACY_HASH_SCRIPT)({ location: { hash: "#!/", pathname: "/", search: "" } })).not.toThrow();
+    expect(() => new Function("window", LEGACY_URL_SCRIPT)({ location: { hash: "#!/", pathname: "/", search: "" } })).not.toThrow();
   });
 });
 
@@ -217,6 +217,66 @@ describe("legacyRedirect (Worker)", () => {
   it("survives malformed percent-encoding", () => {
     expect(redirect("https://democracy.io/%E0%A4%A")).toBe("https://democracy.io/");
     expect(redirect("https://democracy.io/%")).toBe("https://democracy.io/");
+  });
+});
+
+describe("a stale shared module during startup", () => {
+  function page(pathname = "/", storageBlocked = false) {
+    let reloads = 0;
+    const window = Object.assign(new EventTarget(), {
+      location: { hash: "", pathname, search: "", origin: "https://democracy.io", reload: () => { reloads++; } },
+    });
+    const storage = new Map<string, string>();
+    const sessionStorage = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    };
+    const start = () => new Function("window", "sessionStorage", LEGACY_URL_SCRIPT)(window, storageBlocked ? undefined : sessionStorage);
+    start();
+    const fail = (error: Error, filename = "") => {
+      window.dispatchEvent(Object.assign(new Event("error"), { error, message: error.message, filename }));
+    };
+    return { window, fail, start, reloads: () => reloads };
+  }
+
+  it("recovers even when linking prevents the fallback module from running", async () => {
+    const { fail, reloads } = page();
+    const fallback = await staleAssetResponse(new URL("https://democracy.io/assets/site-old.js"))!.text();
+    const dependency = "data:text/javascript;base64," + btoa(fallback);
+    const importer = "data:text/javascript;base64," + btoa(`import { widget } from "${dependency}";`);
+    const error = await import(/* @vite-ignore */ importer).catch((e: Error) => e);
+    expect(error.name).toBe("SyntaxError");
+    fail(error);
+    expect(reloads()).toBe(1);
+  });
+
+  it("handles Safari's missing binding once, including across a reload", () => {
+    const { fail, reloads, start } = page();
+    const error = new SyntaxError("Importing binding name 'widget' is not found.");
+    fail(error);
+    expect(reloads()).toBe(1);
+    start();
+    fail(error);
+    expect(reloads()).toBe(1);
+  });
+
+  it("leaves other pages alone and skips recovery if the loop guard is unavailable", () => {
+    for (const p of [page("/write"), page("/", true)]) {
+      p.fail(new SyntaxError("Importing binding name 'widget' is not found."));
+      expect(p.reloads()).toBe(0);
+    }
+  });
+
+  it("ignores unrelated errors, other origins and failures after input or startup", () => {
+    for (const event of ["input", "load"]) {
+      const { window, fail, reloads } = page();
+      const error = new SyntaxError("Importing binding name 'widget' is not found.");
+      fail(new SyntaxError("Unexpected token"));
+      fail(error, "https://www.democracy.io/assets/site.js");
+      window.dispatchEvent(new Event(event));
+      fail(error);
+      expect(reloads()).toBe(0);
+    }
   });
 });
 

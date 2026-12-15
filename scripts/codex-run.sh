@@ -5,6 +5,9 @@
 #   scripts/codex-run.sh ai-fixer
 #   scripts/codex-run.sh inbox-triage
 #
+# Run it from inside the main checkout. Scheduled runs use the newest copy:
+#   git fetch -q origin revamp && bash <(git show origin/revamp:scripts/codex-run.sh) ai-fixer
+#
 # Each run gets a fresh worktree of origin/revamp under
 # .worktrees/codex-runs/<job>-<time>/wt and writes Codex's final message to
 # summary.md next to it. The script prints that summary when Codex finishes.
@@ -17,7 +20,7 @@ case "$job" in
   *) echo "usage: $0 ai-fixer|inbox-triage" >&2; exit 2 ;;
 esac
 
-repo="$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)"
+repo="$(git rev-parse --path-format=absolute --git-common-dir)"
 repo="$(dirname "$repo")"
 model="${CODEX_MODEL:-gpt-6.3-astra}"
 effort="${CODEX_EFFORT:-high}"

@@ -3,7 +3,7 @@
 Since 2026-12-15 the two twice-daily jobs, the AI fixer (docs/ai-fixer.md) and the contact@ inbox triage (docs/contact-inbox.md), are done by the Codex CLI (`gpt-6.3-astra`, high reasoning effort) on Sina's Mac instead of by Claude. Results still land in Sina's Claude project:
 
 1. A scheduled task in the Claude project starts a thread (around 9:30 AM and 3:30 PM Pacific).
-2. That thread starts Remote Control on Sina's Mac in `~/Git/democracy.io`, which runs `scripts/codex-run.sh ai-fixer` or `scripts/codex-run.sh inbox-triage`.
+2. That thread starts Remote Control on Sina's Mac in `~/Git/democracy.io`, which runs the newest `scripts/codex-run.sh` from `origin/revamp` (`git fetch -q origin revamp && bash <(git show origin/revamp:scripts/codex-run.sh) ai-fixer`, or `inbox-triage`).
 3. The script makes a fresh worktree of `origin/revamp` under `.worktrees/codex-runs/<job>-<time>/`, runs `codex exec` there with the job's doc, and prints Codex's final message (also saved as `summary.md` beside the worktree, with `codex.log`).
 4. For the AI fixer, the Claude session on the Mac then does the independent review and merge step (below).
 5. The thread posts the summary in the project.

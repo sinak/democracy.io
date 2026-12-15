@@ -19,12 +19,13 @@ import {
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
-import { MAX_MESSAGE, MAX_NAME, ORGANIZER_UPDATES } from "~/lib/constants";
-import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT, ORGANIZER_UPDATES } from "~/lib/constants";
+import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
-import { letterBody, placeLine, signed, withoutGreeting } from "~/lib/letter";
+import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
+import { fillFields, fieldTokens, officeFields } from "~/lib/office-fields";
 import { formatEnd } from "~/lib/campaign-end";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
@@ -137,8 +138,9 @@ export async function loader({ request }: Route.LoaderArgs) {
         topics: topicOptions(form),
         // The office's own limit on the whole letter, or null when it has none.
         maxLength: messageMaxLength([form]) ?? null,
+        subjectLimit: Math.min(MAX_SUBJECT, form.elements.find((e) => e.value === "$SUBJECT")?.maxLength || MAX_SUBJECT),
         greeting: greetingFor(l),
-
+        fields: joined ? officeFields(l) : undefined,
       };
     }),
     relayDown,
@@ -159,6 +161,7 @@ export async function loader({ request }: Route.LoaderArgs) {
           slug: joined.campaign.slug,
           title: joined.campaign.title,
           versionId: joined.version.id,
+          templateHash: await templateHash(joined),
           subject: joined.version.subject,
           // Without the organizer's own "Dear …," line: each office gets its own greeting (lib/letter.ts).
           letter: withoutGreeting(joined.version.letter_text),
@@ -212,7 +215,7 @@ export async function action({ request }: Route.ActionArgs) {
     subject = joined.version.subject;
   }
 
-  if (joined && s("v") && s("v") !== joined.version.id) {
+  if (joined && ((s("v") && s("v") !== joined.version.id) || (s("templateHash") && s("templateHash") !== await templateHash(joined)))) {
     return data({ errors: ["The organizer just updated this campaign's letter. We've loaded the new version: please read it again before sending."], unit: unit.slice(0, 40) }, { status: 409 });
   }
   if (!joined && s("c")) {
@@ -241,7 +244,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (!errors.length) {
     lookup = await formsFor(picked.map((l) => l.bioguideId));
     const { forms } = lookup;
-    errors.push(...officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), message, sender, { place: placeLine(address.components, address.state) }));
+    errors.push(...officeErrors(forms, picked.map((l) => officeFor(l, joined)), message, sender, { subject, place: placeLine(address.components, address.state) }));
   }
   if (errors.length) return data({ errors, unit: unit.slice(0, 40) }, { status: 400 });
 
@@ -284,9 +287,12 @@ export async function action({ request }: Route.ActionArgs) {
   // Offices that took the message, or will once a CAPTCHA is solved on the next page.
   const kept = outcomes.filter((o) => o.status !== "error");
   if (form.get("copy") === "on" && kept.length) {
-    // Their copy reads as the offices got it: no greeting of their own, signed with their name and city.
-    const copyText = signed(withoutGreeting(message), sender, placeLine(address.components, address.state));
-    await sendCopy({ user, typedEmail: sender.email, subject, message: copyText, recipients: kept.map((o) => o.recipientName), submissionIds: kept.map((o) => o.submissionId) }).catch(() => {});
+    const offices = kept.map((o) => picked.find((l) => l.bioguideId === o.bioguideId)!);
+    await sendCopy({
+      user, typedEmail: sender.email, subject, message, signer: sender, place: placeLine(address.components, address.state),
+      greeting: greetingFor(offices[0]), fields: joined ? officeFields(offices[0]) : undefined,
+      recipients: offices.map((l) => officeFields(l).MEMBER), submissionIds: kept.map((o) => o.submissionId),
+    }).catch(() => {});
   }
 
   const result = await signValue(
@@ -294,9 +300,7 @@ export async function action({ request }: Route.ActionArgs) {
     {
       outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
       campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
-      subject,
       signedIn: Boolean(user),
-      email: user ? null : sender.email,
     },
     6 * 3600,
   );
@@ -473,22 +477,32 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   }, [editable]);
   const subject = editable ? customSubject : d.campaign!.subject;
   const message = editable ? customMessage : d.campaign!.letter;
+  const firstOffice = d.offices.find(isOn);
+  const hasFields = d.campaign && !closed && fieldTokens(subject + "\n" + message).length > 0;
+  const preview = hasFields ? firstOffice?.fields : undefined;
+  const filledSubject = fillFields(subject, preview);
+  const filledMessage = fillFields(message, preview);
   // Each office has its own limit, and we add a greeting ("Dear Senator …,") and a signature
   // with their name and city, as typed (a typical length until they type it), exactly as the send does.
   const signer = { firstName: names.first.trim() || "Firstname", lastName: names.last.trim() || "Lastname" };
-  // Our own limit is on their words; an office's is on the whole letter it gets.
-  const maxLength = Math.min(
-    MAX_MESSAGE,
-    ...d.offices
-      .filter(isOn)
-      .flatMap((o) => (o.maxLength === null ? [] : [o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length)])),
-  );
-  const over = message.length > maxLength;
-  // The office whose limit is the one in the way, to name it.
-  const tightest = d.offices
-    .filter(isOn)
-    .filter((o) => o.maxLength !== null && message.length > o.maxLength - (letterBody(o.greeting, message, signer, d.place).length - message.length))
-    .map((o) => o.name)[0];
+  // Show the remaining room in the tightest office, including field expansion.
+  const limits = d.offices.filter(isOn).map((o) => {
+    const fields = closed ? undefined : o.fields;
+    const filled = fillFields(message, fields);
+    const room = o.maxLength === null ? Infinity : o.maxLength - letterBody(o.greeting, filled, signer, d.place).length;
+    return {
+      name: o.name,
+      remaining: Math.min(MAX_MESSAGE - filled.trim().length, room),
+      subjectLimit: o.subjectLimit,
+      subjectLength: fillFields(subject.trim(), fields).length,
+    };
+  });
+  const longSubject = limits.find((o) => o.subjectLength > o.subjectLimit);
+  const remaining = Math.min(MAX_MESSAGE - message.length, ...limits.map((o) => o.remaining));
+  const maxLength = Math.max(0, message.length + remaining);
+  const displayLength = editable ? message.length : filledMessage.length;
+  const over = remaining < 0;
+  const tightest = limits.find((o) => o.remaining === remaining)?.name;
 
   // Suggest each office's topic as the person writes (debounced).
   useEffect(() => {
@@ -551,6 +565,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               <input type="hidden" name="a" value={d.token} />
               {d.campaign && !closed && <input type="hidden" name="c" value={d.campaign.slug} />}
               {d.campaign && !closed && <input type="hidden" name="mode" value={mode} />}
+              {d.campaign && !closed && <input type="hidden" name="templateHash" value={d.campaign.templateHash} />}
               {d.campaign && !closed && <input type="hidden" name="v" value={d.campaign.versionId} />}
 
               <div className="border-b border-line pb-5">
@@ -749,12 +764,19 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 <input
                   name="subject"
                   required
-                  maxLength={200}
-                  value={subject}
+                  maxLength={MAX_SUBJECT}
+                  aria-invalid={Boolean(longSubject) || undefined}
+                  value={editable ? subject : filledSubject}
                   readOnly={!editable}
                   onChange={(e) => setSubject(e.target.value)}
                   className={`${inputClass} ${editable ? "" : "bg-sand"}`}
                 />
+                {longSubject && (
+                  <span className="text-sm text-danger">
+                    {longSubject.name}'s office accepts subjects up to {longSubject.subjectLimit} characters.
+                    {!editable && d.campaign?.allowStories && ' Switch to "Make it my own" to shorten it.'}
+                  </span>
+                )}
               </label>
 
               <div className="flex flex-col gap-1.5">
@@ -763,6 +785,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 </label>
                 <span id="msg-help" className="text-[14px] leading-snug font-normal text-muted">
                   {greetingHelp(d.offices.filter(isOn), d.place, editable)}
+                  {preview && ` We fill in each office's name and details separately. ${editable ? "Keep the bracketed fields to use them." : `Showing the letter for ${preview.MEMBER}.`}`}
                   {editable && (
                     <>
                       {" "}
@@ -779,7 +802,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   name="message"
                   required
                   rows={embed?.compact ? 7 : 11}
-                  value={editable ? (typing ?? message) : message}
+                  value={editable ? (typing ?? message) : filledMessage}
                   readOnly={!editable || typing !== null}
                   // Clicking in while it types in shows the whole text at once, ready to edit.
                   onFocus={() => typing !== null && finishTyping()}
@@ -825,7 +848,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
                   {editable ? "" : d.campaign?.allowStories ? "The campaign letter. Switch to \"Make it my own\" to add your story. " : "The campaign letter. "}
-                  {message.length.toLocaleString()} of {maxLength.toLocaleString()} characters.
+                  {displayLength.toLocaleString()} of {Math.max(0, displayLength + remaining).toLocaleString()} characters.
                   {over &&
                     !editable &&
                     (d.campaign?.allowStories
@@ -835,6 +858,14 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         : ` This letter is longer than ${tightest ? `${tightest}'s office` : "this office"} accepts, so it can't go through Democracy.io. You could send it through the office's own website.`)}
                 </span>
               </div>
+
+              {editable && preview && (
+                <section className="rounded-lg border border-line bg-sand p-4 text-[15px] leading-relaxed wrap-anywhere">
+                  <h3 className="font-semibold">Preview for {preview.MEMBER}</h3>
+                  <p className="mt-2 font-medium">{filledSubject}</p>
+                  <p className="mt-2 whitespace-pre-wrap">{filledMessage}</p>
+                </section>
+              )}
 
               {d.offices.some((o) => o.topics.length && isOn(o)) && (
                 <details className="capitol-faq group rounded-[6px] border border-line bg-paper-2 px-4 py-2.5">
@@ -936,7 +967,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
               </section>
 
               <div className="flex flex-row items-center gap-4 border-t border-line pt-6 sm:gap-5">
-                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || noneTicked || over || (editable && (writing || typing !== null))}>
+                <button type="submit" className={buttonPrimary + " flex-1 sm:flex-none sm:min-w-[200px]"} disabled={sending || noneTicked || over || Boolean(longSubject) || (editable && (writing || typing !== null))}>
                   {sending ? "Sending…" : editable && (writing || typing !== null) ? "Writing your message…" : count === 1 ? "Send to 1 office" : `Send to ${count} offices`}
                 </button>
                 <Link

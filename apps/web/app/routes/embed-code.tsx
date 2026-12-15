@@ -10,6 +10,7 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { recipientName } from "~/lib/flow.server";
 import {
+  MSG_SENT,
   DEFAULT_EMBED,
   accentColors,
   campaignEmbedTitle,
@@ -276,6 +277,24 @@ export default function EmbedCode({ loaderData: d }: Route.ComponentProps) {
               <h2 id="code-h" className="font-display text-[22px] font-semibold">3. Copy the code</h2>
               <p className="text-[15px] text-body">Paste it into your page's HTML where the form should go. The script sizes the form to fit as people write.</p>
               <CopyCode code={snippet} label="Embed code" rows={9} />
+              <details className="text-[15px]">
+                <summary className="cursor-pointer font-medium text-link">Send visitors to your own page after sending</summary>
+                <p className="my-3 text-body">
+                  Give the iframe id="dio-form" and put this script below it. Change the destination to your own thank-you page.
+                  The form sends only the event type and campaign slug (null for other messages) after any CAPTCHA steps.
+                  Delivery can still be pending.
+                </p>
+                <CopyCode label="After sending" rows={10} code={`<script>
+window.addEventListener("message", (event) => {
+  const frame = document.getElementById("dio-form");
+  if (!frame || event.source !== frame.contentWindow ||
+      event.origin !== new URL(frame.src).origin) return;
+  if (event.data?.type === "${MSG_SENT}" && event.data.slug === ${JSON.stringify(d.target.kind === "campaign" ? d.target.slug : null)}) {
+    window.location.assign("/thank-you");
+  }
+});
+</script>`} />
+              </details>
               <div className="flex flex-col gap-2 rounded-[6px] border border-line bg-sand p-4 text-[14.5px] leading-relaxed text-body">
                 <p>
                   <strong className="font-semibold text-ink">Please keep the "Powered by Democracy.io" line</strong> visible under the form. It tells your

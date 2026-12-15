@@ -70,10 +70,19 @@ describe("privateCacheControl", () => {
 });
 
 describe("message copy emails", () => {
-  const req = { subject: "Fund the library", message: "Please fund it.\n\nThank you.", recipients: ["Sen. A", "Rep. B"] };
+  const req = {
+    subject: "Fund the library",
+    message: "Please fund it.\n\nThank you.",
+    recipients: ["Senator A", "Representative B"],
+    greeting: "Dear Senator A,",
+    signer: { firstName: "First", lastName: "Last" },
+    place: "City, IL",
+  };
   it("gives signed-in senders their full text", () => {
     const m = fullCopyEmail(req);
-    expect(m.text).toContain("Please fund it.");
+    expect(m.text).toContain("Dear Senator A,\n\nPlease fund it.\n\nThank you.\nFirst Last\nCity, IL");
+    expect(m.text).toContain("Representative B");
+    expect(m.text).toContain("their own greeting");
     expect(m.subject).toBe("Your message to Congress: Fund the library");
   });
   it("never puts a guest's words in the email, only a link", () => {

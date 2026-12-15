@@ -1,3 +1,5 @@
+import { fieldTokens } from "./office-fields";
+
 /** Edits the AI suggests are made straight in the Message box. */
 export interface Edit {
   original: string;
@@ -31,5 +33,8 @@ export function applyEdits(text: string, edits: Edit[]): { text: string; applied
     out += text.slice(last, at) + edit.replacement;
     last = at + edit.original.length;
   }
-  return { text: out + text.slice(last), applied: ranges.length };
+  out += text.slice(last);
+  // Check the finished draft too. An edit can touch only part of a bracketed field.
+  if (fieldTokens(out).join() !== fieldTokens(text).join()) return { text, applied: 0 };
+  return { text: out, applied: ranges.length };
 }

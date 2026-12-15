@@ -76,3 +76,27 @@ serve a host page from another origin (for example `python3 -m http.server 8080
 --bind 127.0.0.1`) that contains the snippet from `/embed-code` pointing at
 `http://localhost:4173`. `localhost` and `127.0.0.1` are different sites, so
 this exercises the real cross-site behavior.
+
+## After sending
+
+The frame posts `{ type: "democracy-io:sent", slug: "your-campaign" }` after
+all CAPTCHA steps finish and at least one letter is delivered, queued or held.
+The slug is `null` outside campaigns. No sender details or receipt URLs leave
+the frame. Reloading a receipt can repeat the event. It doesn't prove delivery.
+
+To navigate your own page, give the iframe `id="dio-form"` and place this
+script below it. Set your campaign slug and choose a fixed destination on your site.
+Check both the sending window and its origin.
+
+```html
+<script>
+window.addEventListener("message", (event) => {
+  const frame = document.getElementById("dio-form");
+  if (!frame || event.source !== frame.contentWindow ||
+      event.origin !== new URL(frame.src).origin) return;
+  if (event.data?.type === "democracy-io:sent" && event.data.slug === "your-campaign") {
+    window.location.assign("/thank-you");
+  }
+});
+</script>
+```

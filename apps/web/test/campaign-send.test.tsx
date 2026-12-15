@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { LegislatorIndex } from "@dio/core";
+import { freshDb } from "./helpers/d1";
+import { env } from "../app/lib/config.server";
+import { setLegislatorDataForTest } from "../app/lib/legislators.server";
+import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
+import { createCampaign, getCampaignById, parseCampaignForm, setStatus } from "../app/lib/campaigns.server";
+import { signValue, verifyValue } from "../app/lib/crypto.server";
+import { outbox } from "../app/lib/email.server";
+import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
+import Write, { action as write, loader as writeLoader } from "../app/routes/write";
+import Sent, { loader as sentLoader } from "../app/routes/sent";
+import Copy, { loader as copyLoader } from "../app/routes/copy";
+
+vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
+
+let dispose: () => Promise<void>;
+const email = [crypto.randomUUID(), "example.test"].join("@");
+const subject = "Action for [STATE] from [MEMBER]";
+const letter = "Please support schools across [STATE] in the [CHAMBER], [MEMBER].";
+const delivered = new Map<string, string>();
+let cookie: string;
+let address: string;
+beforeAll(async () => {
+  const local = await freshDb();
+  env.DB = local.db;
+  dispose = local.dispose;
+  setLegislatorDataForTest(LegislatorIndex.fromRaw(["rep", "sen"].map((type, i) => ({
+    id: { bioguide: i ? "Z000002" : "Z000001" },
+    name: { first: "A", last: i ? "B" : "C" },
+    terms: [{ type: type as "rep" | "sen", state: "IL", district: 4, start: "2020-01-01", end: "2099-01-01" }],
+  }))));
+  const session = (await consumeSignInToken(env.DB, await createSignInToken(env.DB, email, null)))!;
+  cookie = (await sessionCookie.serialize(session.sessionToken)).split(";")[0];
+  address = await signValue(env.SESSION_SECRET!, { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } });
+  for (const title of ["Campaign with step", "Campaign without step", "Revised campaign"]) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ title, subject, letter, allowStories: "on" })) form.set(key, value);
+    if (title === "Campaign with step") form.set("nextStepUrl", "https://example.org/more");
+    const { id } = await createCampaign(env.DB, session.user, parseCampaignForm(form));
+    await setStatus(env.DB, (await getCampaignById(env.DB, id))!, "published");
+  }
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (String(url).endsWith("/retrieve-form-elements")) {
+      const entry = { required_actions: [{ value: "$MESSAGE", maxlength: 2000 }] };
+      return Response.json({ Z000001: entry, Z000002: entry });
+    }
+    if (!String(url).endsWith("/fill-out-form")) throw new Error("Unexpected service");
+    const { bio_id, fields } = JSON.parse(String(init.body));
+    delivered.set(bio_id, fields.$MESSAGE);
+    return Response.json({ status: "success" });
+  });
+});
+beforeEach(() => {
+  outbox.messages = [];
+  delivered.clear();
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+  outbox.messages = null;
+  dispose();
+});
+
+function render(page: React.ReactNode) {
+  const router = createMemoryRouter([{ path: "/", element: page }]);
+  return renderToStaticMarkup(<RouterProvider router={router} />);
+}
+
+async function send(slug: string, signedIn: boolean) {
+  const body = new FormData();
+  const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message: letter, copy: "on" };
+  for (const [key, value] of Object.entries(values)) body.set(key, value);
+  body.append("to", "Z000001");
+  body.append("to", "Z000002");
+  const request = new Request("https://democracy.io/write", { method: "POST", body, headers: signedIn ? { cookie } : {} });
+  const response = await write({ request } as never).catch((e) => e);
+  expect(response).toBeInstanceOf(Response);
+  expect(response.status).toBe(302);
+  const receipt = new URL(response.headers.get("Location"), request.url);
+  expect(receipt.pathname).toBe("/sent");
+  const payload = await verifyValue(env.SESSION_SECRET!, receipt.searchParams.get("r"));
+  expect(payload).not.toHaveProperty("email");
+  expect(payload).not.toHaveProperty("subject");
+  const data = await sentLoader({ request: new Request(receipt) } as never);
+  return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
+}
+
+it("previews the first office, sends both filled letters and emails the signed first letter", async () => {
+  const request = new Request(`https://democracy.io/write?a=${address}&c=campaign-with-step`);
+  const data = await writeLoader({ request } as never);
+  const preview = render(<Write {...({ loaderData: data } as ComponentProps<typeof Write>)} />);
+  expect(preview).toContain("Please support schools across Illinois in the U.S. House of Representatives, Representative C.");
+  const html = await send("campaign-with-step", true);
+  const first = "Dear Representative C,\n\nPlease support schools across Illinois in the U.S. House of Representatives, Representative C.";
+  const signature = "\n\nSincerely,\nFirst Last\nCity, IL";
+  expect(delivered.get("Z000001")).toBe(first + signature);
+  expect(delivered.get("Z000002")).toBe("Dear Senator B,\n\nPlease support schools across Illinois in the U.S. Senate, Senator B." + signature);
+  const copy = outbox.messages![0];
+  expect(copy.text).toContain("Subject: Action for Illinois from Representative C\n\n" + first + signature);
+  expect(copy.text).toContain("Senator B gets the same letter");
+  expect(copy.html).toContain("Sincerely,<br>First Last<br>City, IL");
+  const rows = await env.DB.prepare("SELECT subject, message_body, personalization FROM message_submissions WHERE user_id IS NOT NULL ORDER BY bioguide_id").all();
+  expect(rows.results).toEqual([
+    { subject: "Action for Illinois from Representative C", message_body: first, personalization: "written" },
+    { subject: "Action for Illinois from Senator B", message_body: "Dear Senator B,\n\nPlease support schools across Illinois in the U.S. Senate, Senator B.", personalization: "written" },
+  ]);
+  expect(html).toContain('href="https://example.org/more"');
+  expect(html).toContain('target="_blank" rel="noopener noreferrer"');
+  expect(html).toContain("Learn more");
+  expect(html).toContain("Delivered");
+  expect(html.indexOf("Delivered")).toBeLessThan(html.indexOf("Learn more"));
+  expect(html).toContain("Added by the campaign organizer");
+  expect(html).toContain("example.org");
+  expect(html).toContain("a site Democracy.io doesn");
+});
+
+it("keeps guest links opaque and shows the first filled letter with a signature note, without an unset next step", async () => {
+  const html = await send("campaign-without-step", false);
+  expect(html).not.toContain("Added by the campaign organizer");
+  expect(html).not.toContain("Learn more");
+  const emailCopy = outbox.messages![0];
+  expect(emailCopy.text).not.toMatch(/Please support|Action for|First Last/);
+  const url = new URL(emailCopy.text.match(/https:\/\/[^\s]+/)![0]);
+  expect(await verifyValue(env.SESSION_SECRET!, url.searchParams.get("t"))).toEqual({ kind: "copy", ids: [expect.any(String), expect.any(String)] });
+  const data = await copyLoader({ request: new Request(url) } as never);
+  const page = render(<Copy {...({ loaderData: data } as ComponentProps<typeof Copy>)} />);
+  expect(page).toContain("Action for Illinois from Representative C");
+  expect(page).toContain("Dear Representative C,\n\nPlease support schools across Illinois in the U.S. House of Representatives, Representative C.");
+  expect(page).toContain("Signed with your name, city and state.");
+  expect(page).toContain("Senator B gets the same letter");
+  expect(page).not.toContain("First Last");
+});
+
+it("leaves non-campaign brackets literal, records no category and shows no organizer button", async () => {
+  const html = await send("", false);
+  expect(html).not.toContain("Added by the campaign organizer");
+  const rows = await env.DB.prepare("SELECT personalization, message_body FROM message_submissions WHERE campaign_id IS NULL").all();
+  expect(rows.results).toHaveLength(2);
+  for (const row of rows.results) {
+    expect(row.personalization).toBeNull();
+    expect(row.message_body).toContain("[MEMBER]");
+  }
+});
+
+it("keeps a campaign next step hidden until the last CAPTCHA is done", async () => {
+  const token = await signValue(env.SESSION_SECRET!, {
+    campaign: { slug: "campaign-with-step", title: "Campaign with step" },
+    outcomes: [
+      { id: "done", name: "A", bioguideId: "Z000001", status: "success" },
+      { id: "waiting", name: "B", bioguideId: "Z000002", status: "captcha_needed" },
+    ],
+  });
+  const request = new Request(`https://democracy.io/sent?r=${token}`);
+  const data = await sentLoader({ request } as never);
+  const html = render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
+  expect(html).toContain("Needs one more step");
+  expect(html).not.toContain("https://example.org/more");
+});
+
+it("asks for review after an in-place template change instead of misclassifying the original letter", async () => {
+  const slug = "revised-campaign";
+  const request = new Request(`https://democracy.io/write?a=${address}&c=${slug}`);
+  const data = await writeLoader({ request } as never);
+  const body = new FormData();
+  body.set("a", address);
+  body.set("c", slug);
+  body.set("v", data.campaign!.versionId);
+  body.set("templateHash", data.campaign!.templateHash);
+  await env.DB.prepare("UPDATE campaign_letter_versions SET letter_text = 'Revised letter' WHERE id = ?").bind(data.campaign!.versionId).run();
+  const result = await write({ request: new Request(request, { method: "POST", body }) } as never);
+  expect(result.init?.status).toBe(409);
+  expect(result.data.errors[0]).toContain("organizer just updated");
+});
+
+it("shows field insertion buttons and two office-specific previews on the campaign form", () => {
+  const html = render(<CampaignForm mode="create" issues={[]} values={{ ...EMPTY_CAMPAIGN, letter, subject }} busy={false} />);
+  expect(html).toContain("[FULL_NAME]</button>");
+  expect(html).toContain("Action for Illinois from Senator Example");
+  expect(html).toContain("Please support schools across California in the U.S. House of Representatives, Representative Sample.");
+  expect(html).toContain('name="nextStepUrl"');
+  expect(html).toContain('name="nextStepLabel"');
+});

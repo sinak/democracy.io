@@ -247,6 +247,7 @@ export function embedStyle(o: EmbedOptions): Record<string, string> {
 // ---- Messages between the frame and embed.js ----------------------------
 
 /** The frame reports its height; embed.js on the host page resizes the iframe. */
+export const MSG_SENT = "democracy-io:sent";
 export const MSG_HEIGHT = "democracy-io:height";
 /** The frame moved to a new step; embed.js scrolls its top back into view. */
 export const MSG_NAVIGATE = "democracy-io:navigate";

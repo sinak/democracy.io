@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_END_TZ, END_TIME_ZONES, formatEnd, validTimeZone, zonedToUtc } from "~/lib/campaign-end";
 import { Form } from "react-router";
 import { suggestChangeKind as suggestKind } from "~/lib/letter-diff";
+import { FIELD_NAMES, fillFields, officeFields } from "~/lib/office-fields";
+import { letterPreview } from "~/lib/letter";
+import { LetterParagraphs } from "./letter-preview";
 import { ErrorList, buttonOutline, buttonPrimary, inputClass, labelClass } from "./site";
 
 export interface CampaignFormValues {
@@ -19,6 +22,8 @@ export interface CampaignFormValues {
   askForUpdates: boolean;
   organizationName: string;
   organizationUrl: string;
+  nextStepUrl: string;
+  nextStepLabel: string;
   /** "YYYY-MM-DDTHH:MM" in endsTz, or "" for no end. */
   endsAt: string;
   endsTz: string;
@@ -38,6 +43,8 @@ export const EMPTY_CAMPAIGN: CampaignFormValues = {
   askForUpdates: false,
   organizationName: "",
   organizationUrl: "",
+  nextStepUrl: "",
+  nextStepLabel: "",
   endsAt: "",
   endsTz: "",
 };
@@ -70,6 +77,22 @@ export function CampaignForm({
   const [subject, setSubject] = useState(values.subject);
   const [org, setOrg] = useState(Boolean(values.organizationName));
   const [recipients, setRecipients] = useState(values.recipients);
+  const letterBox = useRef<HTMLTextAreaElement>(null);
+  const subjectBox = useRef<HTMLInputElement>(null);
+  const target = useRef<"letter" | "subject">("letter");
+  function insertField(token: string) {
+    const isSubject = target.current === "subject";
+    const box = isSubject ? subjectBox.current : letterBox.current;
+    if (!box) return;
+    const start = box.selectionStart ?? box.value.length;
+    const end = box.selectionEnd ?? start;
+    const value = box.value.slice(0, start) + token + box.value.slice(end);
+    box.focus();
+    if (value.length > box.maxLength) return;
+    if (isSubject) setSubject(value);
+    else setLetter(value);
+    requestAnimationFrame(() => box.setSelectionRange(start + token.length, start + token.length));
+  }
   const changed = original && (original.letter !== letter || original.subject !== subject);
   const suggestion = changed ? suggestKind(original!.letter, letter, original!.subject, subject) : null;
 
@@ -110,18 +133,34 @@ export function CampaignForm({
         </label>
         <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
           Letter subject
-          <input name="subject" maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} />
+          <input ref={subjectBox} onFocus={() => (target.current = "subject")} name="subject" maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} />
         </label>
         <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
           The letter
           <span className="text-[13px] font-normal text-muted">{greetingHint(recipients)} Supporters can send it as written or add their own story.</span>
-          <textarea name="letter" rows={10} maxLength={10000} value={letter} onChange={(e) => setLetter(e.target.value)} className={`${inputClass} leading-relaxed`} />
+          <textarea ref={letterBox} onFocus={() => (target.current = "letter")} name="letter" rows={10} maxLength={10000} value={letter} onChange={(e) => setLetter(e.target.value)} className={`${inputClass} leading-relaxed`} />
           <span className="text-[13px] font-normal text-muted">
             {mode === "edit-published"
               ? `Currently letter version ${versionNote?.number ?? 1}.`
               : "You can keep editing after you publish. Small fixes keep the same campaign. Bigger rewrites publish as a new letter version, which congressional offices see as a new campaign; your page and totals carry over."}
           </span>
         </label>
+
+        <div className="flex flex-col gap-2">
+          <h3 className="text-[15px] font-semibold">Office fields</h3>
+          <p className="text-sm text-body">
+            Put the cursor in the subject or letter, then choose a field. We fill it in for each office. [MEMBER] includes the title and last name.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {FIELD_NAMES.map((name) => (
+              <button key={name} type="button" onClick={() => insertField(`[${name}]`)}
+                className="min-h-10 cursor-pointer rounded-lg border border-line bg-paper-2 px-3 text-sm font-medium text-link hover:bg-sand">
+                [{name}]
+              </button>
+            ))}
+          </div>
+          {(subject || letter) && <LetterExamples subject={subject} letter={letter} />}
+        </div>
 
         {mode === "edit-published" && changed && (
           <fieldset className="flex flex-col gap-2.5 rounded-xl border border-line bg-sand p-4">
@@ -163,6 +202,19 @@ export function CampaignForm({
           )}
         </fieldset>
 
+        <fieldset className="flex flex-col gap-3 rounded-xl border border-line px-5 pt-3 pb-5">
+          <legend className="px-1.5 text-[15px] font-semibold">Next step after sending (optional)</legend>
+          <p className="text-sm text-muted">
+            After people send, we show a button with your link. A note below names the site and explains that you added it and Democracy.io doesn't run it.
+          </p>
+          <label className={labelClass}>Link
+            <input name="nextStepUrl" type="url" maxLength={300} placeholder="https://" defaultValue={values.nextStepUrl} className={inputClass} />
+          </label>
+          <label className={labelClass}>Button label (optional)
+            <input name="nextStepLabel" maxLength={50} placeholder="Learn more" defaultValue={values.nextStepLabel} className={inputClass} />
+          </label>
+        </fieldset>
+
         <div className="flex flex-wrap items-center gap-3">
           {mode === "edit-published" && archived ? (
             <>
@@ -199,11 +251,36 @@ export function CampaignForm({
         <section className="flex flex-col gap-2 rounded-[14px] border border-line bg-paper-2 p-5">
           <h2 className="font-display text-lg font-semibold">What supporters see</h2>
           <p className="text-sm leading-normal text-body">
-            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators. You see how many wrote each day and from which states and districts, never their names, addresses or emails.
+            Your page text, the letter, a "Make it my own" option, and a running count. They send to their own legislators. Your results show counts by day, state and district, plus how many sent as written, added their own words or changed the campaign text. Results never include their words or contact details.
           </p>
         </section>
       </aside>
     </div>
+  );
+}
+
+const examples = [
+  officeFields({ chamber: "senate", firstName: "A.", lastName: "Example", state: "IL" }),
+  officeFields({ chamber: "house", firstName: "B.", lastName: "Sample", state: "CA" }),
+];
+
+function LetterExamples({ subject, letter }: { subject: string; letter: string }) {
+  return (
+    <section className="mt-2 flex flex-col gap-2" aria-label="Example letters">
+      <h3 className="text-[15px] font-semibold">Preview for two example offices</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {examples.map((fields) => {
+          const preview = letterPreview(fillFields(letter, fields));
+          return (
+            <div key={fields.TITLE} tabIndex={0} className="flex max-h-80 flex-col gap-3 overflow-y-auto rounded-lg border border-line bg-paper-2 p-4 text-sm leading-relaxed wrap-anywhere">
+              <p className="font-semibold">{fillFields(subject, fields)}</p>
+              <p>Dear {fields.MEMBER},</p>
+              <LetterParagraphs text={preview.body} tail={preview.tail} attached={preview.attached} />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

@@ -15,7 +15,9 @@ import { cancelHeld, heldStatusSql } from "~/lib/held-letters.server";
 import { HOLD_DAYS } from "~/lib/constants";
 import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
-import { EmbedFrame, NewTab, outside, useEmbed } from "~/components/embed";
+import { campaignUrl } from "~/lib/campaign-link";
+import { getCampaignBySlug } from "~/lib/campaigns.server";
+import { EmbedFrame, useEmbedSent, NewTab, outside, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -29,9 +31,7 @@ interface Outcome {
 interface SentResult {
   outcomes: Outcome[];
   campaign: { slug: string; title: string } | null;
-  subject: string;
   signedIn: boolean;
-  email: string | null;
 }
 
 export function meta({ matches }: Route.MetaArgs) {
@@ -80,7 +80,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const retry = new URL(request.url).searchParams.get("retry");
   // The receipt holds each office's status at send time; background deliveries finish later.
   const outcomes = await currentOutcomes(result.outcomes);
-  return { r: r!, result: { ...result, outcomes, email: null }, offices, retry, hasEmail: Boolean(result.email), site: siteUrl(), start: startOf(url) };
+  const campaign = result.campaign ? await getCampaignBySlug(env.DB, result.campaign.slug).catch(() => null) : null;
+  const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
+    ? campaignUrl(campaign.next_step_url, true) : null;
+  const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
+  // Older receipts included a subject and email. Keep those out of the page as well.
+  return { nextStep, r: r!, result: { campaign: result.campaign, signedIn: result.signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
 /**
@@ -173,7 +178,7 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
 };
 
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
-  const { result, site } = loaderData;
+  const { result, site, nextStep } = loaderData;
   const r = loaderData.r;
   const embed = useEmbed();
   const nav = useNavigation();
@@ -183,6 +188,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const held = result.outcomes.filter((o) => o.status === "held");
   // Offices that have it, or will: what the share and thank-you sections are about.
   const onItsWay = delivered + held.length;
+  useEmbedSent(Boolean(embed) && allDone && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
   const failed = result.outcomes.filter((o) => o.status === "error").map((o) => o.bioguideId);
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
   const failedKey = failed.join(",");
@@ -341,6 +347,17 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
             </li>
           ))}
         </ul>
+
+        {allDone && onItsWay > 0 && nextStep && (
+          <div className="flex flex-col items-start gap-2 wrap-anywhere">
+            <a className={buttonPrimary + " max-w-full text-center"} href={nextStep.href} {...outside} rel="noopener noreferrer">
+              {nextStep.label}<NewTab />
+            </a>
+            <p className="text-sm text-muted">
+              Added by the campaign organizer. It goes to <bdi>{nextStep.domain}</bdi>{!/(^|\.)democracy\.io\.?$/.test(nextStep.domain) && ", a site Democracy.io doesn't run"}.
+            </p>
+          </div>
+        )}
 
         {allDone && onItsWay > 0 && (
           <section className="flex flex-col gap-3 rounded-xl bg-sand p-6" aria-labelledby="share-h">

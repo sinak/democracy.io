@@ -80,7 +80,9 @@ export default function Privacy() {
       <h2>Campaigns</h2>
       <p>
         Organizers never see supporters' names, addresses or emails. A campaign's organizer sees exact counts of the letters sent through it:
-        how many each day, from each state and from each congressional district. Those aren't rounded, so in a district where only a few
+        how many each day, from each state and from each congressional district. We also record whether you sent the letter as written,
+        added your own words or changed the campaign text. Organizers see totals for those categories. Your words stay private unless
+        you choose to make your letter public. Counts aren't rounded, so in a district where only a few
         people wrote, the organizer can see that a few did.
       </p>
 

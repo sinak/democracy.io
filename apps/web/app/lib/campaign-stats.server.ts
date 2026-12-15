@@ -2,6 +2,7 @@
 // sends per day, and counts by state (Senate) and House district. Counts only: never a
 // name, email, street address or a single send's time, so organizers can't tell who wrote.
 import { stateByCode } from "@dio/core";
+import { csvCell } from "./csv";
 import { DEFAULT_END_TZ, validTimeZone } from "./campaign-end";
 import { heldStatusSql } from "./held-letters.server";
 import { CAPTCHA_GIVE_UP_HOURS } from "./send-health";
@@ -11,6 +12,7 @@ export type Grain = "day" | "week" | "month";
 export interface CampaignStats {
   /** Sends that reached or are on their way to at least one office (one per send, however many offices it went to). */
   sends: number;
+  personalization: { written: number; added: number; changed: number; edited: number; unrecorded: number };
   /** Letters, one per office: delivered, on their way (queued, waiting on a CAPTCHA, held for a form fix), or not delivered. */
   delivered: number;
   onTheWay: number;
@@ -98,14 +100,14 @@ export async function campaignStats(
   const tz = c.ends_tz && validTimeZone(c.ends_tz) ? c.ends_tz : DEFAULT_END_TZ;
   const cutoff = captchaCutoff(now);
   const rows = `WITH r AS (
-    SELECT m.batch_id, m.submitted_at, m.recipient_name, m.state_abbreviation AS state, m.district, ${outcomeSql()} AS outcome
+    SELECT m.batch_id, m.personalization, m.submitted_at, m.recipient_name, m.state_abbreviation AS state, m.district, ${outcomeSql()} AS outcome
     FROM message_submissions m WHERE m.campaign_id = ?1
   )`;
   // A send counts once wherever any of its letters is delivered or on its way.
-  const sent = `SELECT batch_id, min(submitted_at) AS first, max(state) AS state, max(district) AS district FROM r WHERE outcome <> 'failed' GROUP BY batch_id`;
+  const sent = `SELECT batch_id, max(personalization) AS personalization, min(submitted_at) AS first, max(state) AS state, max(district) AS district FROM r WHERE outcome <> 'failed' GROUP BY batch_id`;
   const [byOffice, byPlace, byQuarter] = await db.batch([
     db.prepare(`${rows} SELECT recipient_name AS name, state, district, outcome, count(*) AS n FROM r GROUP BY recipient_name, state, district, outcome`).bind(c.id, cutoff),
-    db.prepare(`${rows} SELECT state, district, count(*) AS sends FROM (${sent}) GROUP BY state, district`).bind(c.id, cutoff),
+    db.prepare(`${rows} SELECT state, district, personalization, count(*) AS sends FROM (${sent}) GROUP BY state, district, personalization`).bind(c.id, cutoff),
     // Quarter hours (UTC), so zones with half- and quarter-hour offsets still count days right.
     db
       .prepare(
@@ -115,7 +117,7 @@ export async function campaignStats(
       .bind(c.id, cutoff),
   ]);
   const offices = byOffice.results as Array<{ name: string | null; state: string | null; district: string | null; outcome: string; n: number }>;
-  const places = byPlace.results as Array<{ state: string | null; district: string | null; sends: number }>;
+  const places = byPlace.results as Array<{ state: string | null; district: string | null; personalization: "written" | "added" | "changed" | null; sends: number }>;
   const quarters = byQuarter.results as Array<{ q: string; sends: number }>;
 
   let delivered = 0;
@@ -147,9 +149,11 @@ export async function campaignStats(
 
   const stateSends = new Map<string, number>();
   const districtSends = new Map<string, number>();
+  const personalization = { written: 0, added: 0, changed: 0, edited: 0, unrecorded: 0 };
   let sends = 0;
   for (const p of places) {
     sends += p.sends;
+    personalization[p.personalization ?? "unrecorded"] += p.sends;
     if (!p.state) continue;
     stateSends.set(p.state, (stateSends.get(p.state) ?? 0) + p.sends);
     const key = districtCode(p.state, p.district);
@@ -191,5 +195,32 @@ export async function campaignStats(
     .map((d) => ({ district: d, representative: reps.has(d) ? [...reps.get(d)!].sort().join(" and ") : null, sends: districtSends.get(d) ?? 0, houseLetters: house.get(d) ?? 0 }))
     .sort((a, b) => b.sends - a.sends || b.houseLetters - a.houseLetters || a.district.localeCompare(b.district, "en", { numeric: true }));
 
-  return { sends, delivered, onTheWay, failed, periods, grain, days, timeZone: tz, states, districts, senate: anySenate };
+  personalization.edited = personalization.added + personalization.changed;
+  return { sends, personalization, delivered, onTheWay, failed, periods, grain, days, timeZone: tz, states, districts, senate: anySenate };
+}
+
+export function campaignStatsCsv(s: CampaignStats): string {
+  const rows: Array<Array<string | number>> = [
+    ["Totals"],
+    ["Sends (each time someone wrote, if any office got it or will)", s.sends],
+    ["Letters delivered", s.delivered],
+    ["Letters on the way", s.onTheWay],
+    ["Letters that didn't go through", s.failed],
+    [],
+    ["Sent as written", s.personalization.written],
+    ["Edited", s.personalization.edited],
+    ["Edited - added own words", s.personalization.added],
+    ["Edited - changed campaign text or subject", s.personalization.changed],
+    ["Not recorded", s.personalization.unrecorded],
+    [],
+    [`Day (${s.timeZone})`, "Sends"],
+    ...s.days.map((d) => [d.day, d.sends]),
+    [],
+    s.senate ? ["State", "Sends", "Letters to senators (delivered or on the way)"] : ["State", "Sends"],
+    ...s.states.map((r) => (s.senate ? [r.state, r.sends, r.senateLetters] : [r.state, r.sends])),
+    ...(s.districts.length
+      ? [[], ["District", "Representative", "Sends", "Letters to representative (delivered or on the way)"], ...s.districts.map((r) => [r.district, r.representative ?? "", r.sends, r.houseLetters])]
+      : []),
+  ];
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

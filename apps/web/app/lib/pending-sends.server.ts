@@ -14,6 +14,7 @@ export interface PendingPayload {
   campaignSlug: string | null;
   /** The letter version the person will review; sending is refused if the organizer changes it. */
   campaignVersionId?: string | null;
+  templateHash?: string;
   sender: { namePrefix?: string; firstName: string; lastName: string; email: string; phone?: string };
   /** The assistant's self-reported name, shown on the confirmation page. */
   client: string | null;

@@ -32,8 +32,6 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
             <p className="mt-2 text-[15px] text-muted">
               Written on{" "}
               {new Date(copy.sentAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}.
-              {copy.offices.length > 1 ? " Each office got its own greeting, " : " The office's copy was "}
-              {copy.offices.length > 1 ? "and each was " : ""}signed with your name, city and state.
             </p>
             <ul className="mt-4 flex flex-col gap-1 text-[15px]">
               {copy.offices.map((o) => (
@@ -46,7 +44,9 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
             <article className="mt-8 rounded-[8px] border border-line bg-paper-2 p-5 text-[17px] leading-relaxed text-body sm:p-6">
               {copy.subject && <h2 className="mb-4 font-display text-xl font-semibold text-ink">{copy.subject}</h2>}
               <div className="whitespace-pre-wrap">{copy.body}</div>
+              <p className="mt-4 text-[15px] text-muted">Signed with your name, city and state.</p>
             </article>
+            {copy.note && <p className="mt-4 text-[15px] text-body">{copy.note}</p>}
             <p className="mt-6 text-[15px] text-muted">Save or print this page to keep it: the link stops working 30 days after you sent the message.</p>
           </>
         ) : (

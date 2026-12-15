@@ -8,9 +8,9 @@ import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult
 import { holdable, holdStatement } from "./held-letters.server";
 import { letterBody, placeLine, storedBody, substantive } from "./letter";
 
-export const MAX_SUBJECT = 200;
-import { MAX_MESSAGE, MAX_NAME } from "./constants";
-export { MAX_MESSAGE };
+import { fillFields, type OfficeFields } from "./office-fields";
+import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT } from "./constants";
+export { MAX_MESSAGE, MAX_SUBJECT };
 
 export interface Recipient {
   bioguideId: string;
@@ -18,11 +18,13 @@ export interface Recipient {
   /** e.g. "Dear Senator Schiff," */
   greeting: string;
   topic?: string;
+  fields?: OfficeFields;
 }
 
 export interface CampaignRef extends ServerCampaign {
   campaignId: string;
   letterVersionId: string;
+  personalization: "written" | "added" | "changed";
 }
 
 export interface SendRequest {
@@ -112,8 +114,10 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
     req.recipients.map(async (r) => {
       // The office gets the greeting, their text and a signed closing with their name and city;
       // we keep only the greeting and their text (lib/letter.ts), never the signature.
-      const body = storedBody(r.greeting, req.message, req.sender);
-      const signedBody = letterBody(r.greeting, req.message, req.sender, placeLine(req.address.components, req.address.state));
+      const message = fillFields(req.message, r.fields);
+      const subject = fillFields(req.subject.trim(), r.fields);
+      const body = storedBody(r.greeting, message, req.sender);
+      const signedBody = letterBody(r.greeting, message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;
       const build = () =>
@@ -121,7 +125,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           {
             bioguideId: r.bioguideId,
             topic,
-            subject: req.subject.trim(),
+            subject,
             message: signedBody,
             sender: req.sender,
             canonicalAddress: req.address,
@@ -152,7 +156,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
       if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
         try {
-          topic = await deps.topicFor(r.bioguideId, `${req.subject}\n\n${req.message}`);
+          topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`);
         } catch (err) {
           // The office's form can't be read right now: let the queue pick the topic later.
           if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = await enqueue();
@@ -164,15 +168,15 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           result = await attempt();
         }
       }
-      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, req.subject);
+      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject);
       const insert = deps.db
         .prepare(
           `INSERT INTO message_submissions (
              id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
              subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
              campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
-             user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           submissionId,
@@ -182,9 +186,9 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           r.bioguideId,
           r.recipientName,
           topic ?? null,
-          req.subject.trim(),
+          subject,
           body,
-          req.subject.trim().length,
+          subject.length,
           body.length,
           req.address.state,
           req.address.district,
@@ -204,6 +208,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           req.isPublic ? 1 : 0,
           req.isPublic ? (req.publicSignature ?? null) : null,
           req.isPublic ? "pending" : null,
+          req.campaign?.personalization ?? null,
         );
       // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
       if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc)]);

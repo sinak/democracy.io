@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useLocation } from "react-router";
-import { MSG_HEIGHT, MSG_NAVIGATE, MSG_PING, MSG_SCROLL, embedStyle, frameable, readEmbed, type EmbedOptions } from "~/lib/embed";
+import { MSG_SENT, MSG_HEIGHT, MSG_NAVIGATE, MSG_PING, MSG_SCROLL, embedStyle, frameable, readEmbed, type EmbedOptions } from "~/lib/embed";
 
 /** The embed options of the current page, or null on the full site. */
 export function useEmbed(): EmbedOptions | null {
@@ -33,6 +33,16 @@ export function reveal(el: HTMLElement | null) {
   el.scrollIntoView({ block: "nearest" });
   if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });
+}
+
+/** One completion per receipt, even if delivery statuses refresh. Only the public slug leaves the frame. */
+export function useEmbedSent(complete: boolean, slug: string | null, receiptId: string | undefined) {
+  const reported = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!complete || !framed() || !receiptId || reported.current === receiptId) return;
+    reported.current = receiptId;
+    window.parent.postMessage({ type: MSG_SENT, slug }, "*");
+  }, [complete, receiptId, slug]);
 }
 
 // The location shown last in this document. A new one (the next step) asks the

@@ -90,6 +90,19 @@ export default function CampaignStats({ loaderData: d }: Route.ComponentProps) {
               {s.failed > 0 && <Tile value={s.failed} label="didn't go through" note="The office's form refused it, or the sender cancelled" />}
             </section>
 
+            <section aria-labelledby="edits-h" className="flex flex-col gap-3">
+              <h2 id="edits-h" className="font-display text-[25px] font-semibold">Sent as written vs. edited</h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <Tile value={s.personalization.written} label="as written" />
+                <Tile value={s.personalization.edited} label="edited" />
+                <Tile value={s.personalization.unrecorded} label="not recorded" note="Earlier sends" />
+              </div>
+              <p className="text-[15px] text-body">
+                Of the edited sends, <strong>{fmt(s.personalization.added)}</strong> added their own words and kept the campaign text.
+                {" "}<strong>{fmt(s.personalization.changed)}</strong> changed the campaign text or subject.
+              </p>
+            </section>
+
             <PeriodChart periods={s.periods} grain={s.grain} zoneName={d.zoneName} />
 
             {s.states.length > 0 && (

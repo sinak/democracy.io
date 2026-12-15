@@ -1,6 +1,8 @@
 // Calls to Action Network's Phantom of the Capitol (POTC), always through the
 // fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
 import { parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { fillFields, type OfficeFields } from "./office-fields";
+import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
 
 export interface RelayConfig {
@@ -280,10 +282,10 @@ export function phoneRequired(forms: LegislatorForm[]): boolean {
  */
 export function officeErrors(
   forms: LegislatorForm[],
-  offices: Array<{ bioguideId: string; name: string; greeting: string }>,
+  offices: Array<{ bioguideId: string; name: string; greeting: string; fields?: OfficeFields }>,
   message: string,
   sender: { namePrefix?: string; phone?: string; firstName?: string; lastName?: string },
-  { checkPrefix = true, place = "" }: { checkPrefix?: boolean; place?: string } = {},
+  { checkPrefix = true, place = "", subject = "" }: { checkPrefix?: boolean; place?: string; subject?: string } = {},
 ): string[] {
   const errors: string[] = [];
   for (const o of offices) {
@@ -301,12 +303,17 @@ export function officeErrors(
       errors.push(`${o.name}'s office can't receive messages through Democracy.io yet. Use their own contact form instead.`);
       continue;
     }
+    const filled = fillFields(message, o.fields).trim();
+    if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString()} characters after fields are filled in.`);
+    const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
+    const limit = Math.min(MAX_SUBJECT, subjectLimit || MAX_SUBJECT);
+    if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.
-      const added = letterBody(o.greeting, message, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - message.trim().length;
+      const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
-      if (message.trim().length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${message.trim().length.toLocaleString()}.`);
+      if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${filled.length.toLocaleString()}.`);
     }
     const prefixes = officePrefixes(form);
     if (checkPrefix && prefixes && (!sender.namePrefix || !prefixes.includes(sender.namePrefix))) {

@@ -5,6 +5,7 @@ export const MIN_PUBLIC_COUNT = 5;
 
 /** Longest message we accept, whatever the office allows. */
 export const MAX_MESSAGE = 10_000;
+export const MAX_SUBJECT = 200;
 
 export const FEEDBACK_KINDS = ["problem", "idea", "other"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];

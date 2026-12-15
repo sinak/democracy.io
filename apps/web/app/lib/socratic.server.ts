@@ -107,6 +107,7 @@ export async function tightenSuggestions(
       "cut repetition, replace vague phrases, move the specific request up front, soften insults into firm criticism.",
       "Never add facts, statistics, claims or opinions they didn't write. Never take a political side.",
       `The message must fit in ${input.maxLength} characters.`,
+      "Keep every square-bracketed field exactly as written, in order. Never fill, add or remove one.",
       "Each edit's original must be copied exactly from the message (a phrase or sentence, not the whole thing).",
       input.news
         ? "news is a sourced brief on what is happening now. Use it only to correct a bill name or number, a date or a fact the writer got wrong, or to name the bill they clearly mean. Never add arguments from it."

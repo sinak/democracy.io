@@ -1,6 +1,7 @@
 import { data, Form, Link, redirect, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
 import { campaignStatusLabel } from "~/lib/campaign-status";
 import { formatEnd, hasEnded } from "~/lib/campaign-end";
+import { fieldTokens } from "~/lib/office-fields";
 import { letterPreview } from "~/lib/letter";
 import { LetterParagraphs } from "~/components/letter-preview";
 import type { Route } from "./+types/campaign";
@@ -244,6 +245,9 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               <h2 id="letter-h" className="font-display text-[26px] font-semibold">The letter</h2>
               <div className="rounded-xl border border-line bg-paper-2 p-6">
                 <p className="text-sm font-semibold text-muted">Subject: {d.letter.subject}</p>
+                {fieldTokens(d.letter.subject + "\n" + d.letter.text).length > 0 && (
+                  <p className="mt-1 text-sm text-muted">We fill in the bracketed office fields for each recipient.</p>
+                )}
                 <p className="mt-3 text-[15px] text-muted">Dear [your legislator],</p>
                 <div className="mt-2 flex flex-col gap-3 text-base leading-relaxed">
                   <LetterParagraphs text={d.letter.text} tail={d.letter.tail} attached={d.letter.attached} />

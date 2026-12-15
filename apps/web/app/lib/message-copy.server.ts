@@ -8,7 +8,7 @@ import { env, siteUrl } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { escapeHtml, sendEmail, simpleHtml } from "./email.server";
 import { heldStatusSql } from "./held-letters.server";
-import { fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
+import { otherOffices, fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
 import { sessionSecret } from "./flow.server";
 
 /** How long a guest's copy link works. */
@@ -16,21 +16,24 @@ export const COPY_LINK_TTL = 30 * 24 * 3600;
 
 export async function sendCopy(i: CopyRequest & { user: { email: string } | null; typedEmail: string; submissionIds: string[] }) {
   let to = i.typedEmail;
-  let mail = fullCopyEmail(i);
+  let mail;
   if (i.user) {
     to = i.user.email;
+    mail = fullCopyEmail(i);
   } else {
     const token = await signValue(sessionSecret(), { kind: "copy", ids: i.submissionIds }, COPY_LINK_TTL);
     mail = linkCopyEmail(i, `${siteUrl()}/copy?t=${encodeURIComponent(token)}`);
   }
-  let html = simpleHtml(mail.paragraphs, mail.button);
+  let html = simpleHtml(mail.paragraphs, mail.button).replace(/\r?\n/g, "<br>");
   if (mail.footnote) html = html.replace("</body>", `<p style="font-size:14px;color:#5A5F6B">${escapeHtml(mail.footnote)}</p></body>`);
+  if (env.EMAIL_MODE === "log") return; // A copy contains private text or a key to it.
   await sendEmail({ to, subject: mail.subject, text: mail.text, html });
 }
 
 export interface MessageCopy {
   subject: string;
   body: string;
+  note: string;
   /** Each office and where its delivery stands now. */
   offices: Array<{ name: string; status: string }>;
   sentAt: string;
@@ -45,18 +48,25 @@ export async function readCopy(token: string | null): Promise<MessageCopy | null
   if (!ids.length) return null;
   const rows = (
     await env.DB.prepare(
-      `SELECT bioguide_id, recipient_name, subject, message_body, submitted_at,
+      `SELECT id, bioguide_id, recipient_name, subject, message_body, submitted_at,
               ${heldStatusSql("m.")} AS delivery_status
-       FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")}) ORDER BY submitted_at`,
+       FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`,
     )
       .bind(...ids)
-      .all<{ bioguide_id: string; recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()
+      .all<{ id: string; bioguide_id: string; recipient_name: string | null; subject: string | null; message_body: string | null; submitted_at: string; delivery_status: string }>()
   ).results;
+  // Parallel inserts may finish out of order. The token preserves the sender's recipient order.
+  rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const first = rows.find((r) => r.message_body);
   if (!first) return null;
   return {
     subject: first.subject ?? "",
     body: first.message_body!,
+    note: otherOffices(
+      rows.filter((r) => r !== first)
+        .map((r) => /^Dear ([^\n]+),\n/.exec(r.message_body ?? "")?.[1] ?? r.recipient_name ?? "")
+        .filter(Boolean),
+    ),
     // A CAPTCHA for an office that has since lost its contact form can't be finished: it didn't go through.
     offices: rows
       .filter((r) => r.recipient_name)

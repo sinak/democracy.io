@@ -2,7 +2,7 @@
 import type { Legislator } from "@dio/core";
 import { noFormOffice, noFormReasonText, stateByCode } from "@dio/core";
 
-export function honorific(l: Legislator): string {
+export function honorific(l: Pick<Legislator, "state" | "chamber">): string {
   if (l.chamber === "senate") return "Senator";
   const state = stateByCode(l.state);
   if (state?.delegateOnly) return l.state === "PR" ? "Resident Commissioner" : "Delegate";
@@ -13,11 +13,11 @@ export function shortTitle(l: Legislator): string {
   return `${l.chamber === "senate" ? "Sen." : state(l)?.delegateOnly ? "Del." : "Rep."} ${l.lastName}`;
 }
 
-function state(l: Legislator) {
+function state(l: Pick<Legislator, "state">) {
   return stateByCode(l.state);
 }
 
-export function stateName(l: Legislator): string {
+export function stateName(l: Pick<Legislator, "state">): string {
   return state(l)?.name ?? l.state;
 }
 

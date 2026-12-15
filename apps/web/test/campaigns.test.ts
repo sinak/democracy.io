@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   campaignCount,
+  campaignModerationTextFor,
+  formValuesFrom,
   createCampaign,
   currentVersion,
   endedByDate,
@@ -16,7 +18,7 @@ import {
   type CampaignInput,
 } from "../app/lib/campaigns.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
-import { campaignStats, districtCode } from "../app/lib/campaign-stats.server";
+import { campaignStats, campaignStatsCsv, districtCode } from "../app/lib/campaign-stats.server";
 import { formatEnd, utcToZonedInput, zonedToUtc } from "../app/lib/campaign-end";
 import { campaignStatusLabel } from "../app/lib/campaign-status";
 import { csvCell } from "../app/lib/csv";
@@ -42,6 +44,8 @@ const input: CampaignInput = {
   askForUpdates: false,
   organizationName: "",
   organizationUrl: "",
+  nextStepUrl: "",
+  nextStepLabel: "",
   endsLocal: "",
   endsTz: "America/New_York",
   endsAt: null,
@@ -316,4 +320,64 @@ describe("campaign results", () => {
     expect(csvCell('Rep. "Al", Jr.')).toBe('"Rep. ""Al"", Jr."');
     expect(csvCell(12)).toBe("12");
   });
+});
+
+describe("campaign fields and next steps", () => {
+  it("names unsupported office fields in either field, including drafts", () => {
+    for (const bad of [{ subject: "[REP_NAME]" }, { letter: "[REP_NAME], act." }]) {
+      expect(validateCampaign({ ...input, ...bad }, { publishing: false }).join()).toMatch(/REP_NAME.*MEMBER.*FULL_NAME.*STATE/);
+    }
+    expect(validateCampaign({ ...input, subject: "[member]!", letter: letter + "\n[Your Name]\n[City, State]" }, { publishing: true })).toEqual([]);
+  });
+
+  it("requires a short HTTPS link without credentials or a loop back to the flow", () => {
+    for (const nextStepUrl of [
+      "javascript:alert(1)", "data:text/html,hello", "http://example.org", "//example.org", "https://user:pass@example.org",
+      "https://example.org@evil.test", "https://democracy.io/write?c=x", "https://www.democracy.io./sent/#x",
+      "https://staging.democracy.io/%73ent", "https://example.org/" + "x".repeat(300),
+    ]) {
+      expect(validateCampaign({ ...input, nextStepUrl }, { publishing: true })).toHaveLength(1);
+    }
+    expect(validateCampaign({ ...input, nextStepLabel: "a".repeat(51) }, { publishing: false })).toHaveLength(1);
+    expect(validateCampaign({ ...input, nextStepUrl: "https://example.org/write?topic=x" }, { publishing: true })).toEqual([]);
+  });
+
+  it("round-trips next steps and rechecks moderation after changes", async () => {
+    const nextStepUrl = "https://example.org/more";
+    const form = new FormData();
+    form.set("nextStepUrl", nextStepUrl);
+    form.set("nextStepLabel", "Get involved");
+    const parsed = parseCampaignForm(form);
+    expect(parsed).toMatchObject({ nextStepUrl, nextStepLabel: "Get involved" });
+    const values = { ...input, title: "Follow the issue", nextStepUrl, nextStepLabel: "Get involved" };
+    const { id } = await createCampaign(db, user, values);
+    const c = (await getCampaignById(db, id))!;
+    expect(formValuesFrom(c, null)).toMatchObject({ nextStepUrl, nextStepLabel: "Get involved" });
+    await setStatus(db, c, "published");
+    await db.prepare("UPDATE campaigns SET moderation_status='approved' WHERE id=?").bind(id).run();
+    await updateCampaign(db, c, { ...values, nextStepLabel: "Volunteer" }, "minor");
+    expect(await campaignModerationTextFor(db, id)).toContain("Volunteer https://example.org/more");
+    expect((await getCampaignById(db, id))!.moderation_status).toBe("pending");
+  });
+});
+
+it("reports personalization per counted batch in results and CSV, including holds and recent CAPTCHAs", async () => {
+  const { id } = await createCampaign(db, user, { ...input, title: "Personalization results" });
+  const add = (batch_id: string, personalization: string | null, delivery_status = "success", day = "04") =>
+    insertSubmission(db, { campaign_id: id, batch_id, personalization, delivery_status, submitted_at: `2026-12-${day}T12:00:00.000Z`, message_body: "Private story" });
+  await add("multi", "written");
+  await add("multi", "written", "queued");
+  await add("older", null);
+  await add("recent", "added", "captcha_needed");
+  await add("expired", "added", "captcha_needed", "01");
+  await add("failed", "written", "error");
+  await add("edited", "changed");
+  const held = await add("held", "changed", "error");
+  await db.prepare("INSERT INTO held_letters(submission_id,bioguide_id,payload,next_try_at,created_at,expires_at) VALUES (?, 'A', '', '', '', '')").bind(held).run();
+  const stats = await campaignStats(db, { id, ends_at: null, ends_tz: null }, { now: Date.parse("2026-12-04T18:00:00Z") });
+  expect(stats.sends).toBe(5);
+  expect(stats.personalization).toEqual({ written: 1, edited: 3, added: 1, changed: 2, unrecorded: 1 });
+  const csv = campaignStatsCsv(stats);
+  expect(csv).toContain("Sent as written,1\r\nEdited,3\r\nEdited - added own words,1\r\nEdited - changed campaign text or subject,2\r\nNot recorded,1");
+  expect(csv).not.toContain("Private story");
 });

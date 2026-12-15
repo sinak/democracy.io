@@ -1,3 +1,5 @@
+import { campaignUrl } from "./campaign-link";
+import { FIELD_NAMES, unknownField } from "./office-fields";
 import { ORGANIZER_UPDATES } from "./constants";
 import { publicText, substantive } from "./letter";
 import { captchaCutoff, outcomeSql } from "./campaign-stats.server";
@@ -31,6 +33,8 @@ export interface CampaignRow {
   body_markdown: string | null;
   organization_name: string | null;
   organization_url: string | null;
+  next_step_url: string | null;
+  next_step_label: string | null;
   status: "draft" | "published" | "archived" | "disabled";
   issue_id: string | null;
   recipients: Recipients;
@@ -75,6 +79,8 @@ export interface CampaignInput {
   askForUpdates: boolean;
   organizationName: string;
   organizationUrl: string;
+  nextStepUrl: string;
+  nextStepLabel: string;
   /** The end time as typed ("YYYY-MM-DDTHH:MM"), its zone, and the UTC time they make (null: no end, or not a real time). */
   endsLocal: string;
   /**
@@ -104,6 +110,8 @@ export function parseCampaignForm(form: FormData): CampaignInput {
     askForUpdates: ORGANIZER_UPDATES && form.get("askForUpdates") === "on",
     organizationName: s("organizationName"),
     organizationUrl: s("organizationUrl"),
+    nextStepUrl: s("nextStepUrl"),
+    nextStepLabel: s("nextStepLabel"),
     ...parseEnd(s("endsAt"), s("endsTz")),
     endsUntouched: endsUntouched(form),
   };
@@ -145,8 +153,12 @@ export function validateCampaign(
   if (c.subject.length > LIMITS.subject) e.push(`Keep the subject under ${LIMITS.subject} characters.`);
   if (c.letter.length > LIMITS.letter) e.push(`Keep the letter under ${LIMITS.letter.toLocaleString()} characters.`);
   if (c.organizationName.length > LIMITS.orgName) e.push("Organization name is too long.");
-  if (c.organizationUrl && !/^https:\/\/[^\s]+\.[^\s]+$/.test(c.organizationUrl)) e.push("Organization website must start with https://");
   if (c.organizationUrl.length > LIMITS.orgUrl) e.push("Organization website is too long.");
+  else if (c.organizationUrl && !campaignUrl(c.organizationUrl)) e.push("Organization website must start with https://");
+  if (c.nextStepUrl && !campaignUrl(c.nextStepUrl, true)) e.push("Use an https:// next step link of up to 300 characters without login details, outside the writing and sending steps.");
+  if (c.nextStepLabel.length > 50) e.push("Keep the button label to 50 characters or fewer.");
+  const unknown = unknownField(c.subject + "\n" + c.letter);
+  if (unknown) e.push(`Unknown field ${unknown}. Use [${FIELD_NAMES.join("], [")}].`);
   if (publishing) {
     if (!c.body) e.push('Explain "Why this matters" before publishing.');
     if (!c.subject) e.push("Add a subject line for the letter.");
@@ -195,13 +207,13 @@ export async function createCampaign(
     db
       .prepare(
         `INSERT INTO campaigns (id, organizer_user_id, organizer_email, title, slug, summary, body_markdown, organization_name, organization_url,
-           issue_id, recipients, goal, allow_stories, show_public_letters, ask_for_updates, current_version_id, ends_at, ends_tz)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           issue_id, recipients, goal, allow_stories, show_public_letters, ask_for_updates, current_version_id, ends_at, ends_tz, next_step_url, next_step_label)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id, user.id, user.email, input.title, slug, input.summary || null, input.body || null, input.organizationName || null,
         input.organizationUrl || null, input.issueId, input.recipients, input.goal, +input.allowStories, +input.showPublicLetters,
-        +input.askForUpdates, versionId, input.endsAt, input.endsTz,
+        +input.askForUpdates, versionId, input.endsAt, input.endsTz, input.nextStepUrl || null, input.nextStepLabel || null,
       ),
     db
       .prepare(
@@ -289,12 +301,15 @@ export async function updateCampaign(
     (campaign.body_markdown ?? "") !== input.body ||
     (campaign.summary ?? "") !== input.summary ||
     (campaign.organization_name ?? "") !== (input.organizationName ?? "") ||
-    (campaign.organization_url ?? "") !== (input.organizationUrl ?? "");
+    (campaign.organization_url ?? "") !== (input.organizationUrl ?? "") ||
+    (campaign.next_step_url ?? "") !== input.nextStepUrl ||
+    (campaign.next_step_label ?? "") !== input.nextStepLabel;
   stmts.push(
     db
       .prepare(
         `UPDATE campaigns SET title = ?, summary = ?, body_markdown = ?, organization_name = ?, organization_url = ?, issue_id = ?,
            recipients = ?, goal = ?, allow_stories = ?, show_public_letters = ?, ask_for_updates = ?, current_version_id = ?, updated_at = ?,
+           next_step_url = ?, next_step_label = ?,
            ends_at = CASE WHEN ? THEN ends_at ELSE ? END,
            ends_tz = CASE WHEN ? AND ends_at IS NOT NULL THEN ends_tz ELSE ? END,
            moderation_status = CASE WHEN ? AND status = 'published' THEN 'pending' ELSE moderation_status END
@@ -303,6 +318,7 @@ export async function updateCampaign(
       .bind(
         input.title, input.summary || null, input.body || null, input.organizationName || null, input.organizationUrl || null, input.issueId,
         input.recipients, input.goal, +input.allowStories, +input.showPublicLetters, +input.askForUpdates, versionId, now,
+        input.nextStepUrl || null, input.nextStepLabel || null,
         input.endsUntouched ? 1 : 0, input.endsAt, input.endsUntouched ? 1 : 0, input.endsTz, textChanged ? 1 : 0,
         campaign.id,
       ),
@@ -411,6 +427,8 @@ export function formValuesFrom(c: CampaignRow, v: LetterVersion | null) {
     askForUpdates: Boolean(c.ask_for_updates),
     organizationName: c.organization_name ?? "",
     organizationUrl: c.organization_url ?? "",
+    nextStepUrl: c.next_step_url ?? "",
+    nextStepLabel: c.next_step_label ?? "",
     endsAt: c.ends_at ? utcToZonedInput(c.ends_at, c.ends_tz ?? DEFAULT_END_TZ) : "",
     // An end time saved without a zone was read as Eastern; show it that way, not in the browser's zone.
     endsTz: c.ends_tz ?? (c.ends_at ? DEFAULT_END_TZ : ""),
@@ -445,7 +463,15 @@ export async function campaignModerationTextFor(db: D1Database, id: string): Pro
   const c = await getCampaignById(db, id);
   const v = c ? await currentVersion(db, c) : null;
   if (!c || !v) return "";
-  return [`Title: ${c.title}`, c.summary ? `Summary: ${c.summary}` : "", c.body_markdown ? `Page text: ${c.body_markdown}` : "", c.organization_name ? `Organization: ${c.organization_name} ${c.organization_url ?? ""}` : "", `Letter subject: ${v.subject}`, `Letter: ${v.letter_text}`]
+  return [
+    `Title: ${c.title}`,
+    c.summary ? `Summary: ${c.summary}` : "",
+    c.body_markdown ? `Page text: ${c.body_markdown}` : "",
+    c.organization_name ? `Organization: ${c.organization_name} ${c.organization_url ?? ""}` : "",
+    c.next_step_url ? `Next step: ${c.next_step_label || "Learn more"} ${c.next_step_url}` : "",
+    `Letter subject: ${v.subject}`,
+    `Letter: ${v.letter_text}`,
+  ]
     .filter(Boolean)
     .join("\n\n");
 }

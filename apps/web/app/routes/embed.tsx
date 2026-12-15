@@ -8,6 +8,7 @@ import { env } from "~/lib/config.server";
 import { pagePath } from "~/lib/auth.server";
 import { addressStep } from "~/lib/address-step.server";
 import { getCampaignBySlug, isJoinable, currentVersion } from "~/lib/campaigns.server";
+import { fieldTokens } from "~/lib/office-fields";
 import { letterPreview } from "~/lib/letter";
 import { formatEnd, hasEnded } from "~/lib/campaign-end";
 import { LetterParagraphs } from "~/components/letter-preview";
@@ -204,6 +205,9 @@ export default function Embed({ loaderData: d, actionData }: Route.ComponentProp
                 <div className="pt-1 pb-2.5 text-[15px] leading-relaxed text-body">
                   <p className="text-[14px] font-semibold text-muted">Subject: {d.campaign.letter.subject}</p>
                   <div className="mt-2 flex max-h-[320px] flex-col gap-2.5 overflow-y-auto">
+                    {fieldTokens(d.campaign.letter.subject + "\n" + d.campaign.letter.body).length > 0 && (
+                      <p className="text-sm text-muted">We fill in the bracketed office fields for each recipient.</p>
+                    )}
                     <p className="text-muted">Dear [your legislator],</p>
                     <LetterParagraphs text={d.campaign.letter.body} tail={d.campaign.letter.tail} attached={d.campaign.letter.attached} />
                   </div>

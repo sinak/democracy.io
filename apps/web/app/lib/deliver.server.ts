@@ -1,6 +1,9 @@
 // The last step of sending, shared by the write page and by assistant (MCP) sends
 // confirmed from an emailed link: pick each office's topic, attach the campaign,
 // deliver, and follow the campaign if asked.
+import { officeFields } from "./office-fields";
+import { personalization } from "./letter";
+import { sha256Hex } from "./crypto.server";
 import { ORGANIZER_UPDATES } from "./constants";
 import type { Legislator, MessageSender } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
@@ -37,6 +40,15 @@ export function campaignAllows(joined: JoinedCampaign | null, l: Legislator): bo
 
 export type JoinedCampaign = NonNullable<Awaited<ReturnType<typeof loadCampaign>>>;
 
+// Minor edits keep the version id. Bind a review to the actual template as well.
+export function templateHash({ version }: JoinedCampaign) {
+  return sha256Hex(JSON.stringify([version.subject, version.letter_text]));
+}
+
+export function officeFor(l: Legislator, joined: JoinedCampaign | null) {
+  return { bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l), fields: joined ? officeFields(l) : undefined };
+}
+
 export interface DeliverInput {
   address: VerifiedAddress;
   picked: Legislator[];
@@ -72,6 +84,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
   const campaignRef: CampaignRef | null = i.joined
     ? {
         campaignId: i.joined.campaign.id,
+        personalization: personalization(i.joined.version, i.message, i.subject, i.sender),
         letterVersionId: i.joined.version.id,
         cwcCampaignUuid: i.joined.version.cwc_campaign_uuid,
         tag: `democracy.io-c-${i.joined.campaign.slug}`.slice(0, 64),
@@ -94,7 +107,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
           suggested: suggestion.perOffice[l.bioguideId],
           formUnread: failed.includes(l.bioguideId),
         });
-        return { bioguideId: l.bioguideId, recipientName: recipientName(l), greeting: greetingFor(l), topic };
+        return { ...officeFor(l, i.joined), recipientName: recipientName(l), topic };
       }),
       campaign: campaignRef,
       userId: i.userId,

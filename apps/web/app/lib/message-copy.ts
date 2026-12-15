@@ -1,6 +1,13 @@
 // The "Email me a copy" emails (lib/message-copy.server.ts sends them). Pure, for tests.
 
+import { letterBody, type Signer } from "./letter";
+import { fillFields, type OfficeFields } from "./office-fields";
+
 export interface CopyRequest {
+  greeting: string;
+  fields?: OfficeFields;
+  signer: Signer;
+  place: string;
   subject: string;
   message: string;
   /** Offices the message went to, or will once a CAPTCHA is solved. */
@@ -16,13 +23,22 @@ export interface CopyEmail {
   footnote?: string;
 }
 
+export function otherOffices(names: string[]): string {
+  if (!names.length) return "";
+  const list = new Intl.ListFormat("en").format(names);
+  return `${list} ${names.length === 1 ? "gets" : "get"} the same letter, ${names.length > 1 ? "each " : ""}with their own greeting and name.`;
+}
+
 /** Signed in: the full copy (the address is proven). */
 export function fullCopyEmail(i: CopyRequest): CopyEmail {
-  const intro = `Here is a copy of your message to ${i.recipients.join(", ")}, written on Democracy.io.`;
+  const subject = fillFields(i.subject, i.fields);
+  const letter = letterBody(i.greeting, fillFields(i.message, i.fields), i.signer, i.place);
+  const note = otherOffices(i.recipients.slice(1));
+  const paragraphs = ["Here is a copy of your message.", `Subject: ${subject}`, letter, note].filter(Boolean);
   return {
-    subject: `Your message to Congress: ${i.subject}`,
-    text: `${intro}\n\nSubject: ${i.subject}\n\n${i.message}\n\n— Democracy.io`,
-    paragraphs: [intro, `Subject: ${i.subject}`, ...i.message.split(/\n{2,}/)],
+    subject: `Your message to Congress: ${subject}`,
+    text: [...paragraphs, "— Democracy.io"].join("\n\n"),
+    paragraphs,
   };
 }
 

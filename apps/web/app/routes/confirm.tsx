@@ -4,7 +4,8 @@ import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass }
 import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
-import { campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { fillFields, officeFields } from "~/lib/office-fields";
+import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
@@ -69,6 +70,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   // The token stays so they can delete the prepared message (and their details) at once.
   if (p.campaignSlug && !campaign) return { state: "closed" as const, token, review: null };
   const { recipients, forms, dropped } = await reviewedRecipients(p, campaign);
+  const fields = campaign && recipients.length ? officeFields(recipients[0]) : undefined;
   const place = placeLine(p.address.components, p.address.state);
   return {
     state: "ready" as const,
@@ -79,9 +81,9 @@ export async function loader({ request }: Route.LoaderArgs) {
       dropped,
       from: `${p.sender.firstName} ${p.sender.lastName}`,
       address: p.address.address,
-      subject: p.subject,
+      subject: fillFields(p.subject, fields),
       // As the first office will get it: its greeting, their text, and the signature with their name and city.
-      message: recipients.length ? letterBody(greetingFor(recipients[0]), p.message, p.sender, place) : p.message,
+      message: recipients.length ? letterBody(greetingFor(recipients[0]), fillFields(p.message, fields), p.sender, place) : p.message,
       eachGreeting: recipients.length > 1,
       campaign: campaign ? { slug: campaign.campaign.slug, title: campaign.campaign.title } : null,
       prefix: p.sender.namePrefix ?? "",
@@ -107,7 +109,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (pending.campaignSlug && !joined) {
     return data({ errors: ["This campaign closed or was taken down after your assistant prepared the message, so it can't be sent."] }, { status: 410 });
   }
-  if (joined && pending.campaignVersionId && joined.version.id !== pending.campaignVersionId) {
+  if (joined && pending.campaignVersionId && (joined.version.id !== pending.campaignVersionId || (pending.templateHash && pending.templateHash !== await templateHash(joined)))) {
     return data({ errors: ["The organizer changed this campaign's letter after your assistant prepared it. Ask your assistant to prepare it again so you can review the new version."] }, { status: 409 });
   }
   const { recipients: picked, forms, lookup } = await reviewedRecipients(pending, joined);
@@ -118,7 +120,7 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: ["Who can receive this message changed since you opened this page. Check the list below and press Send again."] }, { status: 409 });
   }
   const sender = { ...pending.sender, namePrefix: prefix || pending.sender.namePrefix };
-  const errors = officeErrors(forms, picked.map((l) => ({ bioguideId: l.bioguideId, name: recipientName(l), greeting: greetingFor(l) })), pending.message, sender, { place: placeLine(pending.address.components, pending.address.state) });
+  const errors = officeErrors(forms, picked.map((l) => officeFor(l, joined)), pending.message, sender, { subject: pending.subject, place: placeLine(pending.address.components, pending.address.state) });
   if (errors.length) return data({ errors }, { status: 400 });
 
   const ip = await hashIp(env.IP_SALT ?? "", clientIp(request));
@@ -159,9 +161,7 @@ export async function action({ request }: Route.ActionArgs) {
     {
       outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
       campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
-      subject: p.subject,
       signedIn: Boolean(owner),
-      email: owner ? null : p.sender.email,
     },
     6 * 3600,
   );
@@ -237,7 +237,7 @@ export default function Confirm({ loaderData, actionData }: Route.ComponentProps
       <article className="mt-6 rounded-[14px] border border-line bg-sand p-5">
         <h2 className="font-semibold text-ink">{r.subject}</h2>
         <div className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-body">{r.message}</div>
-        {r.eachGreeting && <p className="mt-3 text-sm text-muted">Each office gets its own greeting.</p>}
+        {r.eachGreeting && <p className="mt-3 text-sm text-muted">Each office gets its own greeting and name.</p>}
       </article>
       <Form method="post" className="mt-6 flex flex-col gap-4">
         <input type="hidden" name="t" value={loaderData.token ?? ""} />

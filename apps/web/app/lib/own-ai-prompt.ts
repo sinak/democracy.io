@@ -10,6 +10,7 @@ export function promptForOwnAi(input: { recipients: string[]; subject: string; m
     "3. What compromise could I accept?",
     "",
     "Then help me turn my own answers into a message in my own voice. Keep my personal details and opinions. Don't add facts or statistics I didn't give you. Keep it respectful, specific and short.",
+    "Preserve bracketed office fields exactly as written. Democracy.io fills them in separately for each recipient.",
     `Hard limit: ${input.maxLength.toLocaleString()} characters. Don't include a greeting ("Dear …") or a signature; the site adds those.`,
     input.draft.trim() ? `\nHere's what I have so far:\n\n${input.draft.trim()}` : "",
   ]

@@ -105,9 +105,14 @@ function dropGreeting(text: string): string {
   return t;
 }
 
+export function senderPlaceholder(line: string): boolean {
+  return PLACEHOLDER_LINE.test(line) && !/^\[state\]$/i.test(line);
+}
+
 function stripPlaceholders(t: string): string {
   const lines = t.trimEnd().split("\n");
-  const gone = (l: string) => !l.trim() || PLACEHOLDER_LINE.test(l.trim());
+  // A standalone [STATE] is an office field. [City, State] is still a sender placeholder.
+  const gone = (l: string) => !l.trim() || senderPlaceholder(l.trim());
   while (lines.length > 1 && gone(lines[lines.length - 1])) lines.pop();
   return lines.join("\n").trimEnd();
 }
@@ -268,4 +273,19 @@ export function letterPreview(text: string): { body: string; tail: string; attac
   let k = 0;
   while (k < lines.length && k < out.length && lines[k] === out[k]) k++;
   return { body: lines.slice(0, k).join("\n").trimEnd(), tail: out.slice(k).join("\n").replace(/^\n+/, ""), attached: k < out.length && out[k] !== "" };
+}
+
+/** Compare the unfilled campaign text. Insertions can be anywhere, including above the letter. */
+export function personalization(template: { letter_text: string; subject: string }, message: string, subject: string, signer: Signer) {
+  const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
+  if (normalize(subject) !== normalize(template.subject)) return "changed";
+  const original = normalize(substantive(template.letter_text, signer));
+  const sent = normalize(substantive(message, signer));
+  if (original === sent) return "written";
+  const words = original.split(" ");
+  let i = 0;
+  for (const word of sent.split(" ")) {
+    if (word === words[i]) i++;
+  }
+  return i === words.length ? "added" : "changed";
 }

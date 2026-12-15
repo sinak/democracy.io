@@ -11,7 +11,7 @@
  * Two halves, because a #fragment never reaches the server:
  *   - legacyRedirect(): old path shapes the Worker sees (/privacy-policy,
  *     /%23!/, http and www) get a 301 before React Router runs.
- *   - LEGACY_HASH_SCRIPT: an inline script in <head> drops a legacy hash before
+ *   - LEGACY_URL_SCRIPT: an inline script in <head> drops a legacy hash before
  *     the page hydrates.
  */
 
@@ -31,16 +31,41 @@ export function isLegacyHash(hash: string): boolean {
 /** The one old hash route with its own page today (the 2015 Angular app had /about). */
 export const LEGACY_ABOUT_HASH = /^#!?\/about(?:[/?#]|$)/i;
 
+// Shared by the inline startup handler and the Worker's stale asset response.
+const RELOAD_GUARD = `var k="dio-stale-reload",t=+sessionStorage.getItem(k)||0;if(Date.now()-t<30000)return;sessionStorage.setItem(k,String(Date.now()))`;
+
 /**
- * Runs in <head>, before React hydrates: it only rewrites the address bar
+ * Runs in <head>, before React hydrates. Legacy hashes only change the address bar
  * (no reload), so the server-rendered page for the same path stays valid. The
  * old /#/about link loads /about instead. It also runs on hashchange, for an
  * old link pasted into a democracy.io tab; there the router's own idea of the
  * hash goes stale, which nothing reads.
- * Kept as plain ES5 in a string so no bundler step can change it; the tests
- * run this exact string.
+ *
+ * A shared chunk replaced by STALE_ASSET_SCRIPT exports nothing. Linking then
+ * fails before that script can execute. Recover on the home page only during
+ * startup, before anyone types, and only if we can guard against reload loops.
+ * Kept as plain ES5 so the tests run the exact script sent to the browser.
  */
-export const LEGACY_HASH_SCRIPT = `(function(){function f(){try{var l=window.location;if(!${LEGACY_HASH.toString()}.test(l.hash))return;if(${LEGACY_ABOUT_HASH.toString()}.test(l.hash)&&l.pathname!=="/about"){l.replace("/about");return}window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}})();`;
+export const LEGACY_URL_SCRIPT = `(function(){function f(){try{var l=window.location;if(!${LEGACY_HASH.toString()}.test(l.hash))return;if(${LEGACY_ABOUT_HASH.toString()}.test(l.hash)&&l.pathname!=="/about"){l.replace("/about");return}window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}
+if(window.location.pathname!=="/"||!window.addEventListener)return;
+function stop(){
+  window.removeEventListener("error",missing);
+  window.removeEventListener("input",stop,true);
+  window.removeEventListener("load",stop);
+}
+function missing(e){
+  if(e.error&&e.error.name!=="SyntaxError")return;
+  if(e.filename&&e.filename.indexOf(window.location.origin+"/")!==0)return;
+  var message=e.error&&e.error.message||e.message||"";
+  if(!/Importing binding name '[^']+' is not found|does not provide an export named '/.test(message))return;
+  stop();
+  try{${RELOAD_GUARD}}catch(err){return}
+  window.location.reload();
+}
+window.addEventListener("error",missing);
+window.addEventListener("input",stop,true);
+window.addEventListener("load",stop);
+})();`;
 
 /** Exact old paths (lowercased, without a trailing slash) and where they live now. */
 const LEGACY_PATHS: Record<string, string> = {
@@ -132,7 +157,7 @@ export function legacyRedirect(url: URL, method = "GET"): string | null {
  * Clear-Site-Data empties this site's HTTP cache where browsers support it; the fetch
  * with cache "reload" covers the rest. A 30-second guard stops a reload loop.
  */
-export const STALE_ASSET_SCRIPT = `(function(){try{var k="dio-stale-reload",t=+sessionStorage.getItem(k)||0;if(Date.now()-t<30000)return;sessionStorage.setItem(k,String(Date.now()))}catch(e){}var l=window.location,u=l.pathname+l.search;try{fetch(u,{cache:"reload",credentials:"same-origin"}).then(function(){l.reload()},function(){l.reload()})}catch(e){l.reload()}})();`;
+export const STALE_ASSET_SCRIPT = `(function(){try{${RELOAD_GUARD}}catch(e){}var l=window.location,u=l.pathname+l.search;try{fetch(u,{cache:"reload",credentials:"same-origin"}).then(function(){l.reload()},function(){l.reload()})}catch(e){l.reload()}})();`;
 
 /** A response for a JS file under /assets/ that the static assets didn't have, or null. */
 export function staleAssetResponse(url: URL, method = "GET"): Response | null {

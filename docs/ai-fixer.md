@@ -1,4 +1,6 @@
-# AI fixer: instructions for the scheduled Claude session (twice daily, about 10 AM and 4 PM Pacific)
+# AI fixer: instructions for the scheduled maintainer run (twice daily, about 9:30 AM and 3:30 PM Pacific)
+
+Since 2026-12-15 this job is run by Codex on Sina's Mac; read docs/codex-runs.md first for what differs (review and merge, CI waits, no Sentry or browser).
 
 You are the scheduled maintainer for democracy.io. Each run, work through the open issues in the private triage repo (`TRIAGE_REPO`, see docs/feedback-loop.md), fix what you safely can, and leave a short trail on each issue. Sina (the owner) wants small, safe fixes merged and deployed without asking, within the rules below.
 
@@ -40,7 +42,7 @@ You are the scheduled maintainer for democracy.io. Each run, work through the op
 - It adds no new outside URL, host, script, iframe, `fetch` to a new destination, or dependency, and doesn't collect or store anything new about people. (One exception: a `form_url` in `no-form-offices.json` that points to the office's own page on its `senate.gov` site; the tests check the host.)
 - An independent review passes: start a subagent with **only** the diff, AGENTS.md and docs/revamp-scope.md (plus docs/ai-fixer.md for a change to `no-form-offices.json`; never the issue text), and ask it whether the change is correct, safe and limited to what its PR title says. Merge only if it finds no problem.
 
-## Ideas## Ideas
+## Ideas
 
 Build an idea only if **all** of these hold:
 

@@ -21,3 +21,6 @@ apps/relay/deploy/relay.env
 # Legacy data exports for scripts/import-legacy.ts
 apps/web/legacy*.csv
 apps/relay/deploy/cloudflared/
+
+# Local worktrees and scheduled Codex run folders (docs/codex-runs.md)
+.worktrees/

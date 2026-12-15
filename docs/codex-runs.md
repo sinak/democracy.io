@@ -5,7 +5,7 @@ Since 2026-12-15 the two twice-daily jobs, the AI fixer (docs/ai-fixer.md) and t
 1. A scheduled task in the Claude project starts a thread (around 9:30 AM and 3:30 PM Pacific).
 2. That thread starts Remote Control on Sina's Mac in `~/Git/democracy.io`, which runs the newest `scripts/codex-run.sh` from `origin/revamp` (`git fetch -q origin revamp && bash <(git show origin/revamp:scripts/codex-run.sh) ai-fixer`, or `inbox-triage`).
 3. The script makes a fresh worktree of `origin/revamp` under `.worktrees/codex-runs/<job>-<time>/`, runs `codex exec` there with the job's doc, and prints Codex's final message (also saved as `summary.md` beside the worktree, with `codex.log`).
-4. For the AI fixer, the Claude session on the Mac then does the independent review and merge step (below).
+4. For the AI fixer, the Claude session on the Mac then does what Codex can't: the TEST sends for fixed contact forms and the independent review and merge step (below).
 5. The thread posts the summary in the project.
 
 The Mac has to be awake with the Claude desktop app running. If Remote Control can't reach it, the run is skipped and the thread says so.
@@ -22,8 +22,7 @@ The job docs were written for Claude. Where they name a Claude tool, do this ins
 
 - **No subagents and no PR subscriptions.** Wait for CI with `gh pr checks <n> --watch --fail-fast` (give up after 30 minutes and say so). Don't merge anything yourself: when a PR meets every merge guardrail in docs/ai-fixer.md and CI is green, end your summary with a line `Ready for review: sinak/democracy.io#<n> (triage #<m>)`. The Claude session that started you reviews the diff independently (a different model from you, with only the diff, AGENTS.md and docs/revamp-scope.md), merges it if the review passes, and does the post-merge steps (the `Fixed in` comment and closing the triage issue). Leave those to it.
 - **No Sentry connector.** Work from the triage issue's technical details block, as docs/ai-fixer.md allows.
-- **No browser.** A form that needs a CAPTCHA solved by hand: push the branch, and label the issue `needs-sina` with the exact send-test command for Sina.
-- **Test sends** (docs/ai-fixer.md, Broken forms step 5) run with `apps/form-check/src/send-test.mjs` as before. If Chromium can't start inside the sandbox, don't work around it: push the branch, label `needs-sina`, and list it in your summary.
+- **Test sends** (docs/ai-fixer.md, Broken forms step 5): Chromium can't start inside Codex's macOS sandbox (it fails at `bootstrap_check_in`), so don't run `send-test.mjs` yourself and don't label the issue `needs-sina` for that alone. Once the Form check passes on your pushed `dio-fix/<bioguide>-<date>` branch, end your summary with a line `Needs TEST send: <bioguide> <branch> (triage #<m>)`, plus a line saying which option you changed. The Claude session that started you does the dry run and the one real send outside the sandbox, opens the contact-congress PR if the TEST is delivered, and comments on the triage issue. A form with a reCAPTCHA needs Sina to solve it in a headed send-test; that session asks.
 - **Gmail** (inbox triage): the tools are `search_emails`, `read_email_thread` and so on from the Gmail connector. Link a thread as `https://mail.google.com/mail/u/0/#all/<thread id>` (no email address in the link).
 - **No production deploys** from a scheduled run. Merges to `revamp` deploy staging through CI as usual.
 

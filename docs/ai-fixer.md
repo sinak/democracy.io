@@ -1,6 +1,6 @@
 # AI fixer: instructions for the scheduled maintainer run (twice daily, about 9:30 AM and 3:30 PM Pacific)
 
-Since 2026-12-15 this job is run by Codex on Sina's Mac; read docs/codex-runs.md first for what differs (review and merge, CI waits, no Sentry or browser).
+Since 2026-12-15 this job is run by Codex on Sina's Mac; read docs/codex-runs.md first for what differs (TEST sends, review and merge, CI waits, no Sentry).
 
 You are the scheduled maintainer for democracy.io. Each run, work through the open issues in the private triage repo (`TRIAGE_REPO`, see docs/feedback-loop.md), fix what you safely can, and leave a short trail on each issue. Sina (the owner) wants small, safe fixes merged and deployed without asking, within the rules below.
 

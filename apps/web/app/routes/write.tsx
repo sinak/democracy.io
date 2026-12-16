@@ -848,7 +848,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 )}
                 <span id="msg-count" className={`text-[13.5px] font-normal tabular-nums ${over ? "font-medium text-danger" : "text-muted"}`}>
                   {editable ? "" : d.campaign?.allowStories ? "The campaign letter. Switch to \"Make it my own\" to add your story. " : "The campaign letter. "}
-                  {displayLength.toLocaleString()} of {Math.max(0, displayLength + remaining).toLocaleString()} characters.
+                  {displayLength.toLocaleString("en-US")} of {Math.max(0, displayLength + remaining).toLocaleString("en-US")} characters.
                   {over &&
                     !editable &&
                     (d.campaign?.allowStories

@@ -88,6 +88,15 @@ async function send(slug: string, signedIn: boolean) {
   return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
 }
 
+// Run with LC_ALL=de_DE.UTF-8 to exercise a default thousands separator that differs from the server's.
+it("keeps US thousands separators in the initial write page character count", async () => {
+  const request = new Request(`https://democracy.io/write?a=${address}`);
+  const data = await writeLoader({ request } as never);
+  const html = render(<Write {...({ loaderData: data } as ComponentProps<typeof Write>)} />);
+  const count = html.match(/id="msg-count"[^>]*>([^<]+)/)?.[1];
+  expect(count).toMatch(/^0 of 1,\d{3} characters\.$/);
+});
+
 it("previews the first office, sends both filled letters and emails the signed first letter", async () => {
   const request = new Request(`https://democracy.io/write?a=${address}&c=campaign-with-step`);
   const data = await writeLoader({ request } as never);

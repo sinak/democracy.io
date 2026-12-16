@@ -3,5 +3,6 @@
   {"bioguide": "H001104", "name": "Sen. Jon Husted", "reason": "leaving", "since": "2026-12-12"},
   {"bioguide": "K000393", "name": "Sen. John Kennedy", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.kennedy.senate.gov/contact/email-me/"},
   {"bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12"},
-  {"bioguide": "S001194", "name": "Sen. Brian Schatz", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.schatz.senate.gov/contact/share-your-thoughts/form"}
+  {"bioguide": "S001194", "name": "Sen. Brian Schatz", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.schatz.senate.gov/contact/share-your-thoughts/form"},
+  {"bioguide": "S001203", "name": "Tina Smith", "reason": "retiring", "since": "2026-12-16"}
 ]

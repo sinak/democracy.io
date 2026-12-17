@@ -72,6 +72,23 @@ export interface POTCMessage {
   campaign_tag: string;
 }
 
+/**
+ * The House's intake (CWC, reached through Phantom) answers a bare "error" to any subject
+ * shorter than this. Measured on our own sends, 2026-10-01 to 2026-12-16: subjects of 1 to 5
+ * characters, 0 delivered of 305; 6 characters, 79 of 79. Senate forms take short subjects.
+ */
+export const HOUSE_MIN_SUBJECT = 6;
+
+/**
+ * The subject to send this office. A House subject that is too short ("ICE") goes out as
+ * "Regarding ICE", so the letter is delivered instead of rejected.
+ */
+export function officeSubject(subject: string, chamber: 'senate' | 'house'): string {
+  const s = subject.trim();
+  // Counted in characters as a person sees them (an emoji is one), the stricter reading.
+  return s && chamber === 'house' && [...s].length < HOUSE_MIN_SUBJECT ? `Regarding ${s}` : s;
+}
+
 export function makePOTCMessage(
   message: OutgoingMessage,
   campaign: ServerCampaign | null,

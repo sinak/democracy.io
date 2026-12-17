@@ -107,7 +107,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
           suggested: suggestion.perOffice[l.bioguideId],
           formUnread: failed.includes(l.bioguideId),
         });
-        return { ...officeFor(l, i.joined), recipientName: recipientName(l), topic };
+        return { ...officeFor(l, i.joined), recipientName: recipientName(l), chamber: l.chamber, topic };
       }),
       campaign: campaignRef,
       userId: i.userId,

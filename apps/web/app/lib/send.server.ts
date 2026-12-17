@@ -2,7 +2,7 @@
 // right away (an office may ask for a CAPTCHA they need to solve). If the relay
 // or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
 // retried in the background.
-import { makePOTCMessage, noFormOffice, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import { makePOTCMessage, noFormOffice, officeSubject, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { holdable, holdStatement } from "./held-letters.server";
@@ -15,6 +15,8 @@ export { MAX_MESSAGE, MAX_SUBJECT };
 export interface Recipient {
   bioguideId: string;
   recipientName: string;
+  /** The House rejects very short subjects, so they're lengthened for it (officeSubject in @dio/core). */
+  chamber: Legislator["chamber"];
   /** e.g. "Dear Senator Schiff," */
   greeting: string;
   topic?: string;
@@ -116,6 +118,8 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       // we keep only the greeting and their text (lib/letter.ts), never the signature.
       const message = fillFields(req.message, r.fields);
       const subject = fillFields(req.subject.trim(), r.fields);
+      // What the office is sent; the row keeps the subject as the person wrote it.
+      const sentSubject = officeSubject(subject, r.chamber);
       const body = storedBody(r.greeting, message, req.sender);
       const signedBody = letterBody(r.greeting, message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
@@ -125,7 +129,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           {
             bioguideId: r.bioguideId,
             topic,
-            subject,
+            subject: sentSubject,
             message: signedBody,
             sender: req.sender,
             canonicalAddress: req.address,

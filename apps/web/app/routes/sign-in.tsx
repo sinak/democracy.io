@@ -86,7 +86,7 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
               We sent a sign-in link to <strong>{actionData.email}</strong>. It works once and expires in {SIGN_IN_TTL_MINUTES} minutes.
             </p>
             {loaderData.saving && <p className="text-[15px] text-body">{BROWSER_TIP}</p>}
-            <p className="text-[15px] text-muted">Nothing there? Check spam, or <Link className="-my-2 inline-flex min-h-[44px] items-center" to={`/sign-in?next=${encodeURIComponent(loaderData.next)}`}>try again</Link>.</p>
+            <p className="text-[15px] text-muted">Nothing there? Check spam, or <Link className="-my-2 inline-flex min-h-[44px] items-center underline" to={`/sign-in?next=${encodeURIComponent(loaderData.next)}`}>try again</Link>.</p>
           </div>
         ) : (
           <>

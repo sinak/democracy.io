@@ -70,7 +70,15 @@ export async function action({ request }: Route.ActionArgs) {
   const intent = String(form.get("intent"));
   const s = (k: string) => String(form.get(k) ?? "").trim();
 
-  if (intent === "save-guest") return saveGuest(request, user.id, s("ref"));
+  if (intent === "save-guest") {
+    const ref = s("ref");
+    // The card named one account: if another tab has since switched accounts, don't save to the new one.
+    if (s("account") !== user.id) throw redirect("/account");
+    // Like the GET path: finish choosing profile visibility before anything is added.
+    const profile = await env.DB.prepare("SELECT visibility FROM profiles WHERE user_id = ?").bind(user.id).first<{ visibility: string | null }>();
+    if (!profile?.visibility) throw redirect("/welcome?next=" + encodeURIComponent(/^[0-9a-f]{32}$/.test(ref) ? `/account?save=${ref}` : "/account"));
+    return saveGuest(request, user.id, ref);
+  }
   if (intent === "signout") {
     return endSession("/", await signOut(env.DB, request));
   }

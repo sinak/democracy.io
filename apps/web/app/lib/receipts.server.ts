@@ -129,10 +129,17 @@ export async function claimGuestLetters(db: D1Database, request: Request, userId
      WHERE id IN (${placeholders}) AND user_id IS NULL AND submitted_at >= ?
        AND ${heldStatusSql("message_submissions.")} != 'cancelled'`,
   ).bind(userId, ...ids, cutoff).run();
-  // A second tab can arrive with the same cookie after the first has saved the whole batch.
-  const saved = result.meta.changes > 0 || await db.prepare(
-    `SELECT count(*) AS owned FROM message_submissions WHERE user_id = ? AND id IN (${placeholders})`,
-  ).bind(userId, ...ids).first<number>("owned") === ids.length;
+  // A second tab can arrive with the same cookie after the first has saved the batch. Letters the
+  // sender cancelled are never claimed, so they don't count against "already saved".
+  let saved = result.meta.changes > 0;
+  if (!saved) {
+    const counts = await db.prepare(
+      `SELECT coalesce(sum(user_id = ?), 0) AS owned,
+              coalesce(sum(user_id IS NULL AND ${heldStatusSql("message_submissions.")} = 'cancelled'), 0) AS cancelled
+       FROM message_submissions WHERE id IN (${placeholders})`,
+    ).bind(userId, ...ids).first<{ owned: number; cancelled: number }>();
+    saved = Boolean(counts && counts.owned > 0 && counts.owned + counts.cancelled === ids.length);
+  }
   if (!saved) return { saved: false, cookie: null };
   // A later visit with the updated cookie needs no notice and no submission IDs.
   const updated = sends.map((s) => s === send ? { ref, claimedBy: userId, ids: [], exp: send.exp } : s);

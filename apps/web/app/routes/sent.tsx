@@ -78,7 +78,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const canSave = !embed && !result.signedIn && allDone && onItsWay > 0;
   const saveHref = canSave && !user ? await saveLettersHref(request, outcomes) : null;
   const ref = canSave && user && hasUnowned ? await saveLettersRef(request, outcomes) : null;
-  const saveAccount = user && ref ? { email: user.email, ref } : null;
+  const saveAccount = user && ref ? { email: user.email, id: user.id, ref } : null;
   return { nextStep, saveHref, saveAccount, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
@@ -116,7 +116,7 @@ async function currentOutcomes(outcomes: Outcome[]) {
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;
   });
-  return { outcomes: current, hasUnowned: rows.some((row) => row.unowned) };
+  return { outcomes: current, hasUnowned: rows.some((row) => row.unowned && row.delivery_status !== "cancelled") };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -366,8 +366,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
               <Form method="post" action="/account" className="flex flex-col gap-2">
                 <input type="hidden" name="intent" value="save-guest" />
                 <input type="hidden" name="ref" value={loaderData.saveAccount.ref} />
+                <input type="hidden" name="account" value={loaderData.saveAccount.id} />
                 <p className="text-[15px] text-body">You sent this before signing in. Add it to the history for {loaderData.saveAccount.email}.</p>
-                <button className={buttonOutline + " self-start"}>Add this message</button>
+                <button className={buttonOutline + " self-start"} disabled={nav.state !== "idle"}>Add this message</button>
               </Form>
             ) : (
               <>

@@ -225,7 +225,34 @@ it.each([true, false])("skips cancelled holds when claiming (all cancelled: %s)"
   const result = await redirected(account(args(path, session + "; " + cookie)));
   expect(await owner(id)).toBeNull();
   expect(result.path).toBe(allCancelled ? "/account?saved=0" : "/account?saved=1");
-  if (!allCancelled) expect(await owner(ids[1])).toBe(userId);
+  if (!allCancelled) {
+    expect(await owner(ids[1])).toBe(userId);
+    // A second tab with the pre-claim cookie: the cancelled letter stays unowned, but this is still "saved".
+    expect((await redirected(account(args(path, session + "; " + cookie)))).path).toBe("/account?saved=1");
+  }
+});
+
+it("won't save from the signed-in card to a different account than the one it named", async () => {
+  const { session, userId } = await existingAccount();
+  const other = await existingAccount();
+  const id = await insertSubmission(env.DB);
+  const cookie = await cookieFor([id]);
+  const [{ ref }] = await entries(cookie);
+  const result = await redirected(accountAction(args("/account", other.session + "; " + cookie, { intent: "save-guest", ref, account: userId })));
+  expect(result.path).toBe("/account");
+  expect(await owner(id)).toBeNull();
+  expect((await redirected(accountAction(args("/account", session + "; " + cookie, { intent: "save-guest", ref, account: userId })))).path).toBe("/account?saved=1");
+});
+
+it("sends the signed-in card through /welcome before saving for an unfinished account", async () => {
+  const login = (await consumeSignInToken(env.DB, await createSignInToken(env.DB, email(), null)))!;
+  const session = (await sessionCookie.serialize(login.sessionToken)).split(";")[0];
+  const id = await insertSubmission(env.DB);
+  const cookie = await cookieFor([id]);
+  const [{ ref }] = await entries(cookie);
+  const result = await redirected(accountAction(args("/account", session + "; " + cookie, { intent: "save-guest", ref, account: login.user.id })));
+  expect(result.path).toBe("/welcome?next=" + encodeURIComponent("/account?save=" + ref));
+  expect(await owner(id)).toBeNull();
 });
 
 it("checks expiry and signature on the receipt, sign-in and account pages", async () => {
@@ -263,7 +290,7 @@ it("requires the signed-in POST to match a pending send in this browser", async 
   const id = await insertSubmission(env.DB);
   const cookie = await cookieFor([id]);
   const [{ ref }] = await entries(cookie);
-  const form = { intent: "save-guest", ref };
+  const form = { intent: "save-guest", ref, account: userId };
   expect((await redirected(accountAction(args("/account", session, form)))).path).toBe("/account?saved=0");
   expect(await owner(id)).toBeNull();
   const result = await redirected(accountAction(args("/account", session + "; " + cookie, form)));
@@ -304,8 +331,9 @@ it("claims one send at a time and offers the remaining send directly to the sign
   expect(html).toMatch(/<form (?=[^>]*method="post")[^>]*action="\/account"/);
   expect(html).toContain('name="intent" value="save-guest"');
   expect(html).toContain('name="ref" value="' + prior.ref + '"');
+  expect(html).toContain('name="account" value="' + userId + '"');
   expect(html).toMatch(/<button [^>]*min-h-\[44px\][^>]*>Add this message<\/button>/);
-  const added = await redirected(accountAction(args("/account", remaining, { intent: "save-guest", ref: prior.ref })));
+  const added = await redirected(accountAction(args("/account", remaining, { intent: "save-guest", ref: prior.ref, account: userId })));
   expect(added.path).toBe("/account?saved=1");
   expect(await owner(first)).toBe(userId);
   expect((await sent(args(path, remaining))).saveAccount).toBeNull();

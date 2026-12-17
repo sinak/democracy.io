@@ -66,8 +66,8 @@ const req = (recipients: SendRequest["recipients"], email = "jo@example.com"): S
   recipients,
   endpoint: "/write",
 });
-const schatz = { bioguideId: "S001194", recipientName: "Sen. Brian Schatz", greeting: "Dear Senator Schatz,", topic: "Environment" };
-const hirono = { bioguideId: "H001042", recipientName: "Sen. Mazie Hirono", greeting: "Dear Senator Hirono,", topic: "Environment" };
+const schatz = { bioguideId: "S001194", chamber: "senate" as const, recipientName: "Sen. Brian Schatz", greeting: "Dear Senator Schatz,", topic: "Environment" };
+const hirono = { bioguideId: "H001042", chamber: "senate" as const, recipientName: "Sen. Mazie Hirono", greeting: "Dear Senator Hirono,", topic: "Environment" };
 
 async function heldRow(id: string) {
   return db.prepare("SELECT * FROM held_letters WHERE submission_id = ?").bind(id).first<any>();

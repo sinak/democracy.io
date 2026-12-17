@@ -96,7 +96,7 @@ Run it by hand: Actions → Form check → Run workflow. To check a proposed fix
 npm run form-check -- --repo ../contact-congress --members S001150 --artifacts /tmp/fc
 ```
 
-House offices aren't checked: their messages go through the House's CWC API, not web forms.
+House offices aren't checked: their messages go through the House's CWC API, not web forms. A House failure shows up only as a bare `error`. One known cause is handled in code: the House rejects subjects shorter than 6 characters, so `officeSubject` (`packages/core/src/potc-message.ts`) sends a short one as "Regarding …". The row keeps the subject as written, so `subject_length` under 6 on a delivered House row is expected.
 
 ## The AI fixer (scheduled Claude session, twice daily)
 

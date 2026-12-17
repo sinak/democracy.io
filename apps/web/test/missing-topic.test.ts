@@ -202,9 +202,9 @@ const base: SendRequest = {
   subject: "Protect immigration courts",
   message: "Please fund immigration courts so cases move faster.",
   recipients: [
-    { bioguideId: "M001111", recipientName: "Sen. Patty Murray", greeting: "Dear Senator Murray," },
-    { bioguideId: "J000293", recipientName: "Sen. Ron Johnson", greeting: "Dear Senator Johnson," },
-    { bioguideId: "W000802", recipientName: "Sen. Sheldon Whitehouse", greeting: "Dear Senator Whitehouse,", topic: "Health" },
+    { bioguideId: "M001111", chamber: "senate" as const, recipientName: "Sen. Patty Murray", greeting: "Dear Senator Murray," },
+    { bioguideId: "J000293", chamber: "senate" as const, recipientName: "Sen. Ron Johnson", greeting: "Dear Senator Johnson," },
+    { bioguideId: "W000802", chamber: "senate" as const, recipientName: "Sen. Sheldon Whitehouse", greeting: "Dear Senator Whitehouse,", topic: "Health" },
   ],
   endpoint: "/write",
 };

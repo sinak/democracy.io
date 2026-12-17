@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makePOTCMessage, parseFormElements, type OutgoingMessage } from '../src/potc-message.ts';
+import { HOUSE_MIN_SUBJECT, makePOTCMessage, officeSubject, parseFormElements, type OutgoingMessage } from '../src/potc-message.ts';
 
 function message(overrides: Partial<OutgoingMessage> = {}): OutgoingMessage {
   return {
@@ -97,6 +97,22 @@ describe('makePOTCMessage', () => {
     const out = makePOTCMessage(smuggled, null, 'democracy.io');
     expect(out.fields).not.toHaveProperty('$CAMPAIGN_UUID');
     expect(out.fields).not.toHaveProperty('$ORG_NAME');
+  });
+});
+
+describe('officeSubject', () => {
+  it('lengthens a House subject shorter than the House takes', () => {
+    expect(officeSubject('ICE', 'house')).toBe('Regarding ICE');
+    expect(officeSubject(' A ', 'house')).toBe('Regarding A');
+    expect(officeSubject('Taxes', 'house')).toBe('Regarding Taxes');
+    for (const s of ['A', 'ICE', 'Taxes', '🇺🇸']) expect([...officeSubject(s, 'house')].length).toBeGreaterThanOrEqual(HOUSE_MIN_SUBJECT);
+  });
+
+  it('leaves a subject the House already takes, and every Senate subject, as written', () => {
+    expect(officeSubject('Tariff', 'house')).toBe('Tariff');
+    expect(officeSubject('Fund school counselors', 'house')).toBe('Fund school counselors');
+    expect(officeSubject('ICE', 'senate')).toBe('ICE');
+    expect(officeSubject('', 'house')).toBe('');
   });
 });
 

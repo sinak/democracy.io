@@ -43,9 +43,9 @@ const base: SendRequest = {
   subject: "Fund school counselors",
   message: "Our schools need more counselors. Please support the bill.",
   recipients: [
-    { bioguideId: "S001150", recipientName: "Sen. Adam Schiff", greeting: "Dear Senator Schiff,", topic: "Education" },
-    { bioguideId: "K000397", recipientName: "Rep. Young Kim", greeting: "Dear Representative Kim," },
-    { bioguideId: "P000145", recipientName: "Sen. Alex Padilla", greeting: "Dear Senator Padilla," },
+    { bioguideId: "S001150", chamber: "senate" as const, recipientName: "Sen. Adam Schiff", greeting: "Dear Senator Schiff,", topic: "Education" },
+    { bioguideId: "K000397", chamber: "house" as const, recipientName: "Rep. Young Kim", greeting: "Dear Representative Kim," },
+    { bioguideId: "P000145", chamber: "senate" as const, recipientName: "Sen. Alex Padilla", greeting: "Dear Senator Padilla," },
   ],
   endpoint: "/write",
 };
@@ -166,6 +166,38 @@ describe("sendMessages", () => {
     );
     const row = await db.prepare("SELECT is_public, public_signature, moderation_status FROM message_submissions WHERE id = ?").bind(o.submissionId).first();
     expect(row).toEqual({ is_public: 1, public_signature: "Jo, California", moderation_status: "pending" });
+  });
+
+  it("lengthens a very short subject for the House, which rejects it, and keeps the person's own words", async () => {
+    const queued: QueuedDelivery[] = [];
+    const seen: Array<{ path: string; body: any }> = [];
+    const relay = { url: "http://relay.test", secret: SECRET };
+    // The House's answer to a short subject is a bare "error"; a fake that behaves the same way.
+    const house = (body: any) => ([...String(body.fields.$SUBJECT)].length < 6 ? json({ status: "error", message: "error" }) : json({ status: "success" }));
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      return fakeRelay({ S001150: () => json({ status: "success" }), K000397: () => house(body), P000145: () => new Response("", { status: 502 }) }, seen)(input, init);
+    }) as typeof fetch;
+    const out = await sendMessages(
+      { ...base, subject: " ICE ", recipients: [base.recipients[0], base.recipients[1], { ...base.recipients[2], chamber: "house" }] },
+      { db, relay, queue: { send: async (b) => void queued.push(b) }, defaultCampaignTag: "d", fetchImpl },
+    );
+    expect(out.map((o) => o.status)).toEqual(["success", "success", "queued"]);
+    const sent = (id: string) => seen.find((s) => s.body.bio_id === id)!.body.fields.$SUBJECT;
+    expect(sent("S001150")).toBe("ICE");
+    expect(sent("K000397")).toBe("Regarding ICE");
+    // A delivery that waits in the queue carries the lengthened subject too.
+    expect(queued[0].potc.fields.$SUBJECT).toBe("Regarding ICE");
+    const rows = await db
+      .prepare(`SELECT subject, subject_length FROM message_submissions WHERE id IN (${out.map(() => "?").join(",")})`)
+      .bind(...out.map((o) => o.submissionId))
+      .all();
+    expect(rows.results).toEqual([1, 2, 3].map(() => ({ subject: "ICE", subject_length: 3 })));
+
+    // Six characters is enough: sent as written.
+    seen.length = 0;
+    await sendMessages({ ...base, subject: "Tariff", recipients: [base.recipients[1]] }, { db, relay, defaultCampaignTag: "d", fetchImpl });
+    expect(sent("K000397")).toBe("Tariff");
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { data, Form, Link, useActionData, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.sends";
 import { Page } from "~/components/site";
@@ -9,6 +9,7 @@ import { isAdmin } from "~/lib/issues.server";
 import { parseRange, sendHealth } from "~/lib/send-health.server";
 import { heldSummary, retryOfficeNow } from "~/lib/held-letters.server";
 import { HOLD_DAYS } from "~/lib/constants";
+import { useTimeZone } from "~/lib/time-zone";
 import { heldDeps } from "~/lib/held-letters-env.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { recipientName } from "~/lib/flow.server";
@@ -132,19 +133,6 @@ function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
 const fmt = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
 const linkClass = "underline decoration-1 underline-offset-2";
-
-/** Server renders UTC; after hydration, times switch to the viewer's own zone. */
-function useTimeZone() {
-  const [tz, setTz] = useState("UTC");
-  useEffect(() => {
-    try {
-      setTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-    } catch {
-      /* keep UTC */
-    }
-  }, []);
-  return tz;
-}
 
 /** "Dec 11, 5:42 PM PST": the zone name is the one in force at that moment. */
 function formatTime(iso: string, timeZone: string) {

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { LegislatorIndex } from "@dio/core";
 import { freshDb } from "./helpers/d1";
+import { withForeignDefaults } from "./helpers/foreign-defaults";
 import { env } from "../app/lib/config.server";
 import { setLegislatorDataForTest } from "../app/lib/legislators.server";
 import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
@@ -87,6 +88,15 @@ async function send(slug: string, signedIn: boolean) {
   const data = await sentLoader({ request: new Request(receipt) } as never);
   return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
 }
+
+it("keeps US thousands separators in the initial write page character count", async () => {
+  const request = new Request(`https://democracy.io/write?a=${address}`);
+  const data = await writeLoader({ request } as never);
+  // A browser set to German would print 1.936 here if the count used the default locale.
+  const html = await withForeignDefaults(() => render(<Write {...({ loaderData: data } as ComponentProps<typeof Write>)} />));
+  const count = html.match(/id="msg-count"[^>]*>([^<]+)/)?.[1];
+  expect(count).toMatch(/^0 of 1,\d{3} characters\.$/);
+});
 
 it("previews the first office, sends both filled letters and emails the signed first letter", async () => {
   const request = new Request(`https://democracy.io/write?a=${address}&c=campaign-with-step`);

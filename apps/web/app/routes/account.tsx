@@ -9,6 +9,7 @@ import { isJoinable, type CampaignRow } from "~/lib/campaigns.server";
 import { deleteAccount, requireUser, sessionCookie, signOut } from "~/lib/auth.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
+import { formatDay, useTimeZone } from "~/lib/time-zone";
 
 export function meta() {
   return [{ title: "Your account · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -118,6 +119,7 @@ function Section({ id, title, children, intro }: { id: string; title: string; ch
 
 export default function Account({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
+  const tz = useTimeZone();
   const busy = nav.state === "submitting";
   const flash = (intent: string) =>
     actionData?.intent === intent ? (
@@ -145,7 +147,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
                 <li key={m.batch_id} className="flex flex-col gap-1 p-4">
                   <span className="font-semibold">{m.subject}</span>
                   <span className="text-sm text-muted">
-                    {new Date(m.at).toLocaleDateString("en-US", { dateStyle: "medium" })} · to {m.recipients}
+                    {formatDay(m.at, tz)} · to {m.recipients}
                     {m.is_public ? " · public letter" : ""}
                   </span>
                 </li>

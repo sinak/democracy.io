@@ -149,9 +149,9 @@ export function validateCampaign(
   if (c.title.length < 8) e.push("Give the campaign a title of at least 8 characters.");
   if (c.title.length > LIMITS.title) e.push(`Keep the title under ${LIMITS.title} characters.`);
   if (c.summary.length > LIMITS.summary) e.push(`Keep the one-line summary under ${LIMITS.summary} characters.`);
-  if (c.body.length > LIMITS.body) e.push(`Keep "Why this matters" under ${LIMITS.body.toLocaleString()} characters.`);
+  if (c.body.length > LIMITS.body) e.push(`Keep "Why this matters" under ${LIMITS.body.toLocaleString("en-US")} characters.`);
   if (c.subject.length > LIMITS.subject) e.push(`Keep the subject under ${LIMITS.subject} characters.`);
-  if (c.letter.length > LIMITS.letter) e.push(`Keep the letter under ${LIMITS.letter.toLocaleString()} characters.`);
+  if (c.letter.length > LIMITS.letter) e.push(`Keep the letter under ${LIMITS.letter.toLocaleString("en-US")} characters.`);
   if (c.organizationName.length > LIMITS.orgName) e.push("Organization name is too long.");
   if (c.organizationUrl.length > LIMITS.orgUrl) e.push("Organization website is too long.");
   else if (c.organizationUrl && !campaignUrl(c.organizationUrl)) e.push("Organization website must start with https://");

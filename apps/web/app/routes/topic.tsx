@@ -51,7 +51,7 @@ export function headers() {
 function describe(d: Route.ComponentProps["loaderData"]) {
   const { topic, stats } = d;
   return stats.month > 0
-    ? `${stats.month.toLocaleString()} people wrote to Congress about ${topic.name.toLowerCase()} in the last 30 days. Write to your own senators and representative in two minutes.`
+    ? `${stats.month.toLocaleString("en-US")} people wrote to Congress about ${topic.name.toLowerCase()} in the last 30 days. Write to your own senators and representative in two minutes.`
     : `Write to your senators and representative about ${topic.name.toLowerCase()} in two minutes. Free and nonpartisan.`;
 }
 
@@ -99,8 +99,8 @@ export default function Topic({ loaderData: d }: Route.ComponentProps) {
         <div className="mt-4 max-w-2xl text-lg text-body">
           {stats.month > 0 ? (
             <p>
-              <strong className="text-ink">{stats.month.toLocaleString()} people</strong> wrote to Congress about this in the
-              last 30 days{stats.week > 0 ? <>, {stats.week.toLocaleString()} of them this week</> : null}.
+              <strong className="text-ink">{stats.month.toLocaleString("en-US")} people</strong> wrote to Congress about this in the
+              last 30 days{stats.week > 0 ? <>, {stats.week.toLocaleString("en-US")} of them this week</> : null}.
             </p>
           ) : (
             <p>Fewer than {MIN_PUBLIC_COUNT} people wrote about this in the last 30 days. Yours could be one of the first.</p>

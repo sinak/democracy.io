@@ -22,7 +22,7 @@ export function CampaignCard({
       <div className="mt-4 flex flex-col gap-3 md:mt-5 md:gap-3.5 md:border-t md:border-line/80 md:pt-4">
         <p className="text-[14px] leading-snug text-muted tabular-nums md:min-h-[2.75em]">
           {c.organizer ? `Started by ${c.organizer} · ` : ""}
-          <span className="font-medium text-body">{c.count.toLocaleString()}</span>{" "}
+          <span className="font-medium text-body">{c.count.toLocaleString("en-US")}</span>{" "}
           {c.count === 1 ? "person has" : "people have"} written
         </p>
         <Link to={`/c/${c.slug}`} className={buttonOutline + " self-start md:w-full"}>

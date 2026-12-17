@@ -59,7 +59,7 @@ export default function Topics({ loaderData }: Route.ComponentProps) {
                     className="inline-flex items-center gap-2 rounded-full border border-line bg-sand px-4 py-2.5 text-[15px] font-medium text-ink no-underline hover:border-field"
                   >
                     {t.name}
-                    <span className="text-muted">{t.count.toLocaleString()}</span>
+                    <span className="text-muted">{t.count.toLocaleString("en-US")}</span>
                   </Link>
                 </li>
               ))}
@@ -105,13 +105,13 @@ export default function Topics({ loaderData }: Route.ComponentProps) {
             {directory.map((a) => (
               <li key={a.slug}>
                 <Link to={`/topics/${a.slug}`} className="text-[17px] font-medium">{a.name}</Link>
-                {a.people > 0 && <span className="ml-2 text-sm text-muted">{a.people.toLocaleString()}</span>}
+                {a.people > 0 && <span className="ml-2 text-sm text-muted">{a.people.toLocaleString("en-US")}</span>}
                 {a.issues.length > 0 && (
                   <ul className="mt-1.5 flex flex-col gap-1 border-l border-line pl-3 text-[15px]">
                     {a.issues.slice(0, 5).map((i) => (
                       <li key={i.slug}>
                         <Link to={`/topics/${i.slug}`} className="text-body">{i.name}</Link>
-                        {i.people > 0 && <span className="ml-2 text-sm text-muted">{i.people.toLocaleString()}</span>}
+                        {i.people > 0 && <span className="ml-2 text-sm text-muted">{i.people.toLocaleString("en-US")}</span>}
                       </li>
                     ))}
                     {a.issues.length > 5 && (

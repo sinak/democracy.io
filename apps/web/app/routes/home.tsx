@@ -189,7 +189,7 @@ export default function Home({ loaderData, actionData }: Route.ComponentProps) {
                   >
                     <span>{t.name}</span>
                     <span className="text-[13px] font-medium text-muted tabular-nums">
-                      {t.count.toLocaleString()}
+                      {t.count.toLocaleString("en-US")}
                     </span>
                   </Link>
                 </li>

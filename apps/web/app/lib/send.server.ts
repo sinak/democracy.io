@@ -91,7 +91,7 @@ export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sen
   if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
   // Placeholders alone ("[Your full name]") aren't a message.
   if (substantive(req.message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
-  if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString()} characters.`);
+  if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
   if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.
   else if (req.sender.firstName.trim().length > MAX_NAME || req.sender.lastName.trim().length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);

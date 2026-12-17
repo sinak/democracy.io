@@ -6,6 +6,7 @@ import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
 import { tagSpecificIssues } from "./issues.server";
 import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
 import { recordError } from "./feedback.server";
+import { surveyDigestLine, surveySummary } from "./site-survey.server";
 import { getLegislatorData } from "./legislators.server";
 import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
@@ -46,6 +47,7 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     env.DB.prepare("DELETE FROM pending_sends WHERE expires_at < ?").bind(now),
     // Feedback is kept for a year; error groups nobody filed fade after 90 days.
     env.DB.prepare("DELETE FROM feedback WHERE created_at < ?").bind(daysAgo(365)),
+    env.DB.prepare("DELETE FROM site_survey WHERE created_at < ?").bind(daysAgo(365)),
     env.DB.prepare("DELETE FROM error_groups WHERE last_seen < ? AND github_issue IS NULL").bind(daysAgo(90)),
     // The IP hash is only for rate limits and abuse; it doesn't need to outlive a month.
     env.DB.prepare("UPDATE feedback SET ip_hash = NULL WHERE created_at < ? AND ip_hash IS NOT NULL").bind(daysAgo(30)),
@@ -150,6 +152,7 @@ export async function sendWeeklyDigest(env: CronEnv) {
     ...d.notApproved.map((b) => `- ${b.created_at.slice(0, 10)} ${b.item_type} ${b.item_id} (${b.trigger}): ${b.reason ?? ""}`),
     "",
     ...(await feedbackDigest(env.DB, since).catch(() => [])),
+    await surveySummary(env.DB, { since }).then(surveyDigestLine, () => ""),
   ];
   await env.EMAIL.send({ to: env.ADMIN_EMAIL, from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"), subject: "Democracy.io weekly digest: moderation and feedback", text: lines.join("\n") });
 }

@@ -21,6 +21,7 @@ daily Form check (GitHub Action) ───────────────�
 | Browser errors (`window.onerror`, unhandled rejections, error boundaries) | `error_groups`, grouped by fingerprint, and Sentry | `app/lib/report-error.ts`, `app/routes/api.errors.ts`, `app/lib/diag-client.ts` |
 | Server errors (loaders, actions, rendering), queue and cron failures | `error_groups` and Sentry | `app/entry.server.tsx`, `workers/app.ts`, `app/lib/sentry.server.ts` |
 | Offices whose real deliveries keep failing | `form_health` | `app/lib/triage.server.ts` (`checkFormHealth`) |
+| Answers to the sent page's "did you use the old site, which do you prefer?" question (asked once per browser, never filed as issues; read them on `/admin/feedback`) | `site_survey` | `app/components/site-survey.tsx`, `app/lib/site-survey.server.ts` |
 | Office forms that no longer match their YAML | issues directly | `apps/form-check`, `.github/workflows/form-check.yml` |
 
 ### The Feedback button

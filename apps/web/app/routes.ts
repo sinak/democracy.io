@@ -43,6 +43,7 @@ export default [
   // Feedback and error tracking
   route("feedback", "routes/feedback.tsx"),
   route("api/feedback", "routes/api.feedback.ts"),
+  route("api/site-survey", "routes/api.site-survey.ts"),
   route("api/errors", "routes/api.errors.ts"),
   route("api/diag", "routes/api.diag.ts"),
   route("api/csp-report", "routes/api.csp-report.ts"),

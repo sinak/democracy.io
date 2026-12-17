@@ -15,6 +15,7 @@ import { cancelHeld, heldStatusSql } from "~/lib/held-letters.server";
 import { HOLD_DAYS } from "~/lib/constants";
 import { ShareButtons } from "~/components/share";
 import { NoteFromSina } from "~/components/from-sina";
+import { SiteSurvey } from "~/components/site-survey";
 import { campaignUrl } from "~/lib/campaign-link";
 import { getCampaignBySlug } from "~/lib/campaigns.server";
 import { EmbedFrame, useEmbedSent, NewTab, outside, useEmbed } from "~/components/embed";
@@ -358,6 +359,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
             </p>
           </div>
         )}
+
+        {/* Asked once per browser, and not inside another site's page, where "the old site" means nothing. */}
+        {allDone && onItsWay > 0 && !embed && <SiteSurvey />}
 
         {allDone && onItsWay > 0 && (
           <section className="flex flex-col gap-3 rounded-xl bg-sand p-6" aria-labelledby="share-h">

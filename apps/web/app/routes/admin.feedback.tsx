@@ -9,6 +9,7 @@ import { requireUser } from "~/lib/auth.server";
 import { isAdmin } from "~/lib/issues.server";
 import { sentryBrowserConfig, SENTRY_ISSUES_URL } from "~/lib/sentry.server";
 import { captureInSentry } from "~/lib/diag-client";
+import { surveySummary } from "~/lib/site-survey.server";
 
 export function meta() {
   return [{ title: "Feedback and errors · Democracy.io admin" }, { name: "robots", content: "noindex" }];
@@ -57,13 +58,14 @@ interface FormRow {
 
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdmin(request);
-  const [feedback, errors, forms] = await Promise.all([
+  const [feedback, errors, forms, survey] = await Promise.all([
     env.DB.prepare("SELECT id, created_at, kind, message, page, reply_email, browser, status, category, github_issue, context, summary, notify_when_fixed, notified_at FROM feedback WHERE status NOT IN ('spam', 'archived') ORDER BY (reply_email IS NOT NULL AND status != 'filed') DESC, created_at DESC LIMIT 200").all<FeedbackRow>(),
     env.DB.prepare("SELECT fingerprint, source, name, message, route, count, last_seen, status, github_issue FROM error_groups WHERE status != 'ignored' ORDER BY last_seen DESC LIMIT 100").all<ErrorRow>(),
     env.DB.prepare("SELECT bioguide_id, failures, attempts, github_issue, updated_at FROM form_health WHERE status = 'failing' ORDER BY failures DESC").all<FormRow>(),
+    surveySummary(env.DB),
   ]);
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  return { feedback: feedback.results, errors: errors.results, forms: forms.results, repo, sentry: sentryBrowserConfig(env) ? SENTRY_ISSUES_URL : null };
+  return { feedback: feedback.results, errors: errors.results, forms: forms.results, survey, repo, sentry: sentryBrowserConfig(env) ? SENTRY_ISSUES_URL : null };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -92,6 +94,7 @@ function IssueLink({ repo, n }: { repo: string | null; n: number | null }) {
   return repo ? <a href={`https://github.com/${repo}/issues/${n}`}>#{n}</a> : <span>#{n}</span>;
 }
 
+const SURVEY_LABEL = { new: "Prefers the new site", old: "Prefers the old site", same: "About the same" } as const;
 const STATUS_LABEL: Record<string, string> = { new: "Waiting for triage", filed: "Filed", not_filed: "Not filed", spam: "Spam", archived: "Archived" };
 
 function failedOffices(context: string | null): string[] {
@@ -104,7 +107,7 @@ function failedOffices(context: string | null): string[] {
 }
 
 export default function AdminFeedback({ loaderData, actionData }: Route.ComponentProps) {
-  const { feedback, errors, forms, repo, sentry } = loaderData;
+  const { feedback, errors, forms, survey, repo, sentry } = loaderData;
   const nav = useNavigation();
   const sentryTest = Boolean(actionData && "sentryTest" in actionData && actionData.sentryTest);
   useEffect(() => {
@@ -147,6 +150,51 @@ export default function AdminFeedback({ loaderData, actionData }: Route.Componen
                 </li>
               ))}
             </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="survey-h">
+          <h2 id="survey-h" className="font-display text-2xl font-semibold">Old site or new site</h2>
+          <p className="mt-2 max-w-2xl text-body">
+            Answers to the question on the sent page. They carry no name, email or message, so there is nobody to reply to.
+          </p>
+          {survey.total === 0 ? (
+            <p className="mt-3 text-body">No answers yet.</p>
+          ) : (
+            <>
+              <dl className="mt-4 grid max-w-2xl grid-cols-2 gap-x-6 gap-y-3 tabular-nums sm:grid-cols-4">
+                {(
+                  [
+                    ["Prefer the new site", survey.prefers.new],
+                    ["Prefer the old site", survey.prefers.old],
+                    ["About the same", survey.prefers.same],
+                    ["First-time visitors", survey.firstTime],
+                  ] as const
+                ).map(([label, n]) => (
+                  <div key={label}>
+                    <dt className="text-sm text-muted">{label}</dt>
+                    <dd className="font-display text-2xl font-semibold">{n.toLocaleString("en-US")}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3 text-sm text-muted">
+                {survey.total.toLocaleString("en-US")} {survey.total === 1 ? "answer" : "answers"} in all, {survey.usedOld.toLocaleString("en-US")} from people who used the old site
+                {survey.noPreference > 0 ? ` (${survey.noPreference.toLocaleString("en-US")} of them stopped before saying which they prefer)` : ""}.
+              </p>
+              {survey.comments.length > 0 && (
+                <ul className="mt-4 flex flex-col gap-3">
+                  {survey.comments.map((c) => (
+                    <li key={c.id} className="rounded-[14px] border border-line p-4">
+                      <p className="text-sm text-muted">
+                        <strong className="text-ink">{c.usedOld ? (c.prefers ? SURVEY_LABEL[c.prefers] : "Used the old site") : "First time"}</strong> · {c.at.slice(0, 16).replace("T", " ")}
+                        {c.browser ? ` · ${c.browser}` : ""}
+                      </p>
+                      <p className="mt-2 whitespace-pre-wrap text-body">{c.comment}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </section>
 

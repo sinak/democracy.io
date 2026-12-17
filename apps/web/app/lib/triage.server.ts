@@ -3,7 +3,7 @@
 // them up (docs/feedback-loop.md). Nothing personal reaches GitHub: feedback is
 // scrubbed before the AI sees it, rewritten by AI without personal details,
 // and scrubbed again; reply emails never leave D1.
-import { noFormOffice } from "@dio/core";
+import { NO_FORM_OFFICES, noFormOffice } from "@dio/core";
 import { chatJson, LlmUnavailableError, nullable, obj, str, type LlmConfig } from "./openrouter.server";
 
 const TRIAGE_SCHEMA = {
@@ -324,6 +324,11 @@ export interface OfficeStats {
   errors: string | null;
 }
 
+/**
+ * Deliveries per office over the last FORM_RULES.days. For an office last marked
+ * 'ok' in form_health (it recovered, or it was on the no-contact-form list), only
+ * deliveries after that moment count: what failed before can't flag it again.
+ */
 export async function officeDeliveryStats(db: D1Database, now = Date.now()): Promise<OfficeStats[]> {
   const since = new Date(now - FORM_RULES.days * 86400_000).toISOString();
   const notForm = NOT_FORM_ERRORS.map(() => "delivery_error LIKE ?").join(" OR ");
@@ -331,13 +336,14 @@ export async function officeDeliveryStats(db: D1Database, now = Date.now()): Pro
   return (
     await db
       .prepare(
-        `SELECT bioguide_id,
+        `SELECT m.bioguide_id AS bioguide_id,
            sum(CASE WHEN delivery_status = 'success' OR ${formError} THEN 1 ELSE 0 END) AS attempts,
            sum(CASE WHEN ${formError} THEN 1 ELSE 0 END) AS failures,
            group_concat(DISTINCT CASE WHEN ${formError} THEN substr(delivery_error, 1, 300) END) AS errors
-         FROM message_submissions
-         WHERE submitted_at >= ?
-         GROUP BY bioguide_id`,
+         FROM message_submissions m
+         LEFT JOIN form_health ok ON ok.bioguide_id = m.bioguide_id AND ok.status = 'ok'
+         WHERE m.submitted_at >= ? AND (ok.updated_at IS NULL OR m.submitted_at > ok.updated_at)
+         GROUP BY m.bioguide_id`,
       )
       .bind(...NOT_FORM_ERRORS, ...NOT_FORM_ERRORS, ...NOT_FORM_ERRORS, since)
       .all<OfficeStats>()
@@ -368,9 +374,24 @@ export async function checkFormHealth(
   gh: TriageTarget,
   { now = Date.now(), nameFor = (id: string) => id }: { now?: number; nameFor?: (bioguideId: string) => string } = {},
 ) {
-  // Offices on the no-contact-form list fail on purpose (or not at all): they're not broken forms.
-  const stats = (await officeDeliveryStats(db, now)).filter((s) => !noFormOffice(s.bioguide_id));
   const ts = new Date(now).toISOString();
+  // Offices on the no-contact-form list fail on purpose (or not at all): they're not broken forms.
+  // Each run notes that they're listed. Once one comes off the list, only deliveries after its
+  // last listed hour count, so the failures that put it on the list don't open a "Broken form"
+  // issue the moment it's back (Booker, triage #90).
+  if (NO_FORM_OFFICES.length) {
+    await db.batch(
+      NO_FORM_OFFICES.map((o) =>
+        db
+          .prepare(
+            `INSERT INTO form_health (bioguide_id, status, failures, attempts, updated_at) VALUES (?, 'ok', 0, 0, ?)
+             ON CONFLICT (bioguide_id) DO UPDATE SET status = 'ok', updated_at = excluded.updated_at`,
+          )
+          .bind(o.bioguide, ts),
+      ),
+    );
+  }
+  const stats = (await officeDeliveryStats(db, now)).filter((s) => !noFormOffice(s.bioguide_id));
   const totalAttempts = stats.reduce((n, s) => n + s.attempts, 0);
   const totalFailures = stats.reduce((n, s) => n + s.failures, 0);
   const failingOffices = stats.filter(failing);
@@ -433,11 +454,6 @@ export async function checkFormHealth(
   const stillFailing = new Set(flagged);
   for (const [id, prev] of known) {
     if (prev.status !== "failing" || stillFailing.has(id)) continue;
-    if (noFormOffice(id)) {
-      // Listed since it was flagged: drop it from the failing list (the AI fixer closes its issue).
-      await db.prepare("UPDATE form_health SET status = 'ok', updated_at = ? WHERE bioguide_id = ?").bind(ts, id).run();
-      continue;
-    }
     // During an outage nothing can be judged; offices stay as they were.
     if (outage) continue;
     const s = stats.find((x) => x.bioguide_id === id);

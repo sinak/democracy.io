@@ -11,6 +11,7 @@ import {
 } from "../app/lib/feedback.server";
 import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "../app/lib/triage.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
+import { NO_FORM_OFFICES } from "@dio/core";
 
 let db: D1Database;
 let dispose: () => Promise<void>;
@@ -360,6 +361,60 @@ describe("checkFormHealth", () => {
     const r = await checkFormHealth(db, gh.cfg);
     expect(r.recovered).toEqual(["S001150"]);
     expect(gh.issues[0].comments.at(-1)).toContain("delivered again");
+  });
+});
+
+describe("checkFormHealth and the no-contact-form list", () => {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  const formError = { delivery_status: "error", delivery_error: "An error has occurred while filling out the remote form." };
+  beforeEach(async () => {
+    await db.prepare("DELETE FROM message_submissions").run();
+    await db.prepare("DELETE FROM form_health").run();
+  });
+
+  it("notes every listed office as fine, each run", async () => {
+    const listed = NO_FORM_OFFICES[0].bioguide;
+    await db.prepare("INSERT INTO form_health (bioguide_id, status, failures, attempts, github_issue, updated_at) VALUES (?, 'failing', 5, 5, 47, ?)").bind(listed, ago(48)).run();
+    for (let i = 0; i < 5; i++) await insertSubmission(db, { bioguide_id: listed, ...formError, submitted_at: ago(50) });
+    const gh = fakeGitHub();
+    const now = Date.now();
+    expect(await checkFormHealth(db, gh.cfg, { now })).toEqual({ flagged: [], recovered: [], outage: false });
+    const rows = (await db.prepare("SELECT bioguide_id, status, github_issue, updated_at FROM form_health ORDER BY bioguide_id").all<{ bioguide_id: string; status: string; github_issue: number | null; updated_at: string }>()).results;
+    expect(rows.map((r) => r.bioguide_id)).toEqual(NO_FORM_OFFICES.map((o) => o.bioguide).sort());
+    expect(rows.every((r) => r.status === "ok" && r.updated_at === new Date(now).toISOString())).toBe(true);
+    // The issue it was flagged under is kept, for the fixer to close.
+    expect(rows.find((r) => r.bioguide_id === listed)?.github_issue).toBe(47);
+    expect(gh.issues).toHaveLength(0);
+  });
+
+  it("doesn't flag an office for what failed before it came off the list (triage #90)", async () => {
+    // Booker: five failures, then two days on the list, then removed. Last noted as listed an hour ago.
+    for (const hours of [110, 109, 100, 80, 79]) await insertSubmission(db, { bioguide_id: "B001288", ...formError, submitted_at: ago(hours) });
+    await db.prepare("INSERT INTO form_health (bioguide_id, status, failures, attempts, updated_at) VALUES ('B001288', 'ok', 0, 0, ?)").bind(ago(1)).run();
+    const gh = fakeGitHub();
+    expect((await checkFormHealth(db, gh.cfg)).flagged).toEqual([]);
+    expect(gh.issues).toHaveLength(0);
+    // A success after that changes nothing.
+    await insertSubmission(db, { bioguide_id: "B001288", delivery_status: "success", submitted_at: ago(0.5) });
+    expect((await checkFormHealth(db, gh.cfg)).flagged).toEqual([]);
+    // New failures after it came off the list still count.
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "B001288", ...formError, submitted_at: ago(0.25) });
+    expect((await checkFormHealth(db, gh.cfg)).flagged).toEqual(["B001288"]);
+    expect(gh.issues[0].body).toContain("3 of 4 messages failed");
+  });
+
+  it("counts only what happened since an office recovered", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "S001150", ...formError, submitted_at: ago(30) });
+    const flaggedAt = Date.now() - 29 * 3600_000;
+    expect((await checkFormHealth(db, gh.cfg, { now: flaggedAt })).flagged).toEqual(["S001150"]);
+    // The fix lands and four messages get through: under half now fail, so it has recovered.
+    for (let i = 0; i < 4; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "success", submitted_at: ago(20) });
+    const recoveredAt = Date.now() - 19 * 3600_000;
+    expect((await checkFormHealth(db, gh.cfg, { now: recoveredAt })).recovered).toEqual(["S001150"]);
+    // One stray failure later: with the three old ones it would be 4 of 8, but those were before the fix.
+    await insertSubmission(db, { bioguide_id: "S001150", ...formError, submitted_at: ago(2) });
+    expect((await checkFormHealth(db, gh.cfg)).flagged).toEqual([]);
   });
 });
 

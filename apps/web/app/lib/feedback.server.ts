@@ -170,7 +170,7 @@ export function validateFeedback(i: FeedbackInput): string[] {
   const errors: string[] = [];
   if (!FEEDBACK_KINDS.includes(i.kind as FeedbackKind)) errors.push("Choose what kind of feedback this is.");
   if (i.message.trim().length < 5) errors.push("Tell us a little more: what happened, or what you'd like to see.");
-  if (i.message.length > MAX_FEEDBACK) errors.push(`Keep it under ${MAX_FEEDBACK.toLocaleString()} characters.`);
+  if (i.message.length > MAX_FEEDBACK) errors.push(`Keep it under ${MAX_FEEDBACK.toLocaleString("en-US")} characters.`);
   if (i.replyEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(i.replyEmail) || i.replyEmail.length > 254)) {
     errors.push("That email address doesn't look right. Leave it blank if you don't need a reply.");
   }

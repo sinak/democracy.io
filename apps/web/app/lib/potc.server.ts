@@ -304,7 +304,7 @@ export function officeErrors(
       continue;
     }
     const filled = fillFields(message, o.fields).trim();
-    if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString()} characters after fields are filled in.`);
+    if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
     const limit = Math.min(MAX_SUBJECT, subjectLimit || MAX_SUBJECT);
     if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
@@ -313,7 +313,7 @@ export function officeErrors(
       // What the office gets is longer than what they wrote: the greeting and signature count too.
       const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
-      if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString()} characters; this message has ${filled.length.toLocaleString()}.`);
+      if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
     }
     const prefixes = officePrefixes(form);
     if (checkPrefix && prefixes && (!sender.namePrefix || !prefixes.includes(sender.namePrefix))) {

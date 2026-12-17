@@ -10,6 +10,7 @@ import { ShareButtons } from "~/components/share";
 import { CampaignEmbed } from "~/components/campaign-embed";
 import { launchTrendingNote, organizerEmbedPlacement } from "~/lib/campaign-embed";
 import { useEffect } from "react";
+import { formatDay, useTimeZone } from "~/lib/time-zone";
 import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
@@ -158,6 +159,7 @@ export async function action({ params, request }: Route.ActionArgs) {
 
 export default function CampaignPage({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
+  const tz = useTimeZone();
   const joinValues = actionData?.intent === "join" && "values" in actionData ? actionData.values : undefined;
   const joining = nav.state !== "idle" && nav.formData?.get("intent") === "join";
   const pct = d.c.goal ? Math.min(100, Math.round((d.count.people / d.c.goal) * 100)) : null;
@@ -193,11 +195,11 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
             {d.organizer && (
               <span>
                 Started by {d.organizer.href ? <a href={d.organizer.href}>{d.organizer.name}</a> : d.organizer.name}
-                {d.c.firstPublished && ` on ${new Date(d.c.firstPublished).toLocaleDateString("en-US", { dateStyle: "medium" })}`}
+                {d.c.firstPublished && ` on ${formatDay(d.c.firstPublished, tz)}`}
               </span>
             )}
             <span>
-              <strong className="text-ink">{d.count.people.toLocaleString()}</strong> {d.count.people === 1 ? "person has" : "people have"} written
+              <strong className="text-ink">{d.count.people.toLocaleString("en-US")}</strong> {d.count.people === 1 ? "person has" : "people have"} written
             </span>
             <span>{to}</span>
             {d.c.ends && d.joinable && <span>Closes {d.c.ends.text}</span>}
@@ -209,7 +211,7 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
               <div className="h-2 rounded-full bg-sand-2" role="progressbar" aria-valuenow={d.count.people} aria-valuemin={0} aria-valuemax={d.c.goal!} aria-label="Progress toward goal">
                 <div className="h-2 rounded-full bg-[linear-gradient(90deg,#f85628,#F93469)]" style={{ width: `${Math.max(pct, 1)}%` }} />
               </div>
-              <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString()} of a goal of {d.c.goal!.toLocaleString()} people</p>
+              <p className="mt-2 text-sm text-muted">{d.count.people.toLocaleString("en-US")} of a goal of {d.c.goal!.toLocaleString("en-US")} people</p>
             </div>
           )}
           {showLaunch && (

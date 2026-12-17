@@ -23,6 +23,7 @@ import {
 } from "~/lib/campaigns.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { DEFAULT_END_TZ, formatEnd, hasEnded, utcToZonedInput } from "~/lib/campaign-end";
+import { formatDay, useTimeZone } from "~/lib/time-zone";
 
 export function meta() {
   return [{ title: "Edit campaign · Democracy.io" }, { name: "robots", content: "noindex" }];
@@ -95,6 +96,7 @@ export async function action({ params, request }: Route.ActionArgs) {
 
 export default function EditCampaign({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
+  const tz = useTimeZone();
   return (
     <Page>
       <main className="mx-auto max-w-[1180px] px-6 pt-9 pb-18">
@@ -148,7 +150,7 @@ export default function EditCampaign({ loaderData: d, actionData }: Route.Compon
               {d.history.map((h) => (
                 <li key={h.number} className="flex flex-wrap justify-between gap-2 p-3 text-[15px]">
                   <span>Version {h.number}: {h.subject}</span>
-                  <span className="text-muted">{new Date(h.created).toLocaleDateString("en-US", { dateStyle: "medium" })}</span>
+                  <span className="text-muted">{formatDay(h.created, tz)}</span>
                 </li>
               ))}
             </ul>

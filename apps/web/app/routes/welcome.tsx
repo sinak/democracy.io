@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { data, Form, redirect } from "react-router";
 import { HANDLE_INPUT } from "~/lib/constants";
 import type { Route } from "./+types/welcome";
-import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/components/site";
+import { ErrorList, Page, SiteHeader, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { env } from "~/lib/config.server";
 import { requireUser, safeRedirect } from "~/lib/auth.server";
+import { pendingGuestSave } from "~/lib/receipts.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
 
 export function meta() {
@@ -18,7 +19,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const next = safeRedirect(new URL(request.url).searchParams.get("next"));
   // Already answered (a second tab, the back button, or a sign-in that started here): go on.
   if (profile?.visibility) throw redirect(next);
-  return { next, handle: profile?.handle ?? null };
+  return { next, handle: profile?.handle ?? null, saving: await pendingGuestSave(request, next, "welcome") };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -61,11 +62,12 @@ export default function Welcome({ loaderData, actionData }: Route.ComponentProps
     if (checked) setChoice(checked.value);
   }, []);
   return (
-    <Page>
+    <Page header={loaderData.saving ? <SiteHeader minimal /> : undefined}>
       <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-6 pt-14 pb-20">
         <div>
           <h1 className="font-display text-4xl font-bold">You're signed in. One question.</h1>
           <p className="mt-3 text-lg text-body">Who can see your Democracy.io profile? You can change this any time in your account.</p>
+          {loaderData.saving && <p className="mt-3 text-[15px] text-body">Choose an option to finish adding the message you just sent to your account.</p>}
         </div>
         <Form ref={form} method="post" className="flex flex-col gap-4">
           <input type="hidden" name="next" value={loaderData.next} />

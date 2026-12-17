@@ -4,7 +4,7 @@ import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass }
 import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex } from "~/lib/crypto.server";
-import { newReceipt, rememberGuestSend } from "~/lib/receipts.server";
+import { guestSendHeaders, newReceipt } from "~/lib/receipts.server";
 import { fillFields, officeFields } from "~/lib/office-fields";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { readEmbed } from "~/lib/embed";
@@ -160,7 +160,7 @@ export async function action({ request }: Route.ActionArgs) {
   const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner));
   // A signed-in visitor with a different email is neither the owner nor a guest.
   const guest = !user && !readEmbed(new URL(request.url).searchParams);
-  const headers = guest ? { "Set-Cookie": await rememberGuestSend(request, outcomes) } : undefined;
+  const headers = guest ? await guestSendHeaders(request, outcomes) : undefined;
   throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
 }
 

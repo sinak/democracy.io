@@ -6,7 +6,7 @@ import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
-import { readReceipt, saveLettersHref, signReceipt, type Outcome } from "~/lib/receipts.server";
+import { readReceipt, saveLettersHref, saveLettersRef, signReceipt, type Outcome } from "~/lib/receipts.server";
 import { clientIp } from "~/lib/flow.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { hashIp } from "~/lib/crypto.server";
@@ -72,11 +72,14 @@ export async function loader({ request }: Route.LoaderArgs) {
   const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
     ? campaignUrl(campaign.next_step_url, true) : null;
   const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
-  const signedIn = result.signedIn || (!embed && Boolean(await getUser(env.DB, request)));
+  const user = !result.signedIn && !embed ? await getUser(env.DB, request) : null;
+  const signedIn = result.signedIn || Boolean(user);
   const { allDone, onItsWay } = deliverySummary(outcomes);
-  const saveHref = !embed && !result.signedIn && allDone && onItsWay > 0 && (!signedIn || hasUnowned)
-    ? await saveLettersHref(request, outcomes, signedIn) : null;
-  return { nextStep, saveHref, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
+  const canSave = !embed && !result.signedIn && allDone && onItsWay > 0;
+  const saveHref = canSave && !user ? await saveLettersHref(request, outcomes) : null;
+  const ref = canSave && user && hasUnowned ? await saveLettersRef(request, outcomes) : null;
+  const saveAccount = user && ref ? { email: user.email, ref } : null;
+  return { nextStep, saveHref, saveAccount, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
 /**
@@ -354,20 +357,25 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </div>
         )}
 
-        {loaderData.saveHref && !embed && (
+        {(loaderData.saveHref || loaderData.saveAccount) && !embed && (
           <section aria-labelledby="save-h" className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 id="save-h" className="font-display text-xl font-semibold">
               {result.signedIn ? "Add this message to your account" : "Save this message to your account"}
             </h2>
-            {!result.signedIn && (
+            {loaderData.saveAccount ? (
+              <Form method="post" action="/account" className="flex flex-col gap-2">
+                <input type="hidden" name="intent" value="save-guest" />
+                <input type="hidden" name="ref" value={loaderData.saveAccount.ref} />
+                <p className="text-[15px] text-body">You sent this before signing in. Add it to the history for {loaderData.saveAccount.email}.</p>
+                <button className={buttonOutline + " self-start"}>Add this message</button>
+              </Form>
+            ) : (
               <>
                 <p className="text-[15px] text-body">Sign in or create a free account and we'll add this message to your history. No password: we email you a link.</p>
                 <p className="text-sm text-muted">This works in this browser for 6 hours after sending.</p>
+                {loaderData.saveHref && <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>Sign in or create an account</Link>}
               </>
             )}
-            <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>
-              {result.signedIn ? "Add this message" : "Sign in or create an account"}
-            </Link>
           </section>
         )}
 
@@ -385,9 +393,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
         {!result.signedIn && allDone && !embed && !loaderData.saveHref && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 className="font-display text-xl font-semibold">Save time next time</h2>
-            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
+            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of messages you send while signed in. No password: we email you a sign-in link.</p>
             <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
-            <p className="text-sm text-muted">Already have an account? <Link className="inline-flex min-h-[44px] items-center underline" to="/sign-in?next=/account">Sign in</Link></p>
+            <p className="text-sm text-muted">Already have an account? <Link className="-my-2 inline-flex min-h-[44px] items-center underline" to="/sign-in?next=/account">Sign in</Link></p>
           </section>
         )}
         {allDone && <div className="flex flex-wrap gap-3">

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createCookie, createMemoryRouter, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { LegislatorIndex } from "@dio/core";
 import { freshDb } from "./helpers/d1";
 import { withForeignDefaults } from "./helpers/foreign-defaults";
@@ -15,6 +15,7 @@ import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
 import { action as confirm } from "../app/routes/confirm";
+import { guestSentCookie as guest } from "../app/lib/receipts.server";
 import { createPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
@@ -25,6 +26,7 @@ const email = [crypto.randomUUID(), "example.test"].join("@");
 const subject = "Action for [STATE] from [MEMBER]";
 const letter = "Please support schools across [STATE] in the [CHAMBER], [MEMBER].";
 const delivered = new Map<string, string>();
+let deliveryStatus = "success";
 let cookie: string;
 let address: string;
 beforeAll(async () => {
@@ -54,11 +56,12 @@ beforeAll(async () => {
     if (!String(url).endsWith("/fill-out-form")) throw new Error("Unexpected service");
     const { bio_id, fields } = JSON.parse(String(init.body));
     delivered.set(bio_id, fields.$MESSAGE);
-    return Response.json({ status: "success" });
+    return Response.json({ status: deliveryStatus });
   });
 });
 beforeEach(() => {
   outbox.messages = [];
+  deliveryStatus = "success";
   delivered.clear();
 });
 afterAll(() => {
@@ -88,10 +91,11 @@ async function send(slug: string, signedIn: boolean, embed = false) {
   expect(payload).not.toHaveProperty("email");
   expect(payload).not.toHaveProperty("subject");
   const setCookie = response.headers.get("Set-Cookie");
-  if (signedIn || embed) expect(setCookie).toBeNull();
+  if (signedIn || embed || deliveryStatus === "error") expect(setCookie).toBeNull();
   else {
-    expect(setCookie).toMatch(/^dio_guest_sent=/);
-    for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=21600"]) expect(setCookie).toContain(attr);
+    expect(setCookie).toMatch(/^__Host-dio_guest_sent=/);
+    expect(setCookie).not.toMatch(/;\s*domain=/i);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=25200"]) expect(setCookie.split("; ")).toContain(attr);
   }
   const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: setCookie?.split(";")[0] ?? "" } }) } as never);
   return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
@@ -170,8 +174,34 @@ it("does not set a guest cookie for embedded sends", async () => {
   expect(html).not.toContain("Save this message to your account");
 });
 
+it("leaves the guest cookie alone when every office fails on write", async () => {
+  deliveryStatus = "error";
+  const html = await send("", false);
+  expect(html).toContain("Save time next time");
+});
+
+async function confirmGuest(browser: string) {
+  const { token } = await createPendingSend(env.DB, {
+    address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
+    bioguideIds: ["Z000001"], subject, message: letter, campaignSlug: null, client: null,
+    sender: { firstName: "A", lastName: "B", email: [crypto.randomUUID(), "example.test"].join("@") },
+  });
+  const request = new Request("https://democracy.io/confirm", {
+    method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: "Z000001" }),
+    headers: { cookie: browser },
+  });
+  const response = await confirm({ request } as never).catch((e) => e);
+  expect(response.status).toBe(302);
+  return { response, request };
+}
+
+it("leaves the guest cookie alone when every office fails on confirmation", async () => {
+  deliveryStatus = "error";
+  const { response } = await confirmGuest("");
+  expect(response.headers.get("Set-Cookie")).toBeNull();
+});
+
 it("evicts the oldest whole send on confirmation, but never offers it to a different signed-in account", async () => {
-  const guest = createCookie("dio_guest_sent");
   const sends = Array.from({ length: 10 }, () => ({
     ref: crypto.randomUUID().replaceAll("-", ""),
     ids: Array.from({ length: 3 }, () => crypto.randomUUID()),
@@ -179,17 +209,7 @@ it("evicts the oldest whole send on confirmation, but never offers it to a diffe
   }));
   const prior = await guest.serialize(await signValue(env.SESSION_SECRET!, { kind: "guest-sent", sends }));
   for (const signedIn of [false, true]) {
-    const { token } = await createPendingSend(env.DB, {
-      address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
-      bioguideIds: ["Z000001"], subject, message: letter, campaignSlug: null, client: null,
-      sender: { firstName: "A", lastName: "B", email: [crypto.randomUUID(), "example.test"].join("@") },
-    });
-    const request = new Request("https://democracy.io/confirm", {
-      method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: "Z000001" }),
-      headers: { cookie: signedIn ? cookie : prior.split(";")[0] },
-    });
-    const response = await confirm({ request } as never).catch((e) => e);
-    expect(response.status).toBe(302);
+    const { response, request } = await confirmGuest(signedIn ? cookie : prior.split(";")[0]);
     const receipt = new URL(response.headers.get("Location"), request.url);
     const data = await sentLoader({ request: new Request(receipt) } as never);
     const id = data.result.outcomes[0].id;
@@ -204,7 +224,8 @@ it("evicts the oldest whole send on confirmation, but never offers it to a diffe
         kind: "guest-sent",
         sends: [...sends.slice(1), { ref: expect.stringMatching(/^[a-f0-9]{32}$/), ids: [id], exp: expect.any(Number) }],
       });
-      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 21_601_000)).toBeNull();
+      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 23_400_000)).not.toBeNull();
+      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 25_201_000)).toBeNull();
     }
   }
 });

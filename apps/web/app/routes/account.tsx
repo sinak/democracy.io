@@ -17,23 +17,27 @@ export function meta() {
   return [{ title: "Your account · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
+async function saveGuest(request: Request, userId: string, ref: string): Promise<never> {
+  const { saved, cookie } = await claimGuestLetters(env.DB, request, userId, ref);
+  if (saved === null) throw redirect("/account");
+  throw redirect(saved ? "/account?saved=1" : "/account?saved=0", {
+    headers: cookie ? { "Set-Cookie": cookie } : undefined,
+  });
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
-  const user = await requireUser(env.DB, request);
   const url = new URL(request.url);
+  const ref = url.searchParams.get("save");
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (ref !== null && (site === "cross-site" || site === "same-site")) throw redirect("/account?saved=0");
+
+  const user = await requireUser(env.DB, request);
   const profile = await env.DB.prepare("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters, moderation_status FROM profiles WHERE user_id = ?")
     .bind(user.id)
     .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>();
   if (!profile?.visibility) throw redirect("/welcome?next=" + encodeURIComponent(pagePath(url.pathname + url.search)));
 
-  const ref = url.searchParams.get("save");
-  if (ref !== null) {
-    // GET is intentional. Even a cross-site navigation can only claim a send from
-    // this browser's signed cookie. The URL alone gives no authority to attach letters.
-    const { saved, cookie } = await claimGuestLetters(env.DB, request, user.id, ref);
-    throw redirect(saved ? "/account?saved=1" : "/account?saved=0", {
-      headers: cookie ? { "Set-Cookie": cookie } : undefined,
-    });
-  }
+  if (ref !== null) return saveGuest(request, user.id, ref);
 
   const [saved, facts, messages, campaigns] = await Promise.all([
     env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
@@ -66,6 +70,7 @@ export async function action({ request }: Route.ActionArgs) {
   const intent = String(form.get("intent"));
   const s = (k: string) => String(form.get(k) ?? "").trim();
 
+  if (intent === "save-guest") return saveGuest(request, user.id, s("ref"));
   if (intent === "signout") {
     return endSession("/", await signOut(env.DB, request));
   }
@@ -166,10 +171,10 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
         </div>
 
         <Section id="msgs-h" title="Messages you've sent">
-          {d.saveNotice === "1" && d.messages.length > 0 && <p role="status" className="font-medium text-success">We added the message you just sent to your account.</p>}
+          {d.saveNotice === "1" && d.messages.length > 0 && <p role="status" className="rounded-[6px] border border-line bg-success-tint p-3.5 text-[15px] font-medium text-success">We added the message you just sent to your account.</p>}
           {d.saveNotice === "0" && (
-            <p role="status" className="text-body">
-              You're signed in, but we couldn't add that message to your account. It was still sent to Congress. Saving only works in the browser you sent it from, within 6 hours.
+            <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+              You're signed in, but we couldn't add that message to your account. This doesn't change whether it was delivered. To add it, open the receipt in the browser you sent it from, within 6 hours of sending, and sign in there.
             </p>
           )}
           {d.messages.length === 0 ? (

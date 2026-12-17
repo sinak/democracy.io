@@ -6,7 +6,7 @@ import { WritingHelp, type MessageNote } from "~/components/writing-help";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp, sha256Hex } from "~/lib/crypto.server";
-import { newReceipt, rememberGuestSend } from "~/lib/receipts.server";
+import { guestSendHeaders, newReceipt } from "~/lib/receipts.server";
 import {
   clientIp,
   districtLabel,
@@ -297,7 +297,7 @@ export async function action({ request }: Route.ActionArgs) {
 
   const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(user));
   if (!embed) {
-    const headers = user ? undefined : { "Set-Cookie": await rememberGuestSend(request, outcomes) };
+    const headers = user ? undefined : await guestSendHeaders(request, outcomes);
     throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
   }
   // Embedded: keep the options, and what the form was about for "Write another message".

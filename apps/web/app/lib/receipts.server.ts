@@ -1,10 +1,13 @@
 import { createCookie } from "react-router";
 import { randomToken, signValue, verifyValue } from "./crypto.server";
 import { sessionSecret } from "./flow.server";
+import { heldStatusSql } from "./held-letters.server";
 import type { SendOutcome } from "./send.server";
 
 const RECEIPT_TTL = 6 * 3600;
+const CLAIM_GRACE = 3600;
 const MAX_GUEST_SENDS = 10;
+export const SAVE_PATH = /^\/account\?save=([0-9a-f]{32})$/;
 
 export interface Outcome {
   id: string;
@@ -44,7 +47,7 @@ export async function readReceipt(token: string | null): Promise<Receipt | null>
   return { outcomes: result.outcomes, campaign: result.campaign, signedIn: result.signedIn };
 }
 
-export const guestSentCookie = createCookie("dio_guest_sent", {
+export const guestSentCookie = createCookie("__Host-dio_guest_sent", {
   httpOnly: true,
   secure: true,
   sameSite: "lax",
@@ -54,7 +57,8 @@ export const guestSentCookie = createCookie("dio_guest_sent", {
 interface GuestSend {
   ref: string;
   ids: string[];
-  exp: number; // Unix seconds, fixed when this batch was sent
+  exp: number; // Offer deadline in Unix seconds, fixed when this batch was sent
+  claimedBy?: string;
 }
 
 export async function guestSends(request: Request, now = Date.now()): Promise<GuestSend[]> {
@@ -62,14 +66,27 @@ export async function guestSends(request: Request, now = Date.now()): Promise<Gu
   if (typeof token !== "string") return [];
   const value = await verifyValue<{ kind: string; sends: GuestSend[] }>(sessionSecret(), token, now);
   if (value?.kind !== "guest-sent" || !Array.isArray(value.sends)) return [];
-  return value.sends.filter((send) => send.exp > now / 1000);
+  return value.sends.filter((send) => send.exp + CLAIM_GRACE > now / 1000);
+}
+
+/** Welcome can finish a save already started, even after the sign-in offer expires. */
+export async function pendingGuestSave(request: Request, next: string, step: "sign-in" | "welcome") {
+  const ref = SAVE_PATH.exec(next)?.[1];
+  if (!ref) return false;
+  const now = Date.now();
+  return (await guestSends(request, now)).some((send) =>
+    send.ref === ref && send.ids.length > 0 && (step === "welcome" || send.exp > now / 1000));
 }
 
 async function serializeSends(sends: GuestSend[], now: number) {
-  if (!sends.length) return guestSentCookie.serialize("", { maxAge: 0 });
-  const maxAge = Math.max(...sends.map((send) => send.exp)) - Math.floor(now / 1000);
+  const maxAge = Math.max(...sends.map((send) => send.exp)) + CLAIM_GRACE - Math.floor(now / 1000);
   const token = await signValue(sessionSecret(), { kind: "guest-sent", sends }, maxAge, now);
   return guestSentCookie.serialize(token, { maxAge });
+}
+
+export async function guestSendHeaders(request: Request, outcomes: SendOutcome[]) {
+  if (!outcomes.some(({ status }) => ["success", "queued", "captcha_needed", "held"].includes(status))) return undefined;
+  return { "Set-Cookie": await rememberGuestSend(request, outcomes) };
 }
 
 export async function rememberGuestSend(request: Request, outcomes: SendOutcome[]) {
@@ -83,31 +100,41 @@ export async function rememberGuestSend(request: Request, outcomes: SendOutcome[
   return serializeSends(sends.slice(-MAX_GUEST_SENDS), now);
 }
 
+export async function saveLettersRef(request: Request, outcomes: Outcome[]) {
+  if (!outcomes.length) return null;
+  const now = Date.now();
+  const sends = await guestSends(request, now);
+  const send = sends.find(({ ids, exp }) => exp > now / 1000 && outcomes.every((o) => ids.includes(o.id)));
+  return send?.ref ?? null;
+}
+
 /** Only a random reference travels through sign-in. The submission IDs stay in this browser. */
-export async function saveLettersHref(request: Request, outcomes: Outcome[], signedIn: boolean) {
-  const sends = await guestSends(request);
-  const send = sends.find(({ ids }) => outcomes.every((o) => ids.includes(o.id)));
-  if (!send) return null;
-  const path = `/account?save=${send.ref}`;
-  return signedIn ? path : "/sign-in?next=" + encodeURIComponent(path);
+export async function saveLettersHref(request: Request, outcomes: Outcome[]) {
+  const ref = await saveLettersRef(request, outcomes);
+  return ref ? "/sign-in?next=" + encodeURIComponent(`/account?save=${ref}`) : null;
 }
 
 export async function claimGuestLetters(db: D1Database, request: Request, userId: string, ref: string) {
   const now = Date.now();
   const sends = await guestSends(request, now);
   const send = sends.find((s) => s.ref === ref);
-  if (!send) return { saved: false, cookie: null };
+  if (send?.claimedBy === userId) return { saved: null, cookie: null };
+  if (!send?.ids.length) return { saved: false, cookie: null };
 
   const { ids } = send;
   const placeholders = ids.map(() => "?").join(",");
   const cutoff = new Date(now - 7 * 3600_000).toISOString();
   const result = await db.prepare(
     `UPDATE message_submissions SET user_id = ?
-     WHERE id IN (${placeholders}) AND user_id IS NULL AND submitted_at >= ?`,
+     WHERE id IN (${placeholders}) AND user_id IS NULL AND submitted_at >= ?
+       AND ${heldStatusSql("message_submissions.")} != 'cancelled'`,
   ).bind(userId, ...ids, cutoff).run();
   // A second tab can arrive with the same cookie after the first has saved the whole batch.
   const saved = result.meta.changes > 0 || await db.prepare(
     `SELECT count(*) AS owned FROM message_submissions WHERE user_id = ? AND id IN (${placeholders})`,
   ).bind(userId, ...ids).first<number>("owned") === ids.length;
-  return { saved, cookie: await serializeSends(sends.filter((s) => s !== send), now) };
+  if (!saved) return { saved: false, cookie: null };
+  // A later visit with the updated cookie needs no notice and no submission IDs.
+  const updated = sends.map((s) => s === send ? { ref, claimedBy: userId, ids: [], exp: send.exp } : s);
+  return { saved: true, cookie: await serializeSends(updated, now) };
 }

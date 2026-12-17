@@ -74,10 +74,11 @@ export default function Privacy() {
       <ul>
         <li>An account stores your email, and, if you choose, your name, phone and short "about you" facts. These are private.</li>
         <li>
-          We don't link guest messages to an email address or account. If you sign in or create an account from the
-          receipt in the same browser within 6 hours of sending, we add that message to your account. A cookie keeps
-          only a random reference and the message IDs for each send. It lasts up to 6 hours after your last send.
-          Sign-in emails and records never contain the message IDs.
+          We don't link guest messages to an account unless you choose to save them from the receipt in the same browser.
+          A cookie keeps a random reference and the message IDs for each send. After saving, your account ID replaces the
+          message IDs in the cookie. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
+          plus an hour to finish signing in. When you save a message this way, the sign-in email and our sign-in records
+          carry only that random reference, not the message IDs.
         </li>
         <li>Your profile is private unless you choose otherwise. A public profile never shows your address, email or phone.</li>
         <li>Public letters show only your first name and state, and only when you tick the box for that letter.</li>

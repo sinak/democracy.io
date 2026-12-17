@@ -139,7 +139,7 @@ it("keeps guest links opaque and shows the first filled letter with a signature 
   const html = await send("campaign-without-step", false);
   expect(html).not.toContain("Added by the campaign organizer");
   expect(html).not.toContain("Learn more");
-  expect(html).toContain("Save this message to an account");
+  expect(html).toContain("Save this message to your account");
   expect(html).toContain('href="/sign-in?next=%2Faccount%3Fsave%3D');
   const emailCopy = outbox.messages![0];
   expect(emailCopy.text).not.toMatch(/Please support|Action for|First Last/);
@@ -167,13 +167,17 @@ it("leaves non-campaign brackets literal, records no category and shows no organ
 
 it("does not set a guest cookie for embedded sends", async () => {
   const html = await send("campaign-without-step", false, true);
-  expect(html).not.toContain("Save this message to an account");
+  expect(html).not.toContain("Save this message to your account");
 });
 
-it("merges a confirmed guest send into the newest 30 ids, but never offers it to a different signed-in account", async () => {
+it("evicts the oldest whole send on confirmation, but never offers it to a different signed-in account", async () => {
   const guest = createCookie("dio_guest_sent");
-  const ids = Array.from({ length: 30 }, () => crypto.randomUUID());
-  const prior = await guest.serialize(await signValue(env.SESSION_SECRET!, { kind: "guest-sent", ids }));
+  const sends = Array.from({ length: 10 }, () => ({
+    ref: crypto.randomUUID().replaceAll("-", ""),
+    ids: Array.from({ length: 3 }, () => crypto.randomUUID()),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  }));
+  const prior = await guest.serialize(await signValue(env.SESSION_SECRET!, { kind: "guest-sent", sends }));
   for (const signedIn of [false, true]) {
     const { token } = await createPendingSend(env.DB, {
       address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
@@ -196,7 +200,10 @@ it("merges a confirmed guest send into the newest 30 ids, but never offers it to
     } else {
       expect(header.length).toBeLessThan(4096);
       const value = await guest.parse(header);
-      expect(await verifyValue(env.SESSION_SECRET!, value)).toEqual({ kind: "guest-sent", ids: [...ids.slice(1), id] });
+      expect(await verifyValue(env.SESSION_SECRET!, value)).toEqual({
+        kind: "guest-sent",
+        sends: [...sends.slice(1), { ref: expect.stringMatching(/^[a-f0-9]{32}$/), ids: [id], exp: expect.any(Number) }],
+      });
       expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 21_601_000)).toBeNull();
     }
   }

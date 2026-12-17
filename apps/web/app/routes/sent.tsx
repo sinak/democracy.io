@@ -67,14 +67,15 @@ export async function loader({ request }: Route.LoaderArgs) {
   );
   const retry = new URL(request.url).searchParams.get("retry");
   // The receipt holds each office's status at send time; background deliveries finish later.
-  const outcomes = await currentOutcomes(result.outcomes);
+  const { outcomes, hasUnowned } = await currentOutcomes(result.outcomes);
   const campaign = result.campaign ? await getCampaignBySlug(env.DB, result.campaign.slug).catch(() => null) : null;
   const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
     ? campaignUrl(campaign.next_step_url, true) : null;
   const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
   const signedIn = result.signedIn || (!embed && Boolean(await getUser(env.DB, request)));
-  const saveHref = !signedIn && !embed && !outcomes.some((o) => o.status === "captcha_needed")
-    ? await saveLettersHref(request, outcomes) : null;
+  const { allDone, onItsWay } = deliverySummary(outcomes);
+  const saveHref = !embed && !result.signedIn && allDone && onItsWay > 0 && (!signedIn || hasUnowned)
+    ? await saveLettersHref(request, outcomes, signedIn) : null;
   return { nextStep, saveHref, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
@@ -83,13 +84,13 @@ export async function loader({ request }: Route.LoaderArgs) {
  * "Delivered" or "Didn't go through" once the background delivery is done. A CAPTCHA still waiting
  * keeps the receipt's image; a database hiccup keeps the receipt as it was.
  */
-async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
+async function currentOutcomes(outcomes: Outcome[]) {
   const ids = outcomes.map((o) => o.id).slice(0, 10);
-  if (!ids.length) return outcomes;
+  if (!ids.length) return { outcomes, hasUnowned: false };
   // With its hold, in one read: 'held' while we keep a letter its office's form rejected, 'cancelled' if the sender stopped it.
-  const rows = await env.DB.prepare(`SELECT m.id, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
+  const rows = await env.DB.prepare(`SELECT m.id, m.user_id IS NULL AS unowned, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
     .bind(...ids)
-    .all<{ id: string; delivery_status: string }>()
+    .all<{ id: string; delivery_status: string; unowned: number }>()
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
@@ -104,7 +105,7 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
       .catch(() => {});
     for (const id of dead) now.set(id, "error");
   }
-  return outcomes.map((o) => {
+  const current = outcomes.map((o): Outcome => {
     const status = now.get(o.id);
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
@@ -112,6 +113,7 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;
   });
+  return { outcomes: current, hasUnowned: rows.some((row) => row.unowned) };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -165,17 +167,22 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
   error: { text: "Didn't go through", tone: "text-danger" },
 };
 
+function deliverySummary(outcomes: Outcome[]) {
+  const captchas = outcomes.filter((o) => o.status === "captcha_needed");
+  const allDone = captchas.length === 0;
+  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const held = outcomes.filter((o) => o.status === "held");
+  // Offices that have it, or will: what the share and thank-you sections are about.
+  const onItsWay = delivered + held.length;
+  return { captchas, allDone, delivered, held, onItsWay };
+}
+
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const { result, site, nextStep } = loaderData;
   const r = loaderData.r;
   const embed = useEmbed();
   const nav = useNavigation();
-  const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
-  const allDone = captchas.length === 0;
-  const delivered = result.outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
-  const held = result.outcomes.filter((o) => o.status === "held");
-  // Offices that have it, or will: what the share and thank-you sections are about.
-  const onItsWay = delivered + held.length;
+  const { captchas, allDone, delivered, held, onItsWay } = deliverySummary(result.outcomes);
   useEmbedSent(Boolean(embed) && allDone && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
   const failed = result.outcomes.filter((o) => o.status === "error").map((o) => o.bioguideId);
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
@@ -347,6 +354,23 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </div>
         )}
 
+        {loaderData.saveHref && !embed && (
+          <section aria-labelledby="save-h" className="flex flex-col gap-2 rounded-xl border border-line p-6">
+            <h2 id="save-h" className="font-display text-xl font-semibold">
+              {result.signedIn ? "Add this message to your account" : "Save this message to your account"}
+            </h2>
+            {!result.signedIn && (
+              <>
+                <p className="text-[15px] text-body">Sign in or create a free account and we'll add this message to your history. No password: we email you a link.</p>
+                <p className="text-sm text-muted">This works in this browser for 6 hours after sending.</p>
+              </>
+            )}
+            <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>
+              {result.signedIn ? "Add this message" : "Sign in or create an account"}
+            </Link>
+          </section>
+        )}
+
         {/* Asked once per browser, and not inside another site's page, where "the old site" means nothing. */}
         {allDone && onItsWay > 0 && !embed && <SiteSurvey />}
 
@@ -358,23 +382,12 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {!result.signedIn && allDone && !embed && (
+        {!result.signedIn && allDone && !embed && !loaderData.saveHref && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
-            {loaderData.saveHref ? (
-              <>
-                <h2 className="font-display text-xl font-semibold">Save this message to an account</h2>
-                <p className="text-[15px] text-body">Create a free account now and we'll add this message to it, so you can see what you've sent. It also remembers your details next time. No password: we email you a sign-in link.</p>
-                <p className="text-sm text-muted">We don't keep your email with messages sent as a guest, so this only works now, from this browser.</p>
-                <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>Create an account</Link>
-                <p className="text-sm text-muted">Already have one? <Link to={loaderData.saveHref}>Sign in</Link></p>
-              </>
-            ) : (
-              <>
-                <h2 className="font-display text-xl font-semibold">Save time next time</h2>
-                <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
-                <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
-              </>
-            )}
+            <h2 className="font-display text-xl font-semibold">Save time next time</h2>
+            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
+            <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
+            <p className="text-sm text-muted">Already have an account? <Link className="inline-flex min-h-[44px] items-center underline" to="/sign-in?next=/account">Sign in</Link></p>
           </section>
         )}
         {allDone && <div className="flex flex-wrap gap-3">

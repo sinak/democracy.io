@@ -1,14 +1,14 @@
-import { data, Form, Link, useNavigation } from "react-router";
+import { data, Form, Link, redirect, useNavigation } from "react-router";
 import type { Route } from "./+types/sign-in";
 import { ErrorList, Page, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
 import { createSignInToken, getUser, safeRedirect } from "~/lib/auth.server";
 import { SIGN_IN_TTL_MINUTES } from "~/lib/constants";
 import { hashIp, sha256Hex } from "~/lib/crypto.server";
+import { guestSends } from "~/lib/receipts.server";
 import { hit } from "~/lib/rate-limit.server";
 import { clientIp } from "~/lib/flow.server";
 import { sendEmail, simpleHtml } from "~/lib/email.server";
-import { redirect } from "react-router";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
 export function meta({ matches, location }: Route.MetaArgs) {
@@ -23,10 +23,14 @@ export function meta({ matches, location }: Route.MetaArgs) {
   ];
 }
 
+const SAVE_PATH = /^\/account\?save=([0-9a-f]{32})$/;
+
 export async function loader({ request }: Route.LoaderArgs) {
   const next = safeRedirect(new URL(request.url).searchParams.get("next"));
   if (await getUser(env.DB, request)) throw redirect(next);
-  return { next };
+  const ref = SAVE_PATH.exec(next)?.[1];
+  const saving = !!ref && (await guestSends(request)).some((send) => send.ref === ref);
+  return { next, saving };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -44,7 +48,11 @@ export async function action({ request }: Route.ActionArgs) {
   if (checks.some((c) => !c.ok)) {
     return data({ sent: false, errors: ["Too many sign-in emails. Please wait an hour and try again."], email }, { status: 429 });
   }
-  const token = await createSignInToken(env.DB, email, next);
+  // A stale form can still post an old signed payload containing submission IDs.
+  // Keep valid references even without the cookie so /account can explain a missed save.
+  const target = new URL(next, request.url);
+  const invalidSave = target.pathname === "/account" && target.searchParams.has("save") && !SAVE_PATH.test(next);
+  const token = await createSignInToken(env.DB, email, invalidSave ? "/account?saved=0" : next);
   const link = `${siteUrl()}/auth/verify?token=${token}`;
   try {
     await sendEmail({
@@ -81,7 +89,7 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
             <div>
               <h1 className="font-display text-4xl font-bold">Sign in or create an account</h1>
               <p className="mt-3 text-[17px] text-body">
-                {loaderData.next.startsWith("/account?save=")
+                {loaderData.saving
                   ? "No password. We'll email you a link, and once you're signed in we'll add the message you just sent to your account."
                   : "No password. We'll email you a link. An account is optional: it saves your details and keeps a history of what you've sent."}
               </p>

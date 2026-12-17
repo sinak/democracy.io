@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { data, Form, Link, redirect, useNavigation } from "react-router";
 import { claimGuestLetters, guestSentCookie } from "~/lib/receipts.server";
 import { messageHistory } from "~/lib/account.server";
@@ -7,7 +8,7 @@ import type { Route } from "./+types/account";
 import { ErrorList, Page, buttonDark, buttonOutline, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { isJoinable, type CampaignRow } from "~/lib/campaigns.server";
-import { deleteAccount, requireUser, sessionCookie, signOut } from "~/lib/auth.server";
+import { deleteAccount, pagePath, requireUser, sessionCookie, signOut } from "~/lib/auth.server";
 import { llmFromEnv, moderate } from "~/lib/moderation.server";
 import { VISIBILITY_OPTIONS } from "~/lib/visibility";
 import { formatDay, useTimeZone } from "~/lib/time-zone";
@@ -18,19 +19,23 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(env.DB, request);
-  const query = new URL(request.url).searchParams;
-  const token = query.get("save");
-  if (token !== null) {
-    // Intentional GET after email sign-in. The signed bearer token can attach only
-    // recent, unowned submissions from one receipt to the current account.
-    if (!(await claimGuestLetters(env.DB, user.id, token))) throw redirect("/account");
-    // History groups all offices on a receipt into one message.
-    throw redirect("/account?saved=1", { headers: { "Set-Cookie": await guestSentCookie.serialize("", { maxAge: 0 }) } });
+  const url = new URL(request.url);
+  const profile = await env.DB.prepare("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters, moderation_status FROM profiles WHERE user_id = ?")
+    .bind(user.id)
+    .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>();
+  if (!profile?.visibility) throw redirect("/welcome?next=" + encodeURIComponent(pagePath(url.pathname + url.search)));
+
+  const ref = url.searchParams.get("save");
+  if (ref !== null) {
+    // GET is intentional. Even a cross-site navigation can only claim a send from
+    // this browser's signed cookie. The URL alone gives no authority to attach letters.
+    const { saved, cookie } = await claimGuestLetters(env.DB, request, user.id, ref);
+    throw redirect(saved ? "/account?saved=1" : "/account?saved=0", {
+      headers: cookie ? { "Set-Cookie": cookie } : undefined,
+    });
   }
-  const [profile, saved, facts, messages, campaigns] = await Promise.all([
-    env.DB.prepare("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters, moderation_status FROM profiles WHERE user_id = ?")
-      .bind(user.id)
-      .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>(),
+
+  const [saved, facts, messages, campaigns] = await Promise.all([
     env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
     env.DB.prepare("SELECT id, text FROM about_facts WHERE user_id = ? ORDER BY created_at").bind(user.id).all<{ id: string; text: string }>(),
     messageHistory(env.DB, user.id),
@@ -38,16 +43,21 @@ export async function loader({ request }: Route.LoaderArgs) {
       slug: string; title: string; status: CampaignRow["status"]; moderation_status: CampaignRow["moderation_status"]; ends_at: string | null;
     }>(),
   ]);
-  if (!profile?.visibility) throw redirect("/welcome?next=/account");
   return {
     email: user.email,
-    messageAdded: query.get("saved") === "1",
+    saveNotice: url.searchParams.get("saved"),
     profile,
     saved,
     facts: facts.results,
     messages: messages.results,
     campaigns: campaigns.results.map((c) => ({ ...c, embeddable: isJoinable(c) })),
   };
+}
+
+async function endSession(path: string, session: string): Promise<never> {
+  const headers = new Headers({ "Set-Cookie": session });
+  headers.append("Set-Cookie", await guestSentCookie.serialize("", { maxAge: 0 }));
+  throw redirect(path, { headers });
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -57,12 +67,12 @@ export async function action({ request }: Route.ActionArgs) {
   const s = (k: string) => String(form.get(k) ?? "").trim();
 
   if (intent === "signout") {
-    throw redirect("/", { headers: { "Set-Cookie": await signOut(env.DB, request) } });
+    return endSession("/", await signOut(env.DB, request));
   }
   if (intent === "delete") {
     if (s("confirm").toLowerCase() !== "delete") return data({ intent, errors: ['Type "delete" to confirm.'] }, { status: 400 });
     await deleteAccount(env.DB, user.id);
-    throw redirect("/?deleted=1", { headers: { "Set-Cookie": await sessionCookie.serialize("", { maxAge: 0 }) } });
+    return endSession("/?deleted=1", await sessionCookie.serialize("", { maxAge: 0 }));
   }
   if (intent === "profile") {
     const visibility = s("visibility");
@@ -131,6 +141,12 @@ function Section({ id, title, children, intro }: { id: string; title: string; ch
 export default function Account({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
   const tz = useTimeZone();
+  useEffect(() => {
+    if (d.saveNotice === null) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("saved");
+    window.history.replaceState(window.history.state, "", url);
+  }, [d.saveNotice]);
   const busy = nav.state === "submitting";
   const flash = (intent: string) =>
     actionData?.intent === intent ? (
@@ -144,13 +160,18 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             <h1 className="font-display text-4xl font-bold">Your account</h1>
             <p className="mt-2 text-[15px] text-muted">Signed in as {d.email}</p>
           </div>
-          <Form method="post">
+          <Form method="post" action="/account">
             <button name="intent" value="signout" className={buttonOutline}>Sign out</button>
           </Form>
         </div>
 
         <Section id="msgs-h" title="Messages you've sent">
-          {d.messageAdded && <p role="status" className="font-medium text-success">We added the message you just sent to your account.</p>}
+          {d.saveNotice === "1" && d.messages.length > 0 && <p role="status" className="font-medium text-success">We added the message you just sent to your account.</p>}
+          {d.saveNotice === "0" && (
+            <p role="status" className="text-body">
+              You're signed in, but we couldn't add that message to your account. It was still sent to Congress. Saving only works in the browser you sent it from, within 6 hours.
+            </p>
+          )}
           {d.messages.length === 0 ? (
             <p className="text-body">Nothing yet. <Link to="/">Write to your legislators</Link>.</p>
           ) : (
@@ -200,7 +221,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
         </Section>
 
         <Section id="details-h" title="Saved details" intro="Private. Used to fill in the message form; never shown to anyone.">
-          <Form method="post" className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+          <Form method="post" action="/account" className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
             <input type="hidden" name="intent" value="details" />
             <label className={labelClass}>
               Prefix
@@ -224,7 +245,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             <ul className="flex flex-wrap gap-2">
               {d.facts.map((f) => (
                 <li key={f.id}>
-                  <Form method="post" className="inline-flex items-center gap-1 rounded-full border border-tint-line bg-tint py-1.5 pr-1.5 pl-3 text-sm text-alert-ink">
+                  <Form method="post" action="/account" className="inline-flex items-center gap-1 rounded-full border border-tint-line bg-tint py-1.5 pr-1.5 pl-3 text-sm text-alert-ink">
                     <input type="hidden" name="intent" value="remove-fact" />
                     <input type="hidden" name="id" value={f.id} />
                     {f.text}
@@ -234,7 +255,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
               ))}
             </ul>
           )}
-          <Form key={d.facts.length} method="post" className="flex flex-wrap gap-2">
+          <Form key={d.facts.length} method="post" action="/account" className="flex flex-wrap gap-2">
             <input type="hidden" name="intent" value="add-fact" />
             <label className="sr-only" htmlFor="fact">New fact</label>
             <input id="fact" name="fact" maxLength={200} placeholder="e.g. Navy veteran" className={`${inputClass} max-w-[360px] flex-1`} />
@@ -244,7 +265,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
         </Section>
 
         <Section id="profile-h" title="Profile" intro="Never shows your address, email or phone.">
-          <Form method="post" className="flex flex-col gap-4">
+          <Form method="post" action="/account" className="flex flex-col gap-4">
             <input type="hidden" name="intent" value="profile" />
             <fieldset className="flex flex-col gap-2.5">
               <legend className="mb-2 text-[15px] font-semibold">Who can see your profile</legend>
@@ -299,7 +320,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
           </p>
           <details className="rounded-xl border border-alert-line p-4">
             <summary className="cursor-pointer font-semibold text-danger">Delete my account</summary>
-            <Form method="post" className="mt-3 flex flex-col gap-3">
+            <Form method="post" action="/account" className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-[15px] text-body">
                 This deletes your account, saved details, facts and profile, and ends your campaigns. Messages already delivered to Congress

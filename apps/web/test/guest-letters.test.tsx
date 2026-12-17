@@ -7,14 +7,15 @@ import { freshDb, insertSubmission } from "./helpers/d1";
 import { env } from "../app/lib/config.server";
 import { setLegislatorDataForTest } from "../app/lib/legislators.server";
 import { signValue, verifyValue } from "../app/lib/crypto.server";
-import { consumeSignInToken, createSignInToken, deleteAccount, sessionCookie } from "../app/lib/auth.server";
+import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
 import { holdStatement } from "../app/lib/held-letters.server";
 import { outbox } from "../app/lib/email.server";
 import Sent, { loader as sent, action as updateReceipt } from "../app/routes/sent";
 import SignIn, { loader as signIn, action as emailLink } from "../app/routes/sign-in";
 import { action as verify } from "../app/routes/auth.verify";
 import { loader as welcome, action as chooseVisibility } from "../app/routes/welcome";
-import Account, { loader as account } from "../app/routes/account";
+import { rememberGuestSend } from "../app/lib/receipts.server";
+import Account, { loader as account, action as accountAction } from "../app/routes/account";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40) } }));
 
@@ -56,43 +57,180 @@ async function redirected(promise: Promise<unknown>) {
   return { path: response.headers.get("Location") as string, cookie: response.headers.get("Set-Cookie") as string | null };
 }
 
-function render(page: React.ReactNode) {
-  const router = createMemoryRouter([{ path: "/", element: page }]);
+function render(page: React.ReactNode, path = "/") {
+  const router = createMemoryRouter([{ path: new URL(path, origin).pathname, element: page }], { initialEntries: [path] });
   return renderToStaticMarkup(<RouterProvider router={router} />);
 }
 
-async function receipt(ids: string[], signedIn = false) {
-  const outcomes = ids.map((id) => ({ id, bioguideId: "Z000001", status: "success", name: "Office" }));
+async function receipt(ids: string[], signedIn = false, status = "success") {
+  const outcomes = ids.map((id) => ({ id, bioguideId: "Z000001", status, name: "Office" }));
   return "/sent?r=" + await signValue(secret, { kind: "receipt", outcomes, signedIn, campaign: null });
 }
 
-async function cookieFor(ids: string[], kind = "guest-sent", ttl = 21600) {
-  return (await guest.serialize(await signValue(secret, { kind, ids }, ttl))).split(";")[0];
+async function cookieFor(ids: string[], previous = "") {
+  const request = new Request(origin, { headers: { cookie: previous } });
+  const header = await rememberGuestSend(request, ids.map((submissionId) => ({
+    submissionId, bioguideId: "Z000001", recipientName: "Office", status: "success",
+  })));
+  return header.split(";")[0];
 }
 
-it("offers to save only the intersection of the guest browser and this receipt", async () => {
-  const { session } = await existingAccount();
-  const path = await receipt(["shared", "receipt-only"]);
-  const cookie = await cookieFor(["cookie-only", "shared"]);
-  const data = await sent(args(path, cookie));
-  const next = new URL(data.saveHref!, origin).searchParams.get("next")!;
-  expect(next).toMatch(/^\/account\?save=/);
-  const token = new URL(next, origin).searchParams.get("save");
-  expect(await verifyValue(secret, token)).toEqual({ kind: "save-letters", ids: ["shared"] });
-  expect(await verifyValue(secret, token, Date.now() + 21_601_000)).toBeNull();
+interface Entry { ref: string; ids: string[]; exp: number }
 
-  for (const other of ["", await cookieFor(["other"]), await cookieFor(["shared"], "copy"), await cookieFor(["shared"], "guest-sent", -1)]) {
+async function entries(cookie: string) {
+  return (await verifyValue<{ sends: Entry[] }>(secret, await guest.parse(cookie)))!.sends;
+}
+
+async function signedCookie(sends: Entry[], kind = "guest-sent") {
+  return (await guest.serialize(await signValue(secret, { kind, sends }))).split(";")[0];
+}
+
+async function destination(ids: string[], cookie: string) {
+  const { saveHref } = await sent(args(await receipt(ids), cookie));
+  expect(saveHref).toMatch(/^\/sign-in\?next=/);
+  return new URL(saveHref!, origin).searchParams.get("next")!;
+}
+
+function owner(id: string) {
+  return env.DB.prepare("SELECT user_id FROM message_submissions WHERE id = ?").bind(id).first("user_id");
+}
+
+async function accountHtml(path: string, cookie: string) {
+  const data = await account(args(path, cookie));
+  return render(<Account {...({ loaderData: data } as ComponentProps<typeof Account>)} />, path);
+}
+
+it("requires one live send covering every office on the receipt", async () => {
+  const ids = ["first", "second"];
+  const path = await receipt(ids);
+  const cookie = await cookieFor(ids);
+  const data = await sent(args(path, cookie));
+  const html = render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
+  expect(html).toContain('aria-labelledby="save-h"');
+  expect(html).toContain("Sign in or create an account");
+  expect(html.indexOf("Save this message to your account")).toBeGreaterThan(0);
+  expect(html.indexOf("Save this message to your account")).toBeLessThan(html.indexOf("Ask a friend"));
+  const partial = await cookieFor(["first"]);
+  for (const other of ["", partial, await cookieFor(["second"], partial)]) {
     const fallback = await sent(args(path, other));
     expect(fallback.saveHref).toBeNull();
-    const html = render(<Sent {...({ loaderData: fallback } as ComponentProps<typeof Sent>)} />);
-    expect(html).toContain("Save time next time");
-    expect(html).toContain('href="/sign-in?next=/account"');
+    const page = render(<Sent {...({ loaderData: fallback } as ComponentProps<typeof Sent>)} />);
+    expect(page).toContain("Save time next time");
+    expect(page).toContain("Already have an account?");
+    expect(page).toMatch(/href="\/sign-in\?next=\/account"[^>]*>Sign in<\/a>/);
   }
-  const waiting = await signValue(secret, { kind: "receipt", outcomes: [{ id: "shared", bioguideId: "Z000001", status: "captcha_needed" }], signedIn: false });
-  expect((await sent(args("/sent?r=" + waiting, cookie))).saveHref).toBeNull();
+  expect((await sent(args(await receipt(ids, false, "captcha_needed"), cookie))).saveHref).toBeNull();
   expect((await sent(args(path + "&embed=1", cookie))).saveHref).toBeNull();
-  expect((await sent(args(await receipt(["shared"], true), cookie))).saveHref).toBeNull();
-  expect((await sent(args(path, cookie + "; " + session))).saveHref).toBeNull();
+  expect((await sent(args(await receipt(ids, true), cookie))).saveHref).toBeNull();
+});
+
+it.each(["error", "cancelled"])("shows only the general account card when every office is %s", async (status) => {
+  const ids = ["a", "b"];
+  const data = await sent(args(await receipt(ids, false, status), await cookieFor(ids)));
+  const html = render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
+  expect(html).toContain("Save time next time");
+  expect(html).not.toContain("Save this message");
+  expect(data.saveHref).toBeNull();
+});
+
+it("cannot attach letters when the sign-in email is opened in another browser", async () => {
+  const address = email();
+  await existingAccount(address);
+  const id = await insertSubmission(env.DB);
+  const cookie = await cookieFor([id]);
+  const next = await destination([id], cookie);
+  await emailLink(args("/sign-in", cookie, { email: address, next }));
+  const link = new URL(outbox.messages!.at(-1)!.text.match(/https:\/\/\S+/)![0]);
+  const auth = await redirected(verify(args(link.pathname, "", { token: link.searchParams.get("token")! })));
+  const session = auth.cookie!.split(";")[0];
+  expect(auth.path).toBe(next);
+  const result = await redirected(account(args(auth.path, session)));
+  expect(await owner(id)).toBeNull();
+  expect(result.path).toBe("/account?saved=0");
+  const html = await accountHtml(result.path, session);
+  expect(html).toMatch(/role="status"[^>]*>You&#x27;re signed in, but we couldn&#x27;t add that message/);
+  expect(html).toContain("Saving only works in the browser you sent it from, within 6 hours.");
+});
+
+it("does not store a submission ID or signed payload posted from a stale sign-in form", async () => {
+  const id = await insertSubmission(env.DB);
+  for (const value of [id, await signValue(secret, { ids: [id] })]) {
+    const address = email();
+    await emailLink(args("/sign-in", "", { email: address, next: "/account?save=" + value }));
+    const row = await env.DB.prepare("SELECT redirect_to FROM sign_in_tokens WHERE email = ?").bind(address).first();
+    expect(row).toEqual({ redirect_to: "/account?saved=0" });
+  }
+});
+
+it("rejects another sender's save URL without disturbing the signed-in browser's own send", async () => {
+  const { session } = await existingAccount();
+  const foreign = await insertSubmission(env.DB);
+  const own = await insertSubmission(env.DB);
+  const path = await destination([foreign], await cookieFor([foreign]));
+  const cookie = session + "; " + await cookieFor([own]);
+  const result = await redirected(account(args(path, cookie)));
+  expect(await owner(foreign)).toBeNull();
+  expect(await owner(own)).toBeNull();
+  expect(result).toEqual({ path: "/account?saved=0", cookie: null });
+});
+
+it("checks expiry and signature on the receipt, sign-in and account pages", async () => {
+  const { session } = await existingAccount();
+  const id = await insertSubmission(env.DB);
+  const cookie = await cookieFor([id]);
+  const [entry] = await entries(cookie);
+  const next = "/account?save=" + entry.ref;
+  const expired = await signedCookie([{ ...entry, exp: Math.floor(Date.now() / 1000) - 1 }]);
+  const altered = await guest.serialize("x" + await guest.parse(cookie));
+  for (const other of ["", expired, altered, await signedCookie([entry], "copy"), await cookieFor(["different"])]) {
+    expect((await sent(args(await receipt([id]), other))).saveHref).toBeNull();
+    const login = await signIn(args("/sign-in?next=" + encodeURIComponent(next), other));
+    expect(login.next).toBe(next);
+    const html = render(<SignIn {...({ loaderData: login } as ComponentProps<typeof SignIn>)} />);
+    expect(html).toContain("An account is optional");
+    expect((await redirected(account(args(next, session + "; " + other)))).path).toBe("/account?saved=0");
+  }
+  expect(await owner(id)).toBeNull();
+});
+
+it("prunes expired batches, preserves existing deadlines and generates independent references", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const live = { ref: "b".repeat(32), ids: ["first"], exp: now + 120 };
+  const prior = await signedCookie([{ ref: "a".repeat(32), ids: ["old"], exp: now - 1 }, live]);
+  const sends = await entries(await cookieFor(["next"], prior));
+  expect(sends).toEqual([live, { ids: ["next"], ref: expect.stringMatching(/^[a-f0-9]{32}$/), exp: expect.any(Number) }]);
+  expect(sends[1].exp).toBeGreaterThanOrEqual(now + 21600);
+  expect(sends[1].exp).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 21600);
+  expect((await entries(await cookieFor(["next"])))[0].ref).not.toBe(sends[1].ref);
+});
+
+it("claims one send at a time and offers the remaining send directly to the signed-in visitor", async () => {
+  const { session, userId } = await existingAccount();
+  const first = await insertSubmission(env.DB);
+  const second = await insertSubmission(env.DB);
+  const prior = { ref: "c".repeat(32), ids: [first], exp: Math.floor(Date.now() / 1000) + 900 };
+  const cookie = await cookieFor([second], await signedCookie([prior]));
+  const next = await destination([second], cookie);
+  const saved = await redirected(account(args(next, session + "; " + cookie)));
+  expect(saved.path).toBe("/account?saved=1");
+  expect(await owner(second)).toBe(userId);
+  expect(await owner(first)).toBeNull();
+  expect(await entries(saved.cookie!)).toEqual([prior]);
+  const maxAge = Number(saved.cookie!.match(/Max-Age=(\d+)/)?.[1]);
+  expect(maxAge).toBeGreaterThanOrEqual(prior.exp - Math.floor(Date.now() / 1000));
+  expect(maxAge).toBeLessThanOrEqual(900);
+  const remaining = session + "; " + saved.cookie!.split(";")[0];
+  const path = await receipt([first]);
+  const data = await sent(args(path, remaining));
+  expect(data.saveHref).toBe("/account?save=" + prior.ref);
+  const html = render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
+  expect(html).toContain("Add this message to your account");
+  expect(html).toContain('href="/account?save=' + prior.ref + '"');
+  const added = await redirected(account(args(data.saveHref!, remaining)));
+  expect(added.cookie).toMatch(/^dio_guest_sent=.*Max-Age=0/);
+  expect(await owner(first)).toBe(userId);
+  expect((await sent(args(path, remaining))).saveHref).toBeNull();
+  expect((await redirected(account(args(data.saveHref!, remaining)))).path).toBe("/account?saved=1");
 });
 
 it("only attaches listed, recent, unowned rows and never moves a claimed letter", async () => {
@@ -102,35 +240,30 @@ it("only attaches listed, recent, unowned rows and never moves a claimed letter"
   const old = await insertSubmission(env.DB, { submitted_at: new Date(Date.now() - 7.5 * 3600_000).toISOString() });
   const owned = await insertSubmission(env.DB, { user_id: other.userId });
   const omitted = await insertSubmission(env.DB);
-  const path = "/account?save=" + await signValue(secret, { kind: "save-letters", ids: [recent, old, owned] });
-  const saved = await redirected(account(args(path, session)));
+  const ids = [recent, old, owned];
+  const cookie = await cookieFor(ids);
+  const path = await destination(ids, cookie);
+  const saved = await redirected(account(args(path, session + "; " + cookie)));
   expect(saved.path).toBe("/account?saved=1");
   expect(saved.cookie).toMatch(/^dio_guest_sent=.*Max-Age=0/);
-  expect((await redirected(account(args(path, session)))).path).toBe("/account");
-  const replay = await redirected(account(args(path, other.session)));
-  expect(replay).toEqual({ path: "/account", cookie: null });
-  const owner = (id: string) => env.DB.prepare("SELECT user_id FROM message_submissions WHERE id = ?").bind(id).first("user_id");
+  for (const login of [session, other.session]) {
+    const replay = await redirected(account(args(path, login + "; " + cookie)));
+    expect(replay.path).toBe("/account?saved=0");
+  }
   expect(await owner(recent)).toBe(userId);
   expect(await owner(owned)).toBe(other.userId);
   expect(await owner(old)).toBeNull();
   expect(await owner(omitted)).toBeNull();
 });
 
-it("silently drops expired, altered and unrelated signed values, even ones with matching ids", async () => {
+it("hides a success notice with empty history", async () => {
   const { session } = await existingAccount();
-  const id = await insertSubmission(env.DB);
-  const value = { kind: "save-letters", ids: [id] };
-  for (const token of [
-    await signValue(secret, value, -1),
-    "x" + await signValue(secret, value),
-    await signValue(secret, { ...value, kind: "copy" }),
-    await signValue(secret, { ...value, kind: "guest-sent" }),
-    await signValue(secret, { state: "IL", district: "4" }),
-    new URL(await receipt([id]), origin).searchParams.get("r"),
-  ]) {
-    expect(await redirected(account(args("/account?save=" + token, session)))).toEqual({ path: "/account", cookie: null });
-  }
-  expect(await env.DB.prepare("SELECT user_id FROM message_submissions WHERE id = ?").bind(id).first("user_id")).toBeNull();
+  const html = await accountHtml("/account?saved=1", session);
+  const forms = html.match(/<form [^>]*>/g) ?? [];
+  expect(forms.length).toBeGreaterThan(0);
+  for (const form of forms) expect(form).toContain('action="/account"');
+  expect(html).toContain("Nothing yet");
+  expect(html).not.toContain("We added the message");
 });
 
 it.each([true, false])("keeps one two-office message through sign-in and retry (new account: %s)", async (isNew) => {
@@ -141,13 +274,18 @@ it.each([true, false])("keeps one two-office message through sign-in and retry (
     await insertSubmission(env.DB, { batch_id, recipient_name: "Office A" }),
     await insertSubmission(env.DB, { batch_id, recipient_name: "Office B", delivery_status: "queued" }),
   ];
-  const { saveHref } = await sent(args(await receipt(ids), await cookieFor(ids)));
+  const browser = await cookieFor(ids);
+  const { saveHref } = await sent(args(await receipt(ids), browser));
   expect(saveHref).toMatch(/^\/sign-in\?next=/);
-  const login = await signIn(args(saveHref!));
+  const login = await signIn(args(saveHref!, browser));
   const next = login.next;
   const form = render(<SignIn {...({ loaderData: login } as ComponentProps<typeof SignIn>)} />);
   expect(form).toContain("add the message you just sent to your account");
-  const result = await emailLink(args(saveHref!, "", { email: address, next }));
+  const result = await emailLink(args(saveHref!, browser, { email: address, next }));
+  const stored = await env.DB.prepare("SELECT redirect_to FROM sign_in_tokens WHERE email = ? AND used_at IS NULL").bind(address).first<string>("redirect_to");
+  expect(stored).toMatch(/^\/account\?save=[0-9a-f]{32}$/);
+  expect(stored).toBe(next);
+  for (const id of ids) expect(stored).not.toContain(id);
   const retry = render(<SignIn {...({ loaderData: login, actionData: result } as ComponentProps<typeof SignIn>)} />);
   expect(retry.match(/href="([^"]+)"[^>]*>try again<\/a>/)?.[1]).toBe(saveHref);
   const link = new URL(outbox.messages!.at(-1)!.text.match(/https:\/\/\S+/)![0]);
@@ -156,10 +294,14 @@ it.each([true, false])("keeps one two-office message through sign-in and retry (
   const token = link.searchParams.get("token")!;
   const auth = await redirected(verify(args(link.pathname, "", { token })));
   expect(await verify(args(link.pathname, "", { token }))).toEqual({ error: true, next });
-  const cookie = auth.cookie!.split(";")[0];
+  const cookie = auth.cookie!.split(";")[0] + "; " + browser;
   let path = auth.path;
   if (isNew) {
     expect(path).toMatch(/^\/welcome\?next=/);
+    const direct = await redirected(account(args(next.replace("/account?", "/account.data?_routes=account&"), cookie)));
+    expect(direct.path).toBe(path);
+    expect(direct.cookie).toBeNull();
+    expect(await owner(ids[0])).toBeNull();
     const onboarding = await welcome(args(path, cookie));
     path = (await redirected(chooseVisibility(args(path, cookie, { next: onboarding.next, visibility: "private" })))).path;
   }
@@ -167,13 +309,13 @@ it.each([true, false])("keeps one two-office message through sign-in and retry (
   const saved = await redirected(account(args(path, cookie)));
   const data = await account(args(saved.path, cookie));
   expect(data.messages).toMatchObject([{ batch_id, recipients: "Office A, Office B (sending)" }]);
-  expect((await account(args("/account", cookie))).messageAdded).toBe(false);
+  expect(await accountHtml("/account", cookie)).not.toContain("We added the message");
   const html = render(<Account {...({ loaderData: data } as ComponentProps<typeof Account>)} />);
   expect(html).toMatch(/role="status"[^>]*>We added the message you just sent to your account\./);
 });
 
 it("keeps claimed holds cancellable from the receipt and removes remaining holds on account deletion", async () => {
-  const { userId, session: cookie } = await existingAccount();
+  const { session: cookie } = await existingAccount();
   const ids: string[] = [];
   const batch_id = crypto.randomUUID();
   for (const bio_id of ["Z000001", "Z000002"]) {
@@ -182,15 +324,38 @@ it("keeps claimed holds cancellable from the receipt and removes remaining holds
     ids.push(id);
   }
   const path = await receipt(ids);
-  const { saveHref } = await sent(args(path, await cookieFor(ids)));
+  const browser = await cookieFor(ids);
+  const { saveHref } = await sent(args(path, browser));
   const next = new URL(saveHref!, origin).searchParams.get("next")!;
-  await redirected(account(args(next, cookie)));
+  await redirected(account(args(next, cookie + "; " + browser)));
   const history = async () => (await account(args("/account", cookie))).messages[0].recipients;
   expect(await history()).toBe("Z000001 (waiting for a form fix), Z000002 (waiting for a form fix)");
   const r = new URL(path, origin).searchParams.get("r")!;
   await redirected(updateReceipt(args(path, cookie, { r, intent: "cancel-held", id: ids[0] })));
   expect(await history()).toBe("Z000001 (not sent: you cancelled it), Z000002 (waiting for a form fix)");
-  await deleteAccount(env.DB, userId);
+  await redirected(accountAction(args("/account", cookie, { intent: "delete", confirm: "delete" })));
   expect(await env.DB.prepare("SELECT count(*) FROM held_letters").first("count(*)")).toBe(0);
   expect(await env.DB.prepare("SELECT count(*) FROM message_submissions WHERE batch_id = ? AND user_id IS NULL").bind(batch_id).first("count(*)")).toBe(2);
+});
+
+it.each(["delete", "signout"])("clears pending sends alongside the session on %s", async (intent) => {
+  const { session } = await existingAccount();
+  const id = await insertSubmission(env.DB);
+  const browser = await cookieFor([id]);
+  const next = await destination([id], browser);
+  const cookie = session + "; " + browser;
+  // Another tab may still have the old cookie while the claim is in flight.
+  const claimed = await redirected(account(args(next, cookie)));
+  expect(claimed.path).toBe("/account?saved=1");
+  expect(await owner(id)).not.toBeNull();
+  const response = await accountAction(args("/account", cookie, { intent, confirm: "delete" })).catch((e) => e);
+  expect(response.status).toBe(302);
+  const cookies: string[] = response.headers.getSetCookie();
+  expect(cookies).toContainEqual(expect.stringMatching(/^dio_session=.*Max-Age=0/));
+  expect(cookies).toContainEqual(expect.stringMatching(/^dio_guest_sent=.*Max-Age=0/));
+  if (intent === "delete") {
+    const other = await existingAccount();
+    expect((await redirected(account(args(next, other.session)))).path).toBe("/account?saved=0");
+    expect(await owner(id)).toBeNull();
+  }
 });

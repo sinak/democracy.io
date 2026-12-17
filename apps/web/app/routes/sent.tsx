@@ -5,8 +5,9 @@ import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
-import { signValue, verifyValue } from "~/lib/crypto.server";
-import { clientIp, sessionSecret } from "~/lib/flow.server";
+import { getUser } from "~/lib/auth.server";
+import { readReceipt, saveLettersHref, saveLettersRef, signReceipt, type Outcome } from "~/lib/receipts.server";
+import { clientIp } from "~/lib/flow.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { hashIp } from "~/lib/crypto.server";
 import { hit } from "~/lib/rate-limit.server";
@@ -21,19 +22,6 @@ import { getCampaignBySlug } from "~/lib/campaigns.server";
 import { EmbedFrame, useEmbedSent, NewTab, outside, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
-
-interface Outcome {
-  id: string;
-  name: string;
-  status: "success" | "captcha_needed" | "queued" | "held" | "cancelled" | "error";
-  captchaUrl?: string;
-  bioguideId: string;
-}
-interface SentResult {
-  outcomes: Outcome[];
-  campaign: { slug: string; title: string } | null;
-  signedIn: boolean;
-}
 
 export function meta({ matches }: Route.MetaArgs) {
   return [
@@ -65,9 +53,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const embed = readEmbed(url.searchParams);
   const r = url.searchParams.get("r");
-  const result = await verifyValue<SentResult>(sessionSecret(), r);
-  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
-  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  const result = await readReceipt(r);
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const { index } = await getLegislatorData();
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
@@ -80,13 +67,19 @@ export async function loader({ request }: Route.LoaderArgs) {
   );
   const retry = new URL(request.url).searchParams.get("retry");
   // The receipt holds each office's status at send time; background deliveries finish later.
-  const outcomes = await currentOutcomes(result.outcomes);
+  const { outcomes, hasUnowned } = await currentOutcomes(result.outcomes);
   const campaign = result.campaign ? await getCampaignBySlug(env.DB, result.campaign.slug).catch(() => null) : null;
   const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
     ? campaignUrl(campaign.next_step_url, true) : null;
   const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
-  // Older receipts included a subject and email. Keep those out of the page as well.
-  return { nextStep, r: r!, result: { campaign: result.campaign, signedIn: result.signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
+  const user = !result.signedIn && !embed ? await getUser(env.DB, request) : null;
+  const signedIn = result.signedIn || Boolean(user);
+  const { allDone, onItsWay } = deliverySummary(outcomes);
+  const canSave = !embed && !result.signedIn && allDone && onItsWay > 0;
+  const saveHref = canSave && !user ? await saveLettersHref(request, outcomes) : null;
+  const ref = canSave && user && hasUnowned ? await saveLettersRef(request, outcomes) : null;
+  const saveAccount = user && ref ? { email: user.email, id: user.id, ref } : null;
+  return { nextStep, saveHref, saveAccount, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
 /**
@@ -94,13 +87,13 @@ export async function loader({ request }: Route.LoaderArgs) {
  * "Delivered" or "Didn't go through" once the background delivery is done. A CAPTCHA still waiting
  * keeps the receipt's image; a database hiccup keeps the receipt as it was.
  */
-async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
+async function currentOutcomes(outcomes: Outcome[]) {
   const ids = outcomes.map((o) => o.id).slice(0, 10);
-  if (!ids.length) return outcomes;
+  if (!ids.length) return { outcomes, hasUnowned: false };
   // With its hold, in one read: 'held' while we keep a letter its office's form rejected, 'cancelled' if the sender stopped it.
-  const rows = await env.DB.prepare(`SELECT m.id, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
+  const rows = await env.DB.prepare(`SELECT m.id, m.user_id IS NULL AS unowned, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
     .bind(...ids)
-    .all<{ id: string; delivery_status: string }>()
+    .all<{ id: string; delivery_status: string; unowned: number }>()
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
@@ -115,7 +108,7 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
       .catch(() => {});
     for (const id of dead) now.set(id, "error");
   }
-  return outcomes.map((o) => {
+  const current = outcomes.map((o): Outcome => {
     const status = now.get(o.id);
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
@@ -123,6 +116,7 @@ async function currentOutcomes(outcomes: Outcome[]): Promise<Outcome[]> {
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     return o;
   });
+  return { outcomes: current, hasUnowned: rows.some((row) => row.unowned && row.delivery_status !== "cancelled") };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -130,9 +124,8 @@ export async function action({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
   const embed = readEmbed(url.searchParams);
   const r = String(form.get("r") ?? "");
-  const result = await verifyValue<SentResult>(sessionSecret(), r);
-  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
-  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  const result = await readReceipt(r);
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
   if (form.get("intent") === "cancel-held") {
     // Only a letter on this receipt. Once it's being resent it can't be stopped.
@@ -152,7 +145,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const res = await solveCaptcha({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, id, answer);
   if (res.status === "error" && res.transient) return data({ error: "That didn't go through. Please try again in a moment.", id }, { status: 502 });
-  const next: SentResult = {
+  const token = await signReceipt({
     ...result,
     outcomes: result.outcomes.map((o) =>
       o.id !== id
@@ -163,8 +156,7 @@ export async function action({ request }: Route.ActionArgs) {
             ? { ...o, status: "error", captchaUrl: undefined }
             : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
     ),
-  };
-  const token = await signValue(sessionSecret(), next, 6 * 3600);
+  });
   // Always navigate to the new receipt so the page shows the office's current image.
   throw redirect(receiptHref(url, embed, token, res.status === "captcha_needed" ? id : undefined));
 }
@@ -178,17 +170,22 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
   error: { text: "Didn't go through", tone: "text-danger" },
 };
 
+function deliverySummary(outcomes: Outcome[]) {
+  const captchas = outcomes.filter((o) => o.status === "captcha_needed");
+  const allDone = captchas.length === 0;
+  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const held = outcomes.filter((o) => o.status === "held");
+  // Offices that have it, or will: what the share and thank-you sections are about.
+  const onItsWay = delivered + held.length;
+  return { captchas, allDone, delivered, held, onItsWay };
+}
+
 export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const { result, site, nextStep } = loaderData;
   const r = loaderData.r;
   const embed = useEmbed();
   const nav = useNavigation();
-  const captchas = result.outcomes.filter((o) => o.status === "captcha_needed");
-  const allDone = captchas.length === 0;
-  const delivered = result.outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
-  const held = result.outcomes.filter((o) => o.status === "held");
-  // Offices that have it, or will: what the share and thank-you sections are about.
-  const onItsWay = delivered + held.length;
+  const { captchas, allDone, delivered, held, onItsWay } = deliverySummary(result.outcomes);
   useEmbedSent(Boolean(embed) && allDone && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
   const failed = result.outcomes.filter((o) => o.status === "error").map((o) => o.bioguideId);
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
@@ -360,6 +357,29 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </div>
         )}
 
+        {(loaderData.saveHref || loaderData.saveAccount) && !embed && (
+          <section aria-labelledby="save-h" className="flex flex-col gap-2 rounded-xl border border-line p-6">
+            <h2 id="save-h" className="font-display text-xl font-semibold">
+              {result.signedIn ? "Add this message to your account" : "Save this message to your account"}
+            </h2>
+            {loaderData.saveAccount ? (
+              <Form method="post" action="/account" className="flex flex-col gap-2">
+                <input type="hidden" name="intent" value="save-guest" />
+                <input type="hidden" name="ref" value={loaderData.saveAccount.ref} />
+                <input type="hidden" name="account" value={loaderData.saveAccount.id} />
+                <p className="text-[15px] text-body">You sent this before signing in. Add it to the history for {loaderData.saveAccount.email}.</p>
+                <button className={buttonOutline + " self-start"} disabled={nav.state !== "idle"}>Add this message</button>
+              </Form>
+            ) : (
+              <>
+                <p className="text-[15px] text-body">Sign in or create a free account and we'll add this message to your history. No password: we email you a link.</p>
+                <p className="text-sm text-muted">This works in this browser for 6 hours after sending.</p>
+                {loaderData.saveHref && <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>Sign in or create an account</Link>}
+              </>
+            )}
+          </section>
+        )}
+
         {/* Asked once per browser, and not inside another site's page, where "the old site" means nothing. */}
         {allDone && onItsWay > 0 && !embed && <SiteSurvey />}
 
@@ -371,11 +391,12 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {!result.signedIn && allDone && !embed && (
+        {!result.signedIn && allDone && !embed && !loaderData.saveHref && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 className="font-display text-xl font-semibold">Save time next time</h2>
-            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
+            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of messages you send while signed in. No password: we email you a sign-in link.</p>
             <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
+            <p className="text-sm text-muted">Already have an account? <Link className="-my-2 inline-flex min-h-[44px] items-center underline" to="/sign-in?next=/account">Sign in</Link></p>
           </section>
         )}
         {allDone && <div className="flex flex-wrap gap-3">

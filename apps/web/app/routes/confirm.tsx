@@ -3,13 +3,15 @@ import type { Route } from "./+types/confirm";
 import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
-import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
+import { hashIp, sha256Hex } from "~/lib/crypto.server";
+import { guestSendHeaders, newReceipt } from "~/lib/receipts.server";
 import { fillFields, officeFields } from "~/lib/office-fields";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
+import { readEmbed } from "~/lib/embed";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
-import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
+import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
 import { hit } from "~/lib/rate-limit.server";
@@ -155,17 +157,11 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: ["Something went wrong before your message was sent. Nothing went out: please try again."] }, { status: 500 });
   }
   await finishPendingSend(env.DB, claimed.id);
-  const p = pending;
-  const result = await signValue(
-    sessionSecret(),
-    {
-      outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
-      campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
-      signedIn: Boolean(owner),
-    },
-    6 * 3600,
-  );
-  throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+  const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner));
+  // A signed-in visitor with a different email is neither the owner nor a guest.
+  const guest = !user && !readEmbed(new URL(request.url).searchParams);
+  const headers = guest ? await guestSendHeaders(request, outcomes) : undefined;
+  throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
 }
 
 export default function Confirm({ loaderData, actionData }: Route.ComponentProps) {

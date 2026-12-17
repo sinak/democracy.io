@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 13, 2026">
+    <ProsePage title="Privacy policy" updated="December 17, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -73,6 +73,13 @@ export default function Privacy() {
       <h2>Accounts (optional)</h2>
       <ul>
         <li>An account stores your email, and, if you choose, your name, phone and short "about you" facts. These are private.</li>
+        <li>
+          We don't link guest messages to an account unless you choose to save them from the receipt in the same browser.
+          A cookie keeps a random reference and the message IDs for each send. After saving, your account ID replaces the
+          message IDs in the cookie. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
+          plus an hour to finish signing in. When you save a message this way, the sign-in email and our sign-in records
+          carry only that random reference, not the message IDs.
+        </li>
         <li>Your profile is private unless you choose otherwise. A public profile never shows your address, email or phone.</li>
         <li>Public letters show only your first name and state, and only when you tick the box for that letter.</li>
       </ul>

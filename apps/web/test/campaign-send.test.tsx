@@ -14,6 +14,9 @@ import { outbox } from "../app/lib/email.server";
 import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
+import { action as confirm } from "../app/routes/confirm";
+import { guestSentCookie as guest } from "../app/lib/receipts.server";
+import { createPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
@@ -23,6 +26,7 @@ const email = [crypto.randomUUID(), "example.test"].join("@");
 const subject = "Action for [STATE] from [MEMBER]";
 const letter = "Please support schools across [STATE] in the [CHAMBER], [MEMBER].";
 const delivered = new Map<string, string>();
+let deliveryStatus = "success";
 let cookie: string;
 let address: string;
 beforeAll(async () => {
@@ -52,11 +56,12 @@ beforeAll(async () => {
     if (!String(url).endsWith("/fill-out-form")) throw new Error("Unexpected service");
     const { bio_id, fields } = JSON.parse(String(init.body));
     delivered.set(bio_id, fields.$MESSAGE);
-    return Response.json({ status: "success" });
+    return Response.json({ status: deliveryStatus });
   });
 });
 beforeEach(() => {
   outbox.messages = [];
+  deliveryStatus = "success";
   delivered.clear();
 });
 afterAll(() => {
@@ -70,13 +75,13 @@ function render(page: React.ReactNode) {
   return renderToStaticMarkup(<RouterProvider router={router} />);
 }
 
-async function send(slug: string, signedIn: boolean) {
+async function send(slug: string, signedIn: boolean, embed = false) {
   const body = new FormData();
   const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message: letter, copy: "on" };
   for (const [key, value] of Object.entries(values)) body.set(key, value);
   body.append("to", "Z000001");
   body.append("to", "Z000002");
-  const request = new Request("https://democracy.io/write", { method: "POST", body, headers: signedIn ? { cookie } : {} });
+  const request = new Request("https://democracy.io/write" + (embed ? "?embed=1" : ""), { method: "POST", body, headers: signedIn ? { cookie } : {} });
   const response = await write({ request } as never).catch((e) => e);
   expect(response).toBeInstanceOf(Response);
   expect(response.status).toBe(302);
@@ -85,7 +90,14 @@ async function send(slug: string, signedIn: boolean) {
   const payload = await verifyValue(env.SESSION_SECRET!, receipt.searchParams.get("r"));
   expect(payload).not.toHaveProperty("email");
   expect(payload).not.toHaveProperty("subject");
-  const data = await sentLoader({ request: new Request(receipt) } as never);
+  const setCookie = response.headers.get("Set-Cookie");
+  if (signedIn || embed || deliveryStatus === "error") expect(setCookie).toBeNull();
+  else {
+    expect(setCookie).toMatch(/^__Host-dio_guest_sent=/);
+    expect(setCookie).not.toMatch(/;\s*domain=/i);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=25200"]) expect(setCookie.split("; ")).toContain(attr);
+  }
+  const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: setCookie?.split(";")[0] ?? "" } }) } as never);
   return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
 }
 
@@ -131,6 +143,8 @@ it("keeps guest links opaque and shows the first filled letter with a signature 
   const html = await send("campaign-without-step", false);
   expect(html).not.toContain("Added by the campaign organizer");
   expect(html).not.toContain("Learn more");
+  expect(html).toContain("Save this message to your account");
+  expect(html).toContain('href="/sign-in?next=%2Faccount%3Fsave%3D');
   const emailCopy = outbox.messages![0];
   expect(emailCopy.text).not.toMatch(/Please support|Action for|First Last/);
   const url = new URL(emailCopy.text.match(/https:\/\/[^\s]+/)![0]);
@@ -152,6 +166,67 @@ it("leaves non-campaign brackets literal, records no category and shows no organ
   for (const row of rows.results) {
     expect(row.personalization).toBeNull();
     expect(row.message_body).toContain("[MEMBER]");
+  }
+});
+
+it("does not set a guest cookie for embedded sends", async () => {
+  const html = await send("campaign-without-step", false, true);
+  expect(html).not.toContain("Save this message to your account");
+});
+
+it("leaves the guest cookie alone when every office fails on write", async () => {
+  deliveryStatus = "error";
+  const html = await send("", false);
+  expect(html).toContain("Save time next time");
+});
+
+async function confirmGuest(browser: string) {
+  const { token } = await createPendingSend(env.DB, {
+    address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
+    bioguideIds: ["Z000001"], subject, message: letter, campaignSlug: null, client: null,
+    sender: { firstName: "A", lastName: "B", email: [crypto.randomUUID(), "example.test"].join("@") },
+  });
+  const request = new Request("https://democracy.io/confirm", {
+    method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: "Z000001" }),
+    headers: { cookie: browser },
+  });
+  const response = await confirm({ request } as never).catch((e) => e);
+  expect(response.status).toBe(302);
+  return { response, request };
+}
+
+it("leaves the guest cookie alone when every office fails on confirmation", async () => {
+  deliveryStatus = "error";
+  const { response } = await confirmGuest("");
+  expect(response.headers.get("Set-Cookie")).toBeNull();
+});
+
+it("evicts the oldest whole send on confirmation, but never offers it to a different signed-in account", async () => {
+  const sends = Array.from({ length: 10 }, () => ({
+    ref: crypto.randomUUID().replaceAll("-", ""),
+    ids: Array.from({ length: 3 }, () => crypto.randomUUID()),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  }));
+  const prior = await guest.serialize(await signValue(env.SESSION_SECRET!, { kind: "guest-sent", sends }));
+  for (const signedIn of [false, true]) {
+    const { response, request } = await confirmGuest(signedIn ? cookie : prior.split(";")[0]);
+    const receipt = new URL(response.headers.get("Location"), request.url);
+    const data = await sentLoader({ request: new Request(receipt) } as never);
+    const id = data.result.outcomes[0].id;
+    expect(await env.DB.prepare("SELECT user_id FROM message_submissions WHERE id = ?").bind(id).first()).toEqual({ user_id: null });
+    const header = response.headers.get("Set-Cookie");
+    if (signedIn) {
+      expect(header).toBeNull();
+    } else {
+      expect(header.length).toBeLessThan(4096);
+      const value = await guest.parse(header);
+      expect(await verifyValue(env.SESSION_SECRET!, value)).toEqual({
+        kind: "guest-sent",
+        sends: [...sends.slice(1), { ref: expect.stringMatching(/^[a-f0-9]{32}$/), ids: [id], exp: expect.any(Number) }],
+      });
+      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 23_400_000)).not.toBeNull();
+      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 25_201_000)).toBeNull();
+    }
   }
 });
 

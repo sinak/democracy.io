@@ -81,7 +81,9 @@ export default function SignIn({ loaderData, actionData }: Route.ComponentProps)
             <div>
               <h1 className="font-display text-4xl font-bold">Sign in or create an account</h1>
               <p className="mt-3 text-[17px] text-body">
-                No password. We'll email you a link. An account is optional: it saves your details and keeps a history of what you've sent.
+                {loaderData.next.startsWith("/account?save=")
+                  ? "No password. We'll email you a link, and once you're signed in we'll add the message you just sent to your account."
+                  : "No password. We'll email you a link. An account is optional: it saves your details and keeps a history of what you've sent."}
               </p>
             </div>
             <Form method="post" action={`/sign-in?next=${encodeURIComponent(loaderData.next)}`} className="flex flex-col gap-3.5">

@@ -1,4 +1,5 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { claimGuestLetters, guestSentCookie } from "~/lib/receipts.server";
 import { messageHistory } from "~/lib/account.server";
 import { HANDLE_INPUT } from "~/lib/constants";
 import { campaignStatusLabel } from "~/lib/campaign-status";
@@ -17,6 +18,15 @@ export function meta() {
 
 export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(env.DB, request);
+  const query = new URL(request.url).searchParams;
+  const token = query.get("save");
+  if (token !== null) {
+    // Intentional GET after email sign-in. The signed bearer token can attach only
+    // recent, unowned submissions from one receipt to the current account.
+    if (!(await claimGuestLetters(env.DB, user.id, token))) throw redirect("/account");
+    // History groups all offices on a receipt into one message.
+    throw redirect("/account?saved=1", { headers: { "Set-Cookie": await guestSentCookie.serialize("", { maxAge: 0 }) } });
+  }
   const [profile, saved, facts, messages, campaigns] = await Promise.all([
     env.DB.prepare("SELECT handle, display_name, bio, visibility, show_topics, show_campaigns, show_letters, moderation_status FROM profiles WHERE user_id = ?")
       .bind(user.id)
@@ -31,6 +41,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   if (!profile?.visibility) throw redirect("/welcome?next=/account");
   return {
     email: user.email,
+    messageAdded: query.get("saved") === "1",
     profile,
     saved,
     facts: facts.results,
@@ -139,6 +150,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
         </div>
 
         <Section id="msgs-h" title="Messages you've sent">
+          {d.messageAdded && <p role="status" className="font-medium text-success">We added the message you just sent to your account.</p>}
           {d.messages.length === 0 ? (
             <p className="text-body">Nothing yet. <Link to="/">Write to your legislators</Link>.</p>
           ) : (

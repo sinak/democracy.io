@@ -32,7 +32,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 // Pages whose URLs carry signed tokens (an address, a receipt, a sign-in or confirm link), and
 // their .data loader requests: never stored by browsers or shared caches, signed in or not.
-const NO_STORE_PATHS = /^\/(?:write|sent|copy|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
+const NO_STORE_PATHS = /^\/(?:write|sent|copy|sign-in|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
 
 /**
  * Sentry cron monitor for each schedule in wrangler.jsonc, with the schedule in Sentry's standard

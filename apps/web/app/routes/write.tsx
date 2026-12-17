@@ -5,7 +5,8 @@ import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelCla
 import { WritingHelp, type MessageNote } from "~/components/writing-help";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
-import { hashIp, sha256Hex, signValue } from "~/lib/crypto.server";
+import { hashIp, sha256Hex } from "~/lib/crypto.server";
+import { newReceipt, rememberGuestSend } from "~/lib/receipts.server";
 import {
   clientIp,
   districtLabel,
@@ -14,7 +15,6 @@ import {
   readAddress,
   greetingFor,
   recipientName,
-  sessionSecret,
 } from "~/lib/flow.server";
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
 import { formatPhone, validateSend } from "~/lib/send.server";
@@ -295,16 +295,11 @@ export async function action({ request }: Route.ActionArgs) {
     }).catch(() => {});
   }
 
-  const result = await signValue(
-    sessionSecret(),
-    {
-      outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
-      campaign: joined ? { slug: joined.campaign.slug, title: joined.campaign.title } : null,
-      signedIn: Boolean(user),
-    },
-    6 * 3600,
-  );
-  if (!embed) throw redirect(`/sent?r=${encodeURIComponent(result)}`);
+  const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(user));
+  if (!embed) {
+    const headers = user ? undefined : { "Set-Cookie": await rememberGuestSend(request, outcomes) };
+    throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
+  }
   // Embedded: keep the options, and what the form was about for "Write another message".
   const start = new URLSearchParams({ r: result });
   for (const k of ["c", "to", "topic"]) {

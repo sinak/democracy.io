@@ -5,8 +5,9 @@ import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
-import { signValue, verifyValue } from "~/lib/crypto.server";
-import { clientIp, sessionSecret } from "~/lib/flow.server";
+import { getUser } from "~/lib/auth.server";
+import { readReceipt, saveLettersHref, signReceipt, type Outcome } from "~/lib/receipts.server";
+import { clientIp } from "~/lib/flow.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { hashIp } from "~/lib/crypto.server";
 import { hit } from "~/lib/rate-limit.server";
@@ -21,19 +22,6 @@ import { getCampaignBySlug } from "~/lib/campaigns.server";
 import { EmbedFrame, useEmbedSent, NewTab, outside, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed, withEmbed, type EmbedOptions } from "~/lib/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
-
-interface Outcome {
-  id: string;
-  name: string;
-  status: "success" | "captcha_needed" | "queued" | "held" | "cancelled" | "error";
-  captchaUrl?: string;
-  bioguideId: string;
-}
-interface SentResult {
-  outcomes: Outcome[];
-  campaign: { slug: string; title: string } | null;
-  signedIn: boolean;
-}
 
 export function meta({ matches }: Route.MetaArgs) {
   return [
@@ -65,9 +53,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
   const embed = readEmbed(url.searchParams);
   const r = url.searchParams.get("r");
-  const result = await verifyValue<SentResult>(sessionSecret(), r);
-  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
-  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  const result = await readReceipt(r);
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const { index } = await getLegislatorData();
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
@@ -85,8 +72,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
     ? campaignUrl(campaign.next_step_url, true) : null;
   const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
-  // Older receipts included a subject and email. Keep those out of the page as well.
-  return { nextStep, r: r!, result: { campaign: result.campaign, signedIn: result.signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
+  const signedIn = result.signedIn || (!embed && Boolean(await getUser(env.DB, request)));
+  const saveHref = !signedIn && !embed && !outcomes.some((o) => o.status === "captcha_needed")
+    ? await saveLettersHref(request, outcomes) : null;
+  return { nextStep, saveHref, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
 /**
@@ -130,9 +119,8 @@ export async function action({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
   const embed = readEmbed(url.searchParams);
   const r = String(form.get("r") ?? "");
-  const result = await verifyValue<SentResult>(sessionSecret(), r);
-  // Other signed values (an address, a copy link) share the secret: only a receipt has outcomes.
-  if (!result || !Array.isArray(result.outcomes)) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
+  const result = await readReceipt(r);
+  if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
   const id = String(form.get("id") ?? "");
   if (form.get("intent") === "cancel-held") {
     // Only a letter on this receipt. Once it's being resent it can't be stopped.
@@ -152,7 +140,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
   const res = await solveCaptcha({ db: env.DB, relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET } }, id, answer);
   if (res.status === "error" && res.transient) return data({ error: "That didn't go through. Please try again in a moment.", id }, { status: 502 });
-  const next: SentResult = {
+  const token = await signReceipt({
     ...result,
     outcomes: result.outcomes.map((o) =>
       o.id !== id
@@ -163,8 +151,7 @@ export async function action({ request }: Route.ActionArgs) {
             ? { ...o, status: "error", captchaUrl: undefined }
             : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
     ),
-  };
-  const token = await signValue(sessionSecret(), next, 6 * 3600);
+  });
   // Always navigate to the new receipt so the page shows the office's current image.
   throw redirect(receiptHref(url, embed, token, res.status === "captcha_needed" ? id : undefined));
 }
@@ -373,9 +360,21 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
 
         {!result.signedIn && allDone && !embed && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
-            <h2 className="font-display text-xl font-semibold">Save time next time</h2>
-            <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
-            <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
+            {loaderData.saveHref ? (
+              <>
+                <h2 className="font-display text-xl font-semibold">Save this message to an account</h2>
+                <p className="text-[15px] text-body">Create a free account now and we'll add this message to it, so you can see what you've sent. It also remembers your details next time. No password: we email you a sign-in link.</p>
+                <p className="text-sm text-muted">We don't keep your email with messages sent as a guest, so this only works now, from this browser.</p>
+                <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>Create an account</Link>
+                <p className="text-sm text-muted">Already have one? <Link to={loaderData.saveHref}>Sign in</Link></p>
+              </>
+            ) : (
+              <>
+                <h2 className="font-display text-xl font-semibold">Save time next time</h2>
+                <p className="text-[15px] text-body">A free account remembers your details and keeps a history of what you've sent. No password: we email you a sign-in link.</p>
+                <Link to="/sign-in?next=/account" className={buttonOutline + " self-start"}>Create an account</Link>
+              </>
+            )}
           </section>
         )}
         {allDone && <div className="flex flex-wrap gap-3">

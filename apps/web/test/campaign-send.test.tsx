@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createMemoryRouter, RouterProvider } from "react-router";
+import { createCookie, createMemoryRouter, RouterProvider } from "react-router";
 import { LegislatorIndex } from "@dio/core";
 import { freshDb } from "./helpers/d1";
 import { withForeignDefaults } from "./helpers/foreign-defaults";
@@ -14,6 +14,8 @@ import { outbox } from "../app/lib/email.server";
 import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
+import { action as confirm } from "../app/routes/confirm";
+import { createPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
@@ -70,13 +72,13 @@ function render(page: React.ReactNode) {
   return renderToStaticMarkup(<RouterProvider router={router} />);
 }
 
-async function send(slug: string, signedIn: boolean) {
+async function send(slug: string, signedIn: boolean, embed = false) {
   const body = new FormData();
   const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message: letter, copy: "on" };
   for (const [key, value] of Object.entries(values)) body.set(key, value);
   body.append("to", "Z000001");
   body.append("to", "Z000002");
-  const request = new Request("https://democracy.io/write", { method: "POST", body, headers: signedIn ? { cookie } : {} });
+  const request = new Request("https://democracy.io/write" + (embed ? "?embed=1" : ""), { method: "POST", body, headers: signedIn ? { cookie } : {} });
   const response = await write({ request } as never).catch((e) => e);
   expect(response).toBeInstanceOf(Response);
   expect(response.status).toBe(302);
@@ -85,7 +87,13 @@ async function send(slug: string, signedIn: boolean) {
   const payload = await verifyValue(env.SESSION_SECRET!, receipt.searchParams.get("r"));
   expect(payload).not.toHaveProperty("email");
   expect(payload).not.toHaveProperty("subject");
-  const data = await sentLoader({ request: new Request(receipt) } as never);
+  const setCookie = response.headers.get("Set-Cookie");
+  if (signedIn || embed) expect(setCookie).toBeNull();
+  else {
+    expect(setCookie).toMatch(/^dio_guest_sent=/);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=21600"]) expect(setCookie).toContain(attr);
+  }
+  const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: setCookie?.split(";")[0] ?? "" } }) } as never);
   return render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />);
 }
 
@@ -131,6 +139,8 @@ it("keeps guest links opaque and shows the first filled letter with a signature 
   const html = await send("campaign-without-step", false);
   expect(html).not.toContain("Added by the campaign organizer");
   expect(html).not.toContain("Learn more");
+  expect(html).toContain("Save this message to an account");
+  expect(html).toContain('href="/sign-in?next=%2Faccount%3Fsave%3D');
   const emailCopy = outbox.messages![0];
   expect(emailCopy.text).not.toMatch(/Please support|Action for|First Last/);
   const url = new URL(emailCopy.text.match(/https:\/\/[^\s]+/)![0]);
@@ -152,6 +162,43 @@ it("leaves non-campaign brackets literal, records no category and shows no organ
   for (const row of rows.results) {
     expect(row.personalization).toBeNull();
     expect(row.message_body).toContain("[MEMBER]");
+  }
+});
+
+it("does not set a guest cookie for embedded sends", async () => {
+  const html = await send("campaign-without-step", false, true);
+  expect(html).not.toContain("Save this message to an account");
+});
+
+it("merges a confirmed guest send into the newest 30 ids, but never offers it to a different signed-in account", async () => {
+  const guest = createCookie("dio_guest_sent");
+  const ids = Array.from({ length: 30 }, () => crypto.randomUUID());
+  const prior = await guest.serialize(await signValue(env.SESSION_SECRET!, { kind: "guest-sent", ids }));
+  for (const signedIn of [false, true]) {
+    const { token } = await createPendingSend(env.DB, {
+      address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
+      bioguideIds: ["Z000001"], subject, message: letter, campaignSlug: null, client: null,
+      sender: { firstName: "A", lastName: "B", email: [crypto.randomUUID(), "example.test"].join("@") },
+    });
+    const request = new Request("https://democracy.io/confirm", {
+      method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: "Z000001" }),
+      headers: { cookie: signedIn ? cookie : prior.split(";")[0] },
+    });
+    const response = await confirm({ request } as never).catch((e) => e);
+    expect(response.status).toBe(302);
+    const receipt = new URL(response.headers.get("Location"), request.url);
+    const data = await sentLoader({ request: new Request(receipt) } as never);
+    const id = data.result.outcomes[0].id;
+    expect(await env.DB.prepare("SELECT user_id FROM message_submissions WHERE id = ?").bind(id).first()).toEqual({ user_id: null });
+    const header = response.headers.get("Set-Cookie");
+    if (signedIn) {
+      expect(header).toBeNull();
+    } else {
+      expect(header.length).toBeLessThan(4096);
+      const value = await guest.parse(header);
+      expect(await verifyValue(env.SESSION_SECRET!, value)).toEqual({ kind: "guest-sent", ids: [...ids.slice(1), id] });
+      expect(await verifyValue(env.SESSION_SECRET!, value, Date.now() + 21_601_000)).toBeNull();
+    }
   }
 });
 

@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { parseRange, safeDetail, sendHealth, sourceLabel } from "../app/lib/send-health.server";
 import { bucketSlots, deliveredPct, verdict } from "../app/lib/send-health";
+import { deliveryHealth } from "../app/lib/alerts.server";
+import { campaignStats } from "../app/lib/campaign-stats.server";
+import { refreshRecentCounts } from "../app/lib/send-counts.server";
+import { checkFormHealth, officeDeliveryStats } from "../app/lib/triage.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
 let db: D1Database;
@@ -18,6 +22,33 @@ beforeEach(async () => {
 const FORM_ERR = "An error has occurred while filling out the remote form";
 
 describe("sendHealth", () => {
+  it("counts Action Network handoffs as pending sends, never failed, delivered or stuck", async () => {
+    for (let i = 0; i < 3; i++) {
+      await insertSubmission(db, {
+        bioguide_id: "B001243", campaign_id: "campaign", endpoint: "/write",
+        delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERR}`, submitted_at: "2026-12-12T04:30:00.000Z",
+      });
+    }
+    const h = await sendHealth(db, { range: "7d", now: NOW });
+    expect(h.totals).toMatchObject({ sends: 3, queuedAn: 3, queued: 0, stuck: 0, failed: 0, unknown: 0, delivered: 0 });
+    expect(h.sources[0]).toMatchObject({ waiting: 3, failed: 0 });
+    expect(h.recent).toEqual([]);
+    expect(await deliveryHealth(db, NOW)).toEqual({ attempts: 3, failures: 0, stuck: 0 });
+    expect(await officeDeliveryStats(db, NOW)).toEqual([{ bioguide_id: "B001243", attempts: 3, failures: 0, errors: null }]);
+    expect((await checkFormHealth(db, {}, { now: NOW })).flagged).toEqual([]);
+    await refreshRecentCounts(db, new Date(NOW));
+    expect(await db.prepare("SELECT people FROM send_counts WHERE scope = 'rep' AND key = 'B001243'").first("people")).toBe(3);
+    const stats = await campaignStats(db, { id: "campaign", ends_at: null, ends_tz: null }, { now: NOW });
+    expect(stats).toMatchObject({ sends: 3, onTheWay: 3, delivered: 0, failed: 0 });
+  });
+
+  it("clears a stale failing-form flag when only Action Network handoffs remain", async () => {
+    await db.prepare("INSERT INTO form_health (bioguide_id, status, failures, attempts, updated_at) VALUES ('B001243', 'failing', 3, 3, '2026-12-12T03:00:00.000Z')").run();
+    await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERR}`, submitted_at: "2026-12-12T04:30:00.000Z" });
+    await checkFormHealth(db, {}, { now: NOW });
+    expect(await db.prepare("SELECT status FROM form_health WHERE bioguide_id = 'B001243'").first("status")).toBe("ok");
+  });
+
   it("counts people, sends, office messages and outcomes in the range, leaving out test sends", async () => {
     // One person, one send to three offices: two delivered, Wyden failed.
     for (const [bio, name, status, err] of [
@@ -131,6 +162,7 @@ describe("sendHealth", () => {
       failed: 6,
       failedNoForm: 1,
       queued: 1,
+      queuedAn: 0,
       stuck: 1,
       captcha: 1,
       unsolved: 1,

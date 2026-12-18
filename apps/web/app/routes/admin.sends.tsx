@@ -173,7 +173,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
   const notDelivered = t.failed + t.unsolved;
   const settled = t.delivered + notDelivered;
   const rangeLabel = SEND_RANGES[d.range].label;
-  const waiting = t.queued + t.captcha;
+  const waiting = t.queued + t.queuedAn + t.captcha;
   const v = verdict(t);
   const fixable = t.failed - t.failedNoForm;
   const counting = [
@@ -306,6 +306,7 @@ export default function AdminSends({ loaderData }: Route.ComponentProps) {
                 waiting === 0
                   ? "Nothing in flight"
                   : [
+                      t.queuedAn ? `${fmt(t.queuedAn)} queued with Action Network` : "",
                       t.queued ? `${fmt(t.queued)} queued for retry${t.stuck ? ` (${fmt(t.stuck)} for over ${STUCK_AFTER_MINUTES} min)` : ""}` : "",
                       t.captcha ? `${fmt(t.captcha)} waiting on someone to finish a CAPTCHA` : "",
                     ]
@@ -739,7 +740,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
         </div>
       </details>
       <p className="text-[14px] text-muted">
-        Waiting means queued for a retry, or a CAPTCHA the sender may still finish (we wait {CAPTCHA_GIVE_UP_HOURS} hours). Older unfinished CAPTCHAs count
+        Waiting includes messages queued with Action Network (we get no delivery confirmation), local retries and a CAPTCHA the sender may still finish (we wait {CAPTCHA_GIVE_UP_HOURS} hours). Older unfinished CAPTCHAs count
         under Failed above.
       </p>
     </section>

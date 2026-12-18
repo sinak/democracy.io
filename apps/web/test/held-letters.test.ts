@@ -2,17 +2,18 @@
 // their senders emailed (Sina, 2026-12-13). Real local D1; only the relay is faked.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@dio/core", async (orig) => {
-  const core = await orig<typeof import("@dio/core")>();
-  return { ...core, noFormOffice: (id: string) => (id === "Z000001" ? { bioguide: "Z000001", name: "Sen. Test", reason: "no_form" as const, since: "2026-12-12" } : undefined) };
-});
+// Exercise the real office lookup with one no-form office also on the batch list.
+vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
+  default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
+}));
 import { verifyRelayRequest } from "@dio/core";
-import { formatPhone, processQueuedDelivery, sendMessages, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
+import { formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
   deliveredEmail,
   gaveUpEmail,
   holdable,
+  holdStatement,
   processResend,
   retryOfficeNow,
   runHeldLetters,
@@ -22,7 +23,7 @@ import {
 } from "../app/lib/held-letters.server";
 import { messageHistory } from "../app/lib/account.server";
 import { openValue, sealValue } from "../app/lib/crypto.server";
-import { freshDb } from "./helpers/d1";
+import { freshDb, insertSubmission } from "./helpers/d1";
 
 const SECRET = "x".repeat(40);
 const HOLD_SECRET = "s".repeat(40);
@@ -103,6 +104,131 @@ async function holdOne(email = "jo@example.com", r = schatz) {
   });
   return out[0];
 }
+
+describe("Action Network reCAPTCHA queue", () => {
+  const office = { ...hirono, bioguideId: "B001243" };
+  const failure = () => json({ status: "error", message: FORM_ERROR });
+
+  it("leaves only the matching form error with Action Network, with no retry or outcome email", async () => {
+    const { d, queued, sent, seen } = deps({ now: () => Date.now() + 15 * 86400_000 });
+    const jobs: QueuedDelivery[] = [];
+    const [out] = await sendMessages(req([office]), {
+      db, relay, defaultCampaignTag: "d", hold: { secret: HOLD_SECRET }, fetchImpl: d.fetchImpl,
+      queue: { send: async (job) => void jobs.push(job) },
+    });
+    expect(out.status).toBe("queued_an");
+    expect(out.error).toBeUndefined();
+    expect(await status(out.submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(await heldRow(out.submissionId)).toBeNull();
+    await runHeldLetters(d);
+    expect([seen.length, jobs.length, queued.length, sent.length]).toEqual([1, 0, 0, 0]);
+    const [other] = await sendMessages(req([office]), {
+      db, relay, defaultCampaignTag: "d", hold: { secret: HOLD_SECRET },
+      fetchImpl: fakeRelay(() => json({ status: "error", message: "Missing parameters ($PHONE)" })),
+    });
+    expect(other.status).toBe("error");
+  });
+
+  it("stops a repeated delivery job and a CAPTCHA follow-up once Phantom queues the letter", async () => {
+    const jobs: QueuedDelivery[] = [];
+    const [out] = await sendMessages(req([office]), {
+      db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay(() => json({}, 502)),
+      queue: { send: async (job) => void jobs.push(job) },
+    });
+    const seen: unknown[] = [];
+    const consumer = { db, relay, hold: { secret: HOLD_SECRET }, fetchImpl: fakeRelay(failure, seen) };
+    expect(await processQueuedDelivery(consumer, jobs[0], 1)).toBe("done");
+    await processQueuedDelivery(consumer, jobs[0], 2);
+    expect(await status(out.submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(await heldRow(out.submissionId)).toBeNull();
+    const id = await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "captcha_needed", delivery_uid: "uid" });
+    expect((await solveCaptcha(consumer, id, "answer")).status).toBe("queued_an");
+    await solveCaptcha(consumer, id, "again");
+    expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(seen).toHaveLength(2);
+  });
+
+  async function oldHold(ageDays: number, bioguide = "B001243") {
+    const id = await insertSubmission(db, { bioguide_id: bioguide, delivery_status: "error", delivery_error: FORM_ERROR });
+    await (await holdStatement(db, HOLD_SECRET, id, {
+      bio_id: bioguide, fields: { $EMAIL: req([]).sender.email }, campaign_tag: "d",
+    }, Date.now() - ageDays * 86400_000)).run();
+    return id;
+  }
+
+  it("keeps B000944 form failures held even though the YAML mentions reCAPTCHA", async () => {
+    const out = await holdOne(undefined, { ...office, bioguideId: "B000944" });
+    await runHeldLetters(deps().d);
+    expect(out.status).toBe("held");
+    expect(await heldRow(out.submissionId)).toMatchObject({ state: "waiting" });
+    expect(await status(out.submissionId)).toEqual({ delivery_status: "error", delivery_error: FORM_ERROR });
+  });
+
+  it.each(["expired", "delivered"])("preserves a pending %s email and its recorded outcome", async (notice) => {
+    const id = await oldHold(1);
+    const next = Date.now() + 3600_000;
+    await db.prepare("UPDATE held_letters SET state = 'notifying', notify = ?, outcome_at = ?, next_try_at = ? WHERE submission_id = ?")
+      .bind(notice, new Date().toISOString(), new Date(next).toISOString(), id).run();
+    if (notice === "delivered") {
+      await db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(id).run();
+    }
+    const { d, sent } = deps();
+    await runHeldLetters(d);
+    expect(await heldRow(id)).toMatchObject({ state: "notifying", notify: notice });
+    expect(await status(id)).toEqual(notice === "delivered"
+      ? { delivery_status: "success", delivery_error: null }
+      : { delivery_status: "error", delivery_error: FORM_ERROR });
+    expect(sent).toHaveLength(0);
+    await runHeldLetters({ ...d, now: () => next });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain(notice === "delivered" ? "was delivered" : "couldn't deliver");
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it.each(["hourly", "resend"])("honours a no-form listing before conversion during %s processing", async (path) => {
+    const id = await oldHold(1, "L000577");
+    const { d, seen, sent } = deps();
+    if (path === "hourly") {
+      await runHeldLetters(d);
+    } else {
+      await db.prepare("UPDATE held_letters SET state = 'queued', claim = 'old' WHERE submission_id = ?").bind(id).run();
+      await processResend(d, { kind: "resend", submissionId: id, claim: "old" });
+    }
+    expect(await status(id)).toEqual({ delivery_status: "error", delivery_error: "no_contact_form" });
+    expect(await heldRow(id)).toBeNull();
+    expect(seen).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain("no longer has a contact form");
+  });
+
+  it("retires old holds before probing or emailing, even on expiry", async () => {
+    const due = await oldHold(1);
+    const expired = await oldHold(15);
+    const pending = await oldHold(1);
+    await db.prepare("UPDATE held_letters SET state = 'queued', claim = 'old' WHERE submission_id = ?").bind(pending).run();
+    const { d, queued, sent } = deps();
+    await runHeldLetters(d);
+    expect(queued).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    for (const id of [due, expired, pending]) {
+      expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+      expect(await heldRow(id)).toBeNull();
+    }
+  });
+
+  it("blocks manual probes and consumes a probe queued before deploy without contacting Phantom", async () => {
+    const id = await oldHold(1);
+    const { d, queued, seen, sent } = deps();
+    expect(await retryOfficeNow(d, "B001243")).toBe("none");
+    expect(queued).toHaveLength(0);
+    await db.prepare("UPDATE held_letters SET state = 'queued', claim = 'old' WHERE submission_id = ?").bind(id).run();
+    await processResend(d, { kind: "resend", submissionId: id, probe: true, claim: "old" });
+    expect(seen).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    expect((await status(id))?.delivery_status).toBe("queued_an");
+    expect(await heldRow(id)).toBeNull();
+  });
+});
 
 describe("holding letters a broken form rejected", () => {
   it("keeps the letter, encrypted, while the record still says it wasn't delivered", async () => {

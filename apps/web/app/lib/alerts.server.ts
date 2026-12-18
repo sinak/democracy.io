@@ -50,7 +50,7 @@ export async function deliveryHealth(db: D1Database, now = Date.now()): Promise<
   const r = await db
     .prepare(
       `SELECT
-         sum(CASE WHEN submitted_at >= ? AND delivery_status IN ('success', 'error') THEN 1 ELSE 0 END) AS attempts,
+         sum(CASE WHEN submitted_at >= ? AND delivery_status IN ('success', 'queued_an', 'error') THEN 1 ELSE 0 END) AS attempts,
          sum(CASE WHEN submitted_at >= ? AND delivery_status = 'error' THEN 1 ELSE 0 END) AS failures,
          sum(CASE WHEN delivery_status = 'queued' AND submitted_at < ? THEN 1 ELSE 0 END) AS stuck
        FROM message_submissions WHERE submitted_at >= ?`,

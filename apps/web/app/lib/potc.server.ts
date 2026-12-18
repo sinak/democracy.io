@@ -1,6 +1,6 @@
 // Calls to Action Network's Phantom of the Capitol (POTC), always through the
 // fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
-import { parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { RECAPTCHA_OFFICES, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
@@ -215,8 +215,12 @@ export function d1FormCache(db: D1Database, now = () => new Date()): FormCache {
   };
 }
 
+export const AN_ASSUMED_PREFIX = "an_assumed: ";
+export const FORM_FILL_ERROR = /error has occurred while filling out the remote form/i;
+
 export interface DeliveryResult {
-  status: "success" | "captcha_needed" | "error";
+  /** queued_an is a handoff to Action Network. We get no later delivery confirmation. */
+  status: "success" | "captcha_needed" | "queued_an" | "error";
   captchaUrl?: string;
   uid?: string;
   error?: string;
@@ -229,22 +233,29 @@ function toResult(raw: { status?: string; url?: string; uid?: string; message?: 
   return { status: "error", error: (raw.message ?? raw.error ?? status) || "unknown" };
 }
 
+async function deliveryResult(res: Response, bioguideId: string): Promise<DeliveryResult> {
+  const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
+  const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: raw.message ?? `HTTP ${res.status}` };
+  // Only infer a handoff where Phantom's history shows six-hour batches.
+  // Keep the raw response for audit. Retrying here risks a duplicate.
+  if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && RECAPTCHA_OFFICES.includes(bioguideId)) {
+    return { status: "queued_an", error: AN_ASSUMED_PREFIX + result.error };
+  }
+  return result;
+}
+
 export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
   const res = await relayPost(cfg, "/fill-out-form", msg, fetchImpl);
-  const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
-  if (!res.ok) return { status: "error", error: raw.message ?? `HTTP ${res.status}` };
-  return toResult(raw);
+  return deliveryResult(res, msg.bio_id);
 }
 
 export async function fillOutCaptcha(
   cfg: RelayConfig,
-  solution: { uid: string; answer: string },
+  { bioguideId, uid, answer }: { bioguideId: string; uid: string; answer: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<DeliveryResult> {
-  const res = await relayPost(cfg, "/fill-out-captcha", solution, fetchImpl, 60_000);
-  const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
-  if (!res.ok) return { status: "error", error: raw.message ?? `HTTP ${res.status}` };
-  return toResult(raw);
+  const res = await relayPost(cfg, "/fill-out-captcha", { uid, answer }, fetchImpl, 60_000);
+  return deliveryResult(res, bioguideId);
 }
 
 /** Topic options for an office's $TOPIC field, as [label, value] pairs. */

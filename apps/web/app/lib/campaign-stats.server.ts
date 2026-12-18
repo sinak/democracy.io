@@ -82,6 +82,7 @@ export function outcomeSql(m = "m.", cutoff = "?2"): string {
   return `CASE lower(${heldStatusSql(m)})
     WHEN 'success' THEN 'delivered'
     WHEN 'queued' THEN 'waiting'
+    WHEN 'queued_an' THEN 'waiting'
     WHEN 'held' THEN 'waiting'
     WHEN 'captcha_needed' THEN CASE WHEN ${m}submitted_at >= ${cutoff} THEN 'waiting' ELSE 'failed' END
     ELSE 'failed' END`;

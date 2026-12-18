@@ -2,6 +2,7 @@ import { noFormOffice } from "@dio/core";
 import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS } from "~/lib/message-copy";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
@@ -110,6 +111,7 @@ async function currentOutcomes(outcomes: Outcome[]) {
   }
   const current = outcomes.map((o): Outcome => {
     const status = now.get(o.id);
+    if (status === "queued_an") return { ...o, status, captchaUrl: undefined };
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error" || status === "held" || status === "cancelled") return { ...o, status, captchaUrl: undefined };
@@ -150,11 +152,9 @@ export async function action({ request }: Route.ActionArgs) {
     outcomes: result.outcomes.map((o) =>
       o.id !== id
         ? o
-        : res.status === "success"
-          ? { ...o, status: "success", captchaUrl: undefined }
-          : res.status === "error"
-            ? { ...o, status: "error", captchaUrl: undefined }
-            : { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl },
+        : res.status === "captcha_needed"
+          ? { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl }
+          : { ...o, status: res.status, captchaUrl: undefined },
     ),
   });
   // Always navigate to the new receipt so the page shows the office's current image.
@@ -163,6 +163,7 @@ export async function action({ request }: Route.ActionArgs) {
 
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
   success: { text: "Delivered", tone: "text-success" },
+  queued_an: { text: ACTION_NETWORK_STATUS, tone: "text-body" },
   queued: { text: "Sending: we'll keep trying for you", tone: "text-body" },
   held: { text: "Waiting for a form fix", tone: "text-body" },
   cancelled: { text: "Not sent: you cancelled it", tone: "text-muted" },
@@ -173,7 +174,7 @@ const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
 function deliverySummary(outcomes: Outcome[]) {
   const captchas = outcomes.filter((o) => o.status === "captcha_needed");
   const allDone = captchas.length === 0;
-  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued").length;
+  const delivered = outcomes.filter((o) => o.status === "success" || o.status === "queued" || o.status === "queued_an").length;
   const held = outcomes.filter((o) => o.status === "held");
   // Offices that have it, or will: what the share and thank-you sections are about.
   const onItsWay = delivered + held.length;
@@ -268,6 +269,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <span className="font-semibold">{o.name}</span>
                 <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
               </div>
+              {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">
                   <input type="hidden" name="r" value={r} />

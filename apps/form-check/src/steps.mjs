@@ -49,6 +49,16 @@ export function parseMember(text) {
 
 export const BIOGUIDE = /^[A-Z]\d{6}$/;
 
+/** A Senate YAML is only a candidate. House messages go through CWC. */
+export function recaptchaCandidate(path, yaml) {
+  if (!/^members\/[A-Z]\d{6}\.yaml$/.test(path)) return null;
+  const member = parseMember(yaml);
+  if (path !== `members/${member.bioguide}.yaml`) return null;
+  const url = URL.parse(startUrl(member));
+  if (!url || !/^https?:$/.test(url.protocol) || !/(^|\.)senate\.gov$/.test(url.hostname)) return null;
+  return member.steps.some((s) => s.kind === "recaptcha") ? member.bioguide : null;
+}
+
 /** YAMLs for offices that take messages through the House's CWC API have a placeholder instead of a URL. */
 export function isStub(member) {
   const url = member.steps.find((s) => s.kind === "visit")?.url ?? "";

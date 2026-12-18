@@ -20,11 +20,11 @@
 // Only Phantom's "error has occurred while filling out the remote form" is held: the
 // answer a broken Senate form gives. Anything else (a missing field, our relay, a
 // CAPTCHA) stays a final failure, and TEST sends are never held.
-import { noFormOffice, type POTCMessage } from "@dio/core";
+import { RECAPTCHA_OFFICES, noFormOffice, type POTCMessage } from "@dio/core";
 import { HOLD_DAYS } from "./constants";
 import { openValue, randomToken, sealValue } from "./crypto.server";
 import { simpleHtml } from "./email-html";
-import { fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+import { AN_ASSUMED_PREFIX, FORM_FILL_ERROR, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { missingTopic } from "./send.server";
 
 export { HOLD_DAYS };
@@ -44,13 +44,11 @@ const NOTIFY_LEASE_MINUTES = 10;
 /** Outcome emails that keep failing are dropped (with the row) this long after the outcome. */
 const NOTIFY_GRACE_DAYS = 3;
 
-/** The answer Phantom gives when an office's form no longer matches its YAML. */
-const FORM_FILL_ERROR = /error has occurred while filling out the remote form/i;
 const TEST_SUBJECT = /^\s*TEST - please ignore/i;
 
 /** Whether a failed delivery should be kept and sent again later. */
 export function holdable(bioguideId: string, error: string | undefined | null, subject?: string | null): boolean {
-  if (noFormOffice(bioguideId)) return false;
+  if (noFormOffice(bioguideId) || RECAPTCHA_OFFICES.includes(bioguideId)) return false;
   if (subject && TEST_SUBJECT.test(subject)) return false;
   return FORM_FILL_ERROR.test(error ?? "");
 }
@@ -286,12 +284,28 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
 }
 
 /**
+ * Only form-fill errors were ever held. For verified offices, assume Action Network
+ * queued the job. Retire the hold and its encrypted payload together, leaving
+ * no-form offices and pending outcome emails to their usual handlers.
+ */
+async function retireRecaptchaHolds(db: D1Database) {
+  const ids = JSON.stringify(RECAPTCHA_OFFICES.filter((id) => !noFormOffice(id)));
+  const held = "bioguide_id IN (SELECT value FROM json_each(?)) AND state IN ('waiting', 'queued', 'sending') AND notify IS NULL";
+  await db.batch([
+    db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ? || coalesce(delivery_error, '')
+                WHERE delivery_status = 'error' AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(AN_ASSUMED_PREFIX, ids),
+    db.prepare(`DELETE FROM held_letters WHERE ${held}`).bind(ids),
+  ]);
+}
+
+/**
  * The hourly job: recovers lost resends, gives up on letters held too long or whose office
  * lost its form, retries outcome emails, and queues one probe per office that's due.
  */
 export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]; gaveUp: number }> {
   const now = nowOf(deps);
   const ts = iso(now);
+  await retireRecaptchaHolds(deps.db);
   await deps.db.batch([
     deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL WHERE state = 'queued' AND queued_at < ?").bind(iso(now - QUEUED_STALE_MINUTES * 60_000)),
     deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL WHERE state = 'sending' AND started_at < ?").bind(iso(now - SENDING_STALE_MINUTES * 60_000)),
@@ -356,6 +370,7 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
 
 /** Admin "Try again now" after a form fix: queues one probe for the office now, unless one is already out. */
 export async function retryOfficeNow(deps: HeldDeps, bioguideId: string): Promise<"queued" | "busy" | "none"> {
+  if (RECAPTCHA_OFFICES.includes(bioguideId)) return "none";
   const ts = iso(nowOf(deps));
   const busy = await deps.db.prepare("SELECT 1 AS x FROM held_letters WHERE bioguide_id = ? AND state IN ('queued', 'sending') LIMIT 1").bind(bioguideId).first();
   if (busy) return "busy";
@@ -386,12 +401,17 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     await drop();
     return;
   }
-  if (iso(now) >= row.expires_at) {
-    await finish(deps, row, "expired", job.claim);
-    return;
-  }
   if (noFormOffice(row.bioguide_id)) {
     await finish(deps, row, "no_form", job.claim);
+    return;
+  }
+  // A probe already in the queue before the list changed can arrive before cron.
+  if (RECAPTCHA_OFFICES.includes(row.bioguide_id)) {
+    await retireRecaptchaHolds(deps.db);
+    return;
+  }
+  if (iso(now) >= row.expires_at) {
+    await finish(deps, row, "expired", job.claim);
     return;
   }
   const payload = await open(deps, row);

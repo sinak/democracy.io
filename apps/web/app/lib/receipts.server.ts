@@ -85,7 +85,7 @@ async function serializeSends(sends: GuestSend[], now: number) {
 }
 
 export async function guestSendHeaders(request: Request, outcomes: SendOutcome[]) {
-  if (!outcomes.some(({ status }) => ["success", "queued", "captcha_needed", "held"].includes(status))) return undefined;
+  if (!outcomes.some(({ status }) => ["success", "queued", "queued_an", "captcha_needed", "held"].includes(status))) return undefined;
   return { "Set-Cookie": await rememberGuestSend(request, outcomes) };
 }
 

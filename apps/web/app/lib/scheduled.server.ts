@@ -54,14 +54,14 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   ]);
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
-  // After tagging, so this hour's new topics count. Feeds the trend charts.
-  await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
-  await runTriage(env);
-  // Sends letters held for broken forms again, after triage has seen this hour's deliveries.
+  // Retire old reCAPTCHA holds before this hour's counts and form-health checks.
   await runHeld().catch((e) => {
     captureException(e, { tags: { source: "cron", step: "heldLetters" } });
     return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `heldLetters: ${(e as Error).message}`, stack: (e as Error).stack });
   });
+  // After tagging, so this hour's new topics count. Feeds the trend charts.
+  await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
+  await runTriage(env);
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
   // Up to three topics an hour, each about once a day (about $0.03 each with search):

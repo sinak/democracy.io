@@ -349,6 +349,26 @@ describe("checkFormHealth", () => {
     expect((await checkFormHealth(db, gh.cfg)).recovered).toEqual([]);
   });
 
+  it("explains a handoff-only flag change once without claiming delivery or closing the issue", async () => {
+    const gh = fakeGitHub();
+    const now = Date.now();
+    for (let i = 0; i < 3; i++) {
+      await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "error", delivery_error: "Element not found", submitted_at: recent() });
+    }
+    await checkFormHealth(db, gh.cfg, { now });
+    const later = now + 8 * 86400_000;
+    await insertSubmission(db, {
+      bioguide_id: "B001243", delivery_status: "queued_an", submitted_at: new Date(later - 3600_000).toISOString(),
+      delivery_error: "an_assumed: An error has occurred while filling out the remote form.",
+    });
+    await checkFormHealth(db, gh.cfg, { now: later });
+    await checkFormHealth(db, gh.cfg, { now: later + 3600_000 });
+    expect(gh.issues[0].state).toBe("open");
+    expect(gh.issues[0].comments).toHaveLength(1);
+    expect(gh.issues[0].comments[0]).toMatch(/queued_an.*Action Network/);
+    expect(gh.issues[0].comments[0]).not.toMatch(/fixed|delivered|\n|an_assumed/i);
+  });
+
   it("notes recovery once messages get through again", async () => {
     const gh = fakeGitHub();
     const old = new Date(Date.now() - 8 * 86400_000).toISOString();

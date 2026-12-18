@@ -172,7 +172,7 @@ export function verdict(t: { delivered: number; failed: number; failedNoForm: nu
   const bad = t.failed - t.failedNoForm + t.unsolved;
   const attempts = t.delivered + bad;
   if (!attempts) return t.failed ? { tone: "good", text: "Only offices with no usable form failed" } : { tone: "none", text: "" };
-  if (bad <= 0) return { tone: "good", text: t.failed ? "Delivered, apart from offices with no usable form" : "All delivered" };
+  if (bad <= 0) return { tone: "good", text: t.failed ? "Only offices with no usable form failed" : "No failures" };
   const share = bad / attempts;
   if (share >= 0.05) return { tone: "bad", text: share >= 0.1 ? "More than 1 in 10 not getting through" : "More than 1 in 20 not getting through" };
   return { tone: "ok", text: "A few not getting through" };

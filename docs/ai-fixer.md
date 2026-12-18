@@ -69,6 +69,20 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
 7. If the form now needs something Phantom can't do (a new CAPTCHA type, a login, an address lookup that blocks automation), comment that and label `needs-sina`.
 8. Letters people sent while the form was broken are held (`held_letters`, see `apps/web/app/lib/held-letters.server.ts`) and resent on their own: one letter per office after 6h, 12h, then daily, and the next hour after anyone else's message to that office is delivered. Once a fix is merged and Phantom delivers again, "Try again now" on /admin/sends (Letters waiting for a form fix) sends one at once; if it goes through, the rest follow and each sender is emailed. Never tell anyone their letter was delivered: only a real Phantom success sends that email. After 14 days a held letter is given up and its sender emailed how to reach the office.
 
+### Senate reCAPTCHA handoffs
+
+Phantom raises at a `recaptcha` step during live delivery and queues the job for Action Network’s batch, usually within six hours. Its form lookup returns required fields and omits that step. For offices in `packages/core/src/recaptcha-offices.json`, the usual remote form-fill error therefore means `queued_an`. We get no delivery confirmation. Don’t retry these letters, file a broken-form issue for that response alone, or treat it as proof a form fix worked. Other errors and actual Form check failures still need investigation. The no-contact-form list still takes precedence for new sends.
+
+**Each run**, check whether upstream master changed any reCAPTCHA steps. From the democracy.io root, using an existing contact-congress checkout, run
+
+```sh
+git -C ../contact-congress fetch origin master
+node apps/form-check/src/recaptcha-offices.mjs ../contact-congress
+git diff -- packages/core/src/recaptcha-offices.json
+```
+
+The generator reads `origin/master`, including historical Senate forms so old jobs are covered. It checks the first visit’s Senate hostname and the parsed step kinds. House offices use CWC. Review any diff against the upstream YAML, run `npm test`, and include changes in a democracy.io PR after the upstream change lands. Check the list’s example IDs in the core test if an example’s form changed. Adding an office also retires its old holds on the next hourly run, without another submission or a failure email.
+
 ## Offices with no contact form
 
 Some Senate offices take down their web contact form, most often when the senator is retiring or has lost an election, and some switch to a form Phantom can't fill. Until that changes, sends to them fail and no YAML fix helps, so the site keeps a list in `packages/core/src/no-form-offices.json`. Listed offices show unticked and greyed out on the write page with a short label, their phone number and their website (or their own form); their legislator page says why and leads with the phone number; every send path (the write page, assistant confirmations, `prepare_message`, queued retries and CAPTCHA follow-ups) refuses them. The Form check stops filing `Broken form` issues for them (it closes an open one), and opens a `Form is back: …` issue if a listed office's form starts passing against contact-congress master.

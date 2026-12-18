@@ -55,7 +55,7 @@ export interface SendOutcome {
   bioguideId: string;
   recipientName: string;
   /** held: the office's form rejected it; it's kept and sent again once the form works (lib/held-letters.server.ts). */
-  status: "success" | "captcha_needed" | "queued" | "held" | "error";
+  status: DeliveryResult["status"] | "queued" | "held";
   captchaUrl?: string;
   error?: string;
 }
@@ -251,15 +251,15 @@ export async function solveCaptcha(
   }
   let result: DeliveryResult;
   try {
-    result = await fillOutCaptcha(deps.relay, { uid: row.delivery_uid, answer: answer.trim() }, deps.fetchImpl);
+    result = await fillOutCaptcha(deps.relay, { bioguideId: row.bioguide_id, uid: row.delivery_uid, answer: answer.trim() }, deps.fetchImpl);
   } catch (err) {
     // The relay is unreachable: the office's session may still be alive, so let them retry.
     return { status: "error", error: (err as Error).message, transient: true };
   }
-  if (result.status === "success") {
+  if (result.status === "success" || result.status === "queued_an") {
     await deps.db
-      .prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_url = NULL, delivery_error = NULL WHERE id = ?")
-      .bind(submissionId)
+      .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = NULL WHERE id = ?")
+      .bind(result.status, submissionId)
       .run();
   } else if (result.status === "captcha_needed") {
     // A wrong answer gets a fresh CAPTCHA image.

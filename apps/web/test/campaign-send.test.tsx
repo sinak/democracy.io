@@ -10,6 +10,7 @@ import { setLegislatorDataForTest } from "../app/lib/legislators.server";
 import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
 import { createCampaign, getCampaignById, parseCampaignForm, setStatus } from "../app/lib/campaigns.server";
 import { signValue, verifyValue } from "../app/lib/crypto.server";
+import { messageHistory } from "../app/lib/account.server";
 import { outbox } from "../app/lib/email.server";
 import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
@@ -33,10 +34,11 @@ beforeAll(async () => {
   const local = await freshDb();
   env.DB = local.db;
   dispose = local.dispose;
-  setLegislatorDataForTest(LegislatorIndex.fromRaw(["rep", "sen"].map((type, i) => ({
-    id: { bioguide: i ? "Z000002" : "Z000001" },
-    name: { first: "A", last: i ? "B" : "C" },
-    terms: [{ type: type as "rep" | "sen", state: "IL", district: 4, start: "2020-01-01", end: "2099-01-01" }],
+  const offices = [["rep", "Z000001", "C"], ["sen", "Z000002", "B"], ["sen", "B001243", "D"]] as const;
+  setLegislatorDataForTest(LegislatorIndex.fromRaw(offices.map(([type, bioguide, last]) => ({
+    id: { bioguide },
+    name: { first: "A", last },
+    terms: [{ type, state: "IL", district: 4, start: "2020-01-01", end: "2099-01-01" }],
   }))));
   const session = (await consumeSignInToken(env.DB, await createSignInToken(env.DB, email, null)))!;
   cookie = (await sessionCookie.serialize(session.sessionToken)).split(";")[0];
@@ -51,10 +53,11 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (String(url).endsWith("/retrieve-form-elements")) {
       const entry = { required_actions: [{ value: "$MESSAGE", maxlength: 2000 }] };
-      return Response.json({ Z000001: entry, Z000002: entry });
+      return Response.json({ Z000001: entry, Z000002: entry, B001243: entry });
     }
     if (!String(url).endsWith("/fill-out-form")) throw new Error("Unexpected service");
     const { bio_id, fields } = JSON.parse(String(init.body));
+    if (bio_id === "B001243") return Response.json({ status: "error", message: "An error has occurred while filling out the remote form." });
     delivered.set(bio_id, fields.$MESSAGE);
     return Response.json({ status: deliveryStatus });
   });
@@ -75,12 +78,11 @@ function render(page: React.ReactNode) {
   return renderToStaticMarkup(<RouterProvider router={router} />);
 }
 
-async function send(slug: string, signedIn: boolean, embed = false) {
+async function send(slug: string, signedIn: boolean, embed = false, to = ["Z000001", "Z000002"]) {
   const body = new FormData();
   const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message: letter, copy: "on" };
   for (const [key, value] of Object.entries(values)) body.set(key, value);
-  body.append("to", "Z000001");
-  body.append("to", "Z000002");
+  for (const id of to) body.append("to", id);
   const request = new Request("https://democracy.io/write" + (embed ? "?embed=1" : ""), { method: "POST", body, headers: signedIn ? { cookie } : {} });
   const response = await write({ request } as never).catch((e) => e);
   expect(response).toBeInstanceOf(Response);
@@ -180,14 +182,14 @@ it("leaves the guest cookie alone when every office fails on write", async () =>
   expect(html).toContain("Save time next time");
 });
 
-async function confirmGuest(browser: string) {
+async function confirmGuest(browser: string, office = "Z000001") {
   const { token } = await createPendingSend(env.DB, {
     address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
-    bioguideIds: ["Z000001"], subject, message: letter, campaignSlug: null, client: null,
+    bioguideIds: [office], subject, message: letter, campaignSlug: null, client: null,
     sender: { firstName: "A", lastName: "B", email: [crypto.randomUUID(), "example.test"].join("@") },
   });
   const request = new Request("https://democracy.io/confirm", {
-    method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: "Z000001" }),
+    method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: office }),
     headers: { cookie: browser },
   });
   const response = await confirm({ request } as never).catch((e) => e);
@@ -267,4 +269,36 @@ it("shows field insertion buttons and two office-specific previews on the campai
   expect(html).toContain("Please support schools across California in the U.S. House of Representatives, Representative Sample.");
   expect(html).toContain('name="nextStepUrl"');
   expect(html).toContain('name="nextStepLabel"');
+});
+
+it.each([false, true])("explains the handoff on the receipt and requested copy (signed in %s)", async (signedIn) => {
+  const html = await send("campaign-with-step", signedIn, false, ["B001243"]);
+  expect(html).toContain("Your message is on its way");
+  expect(html).not.toMatch(/>Delivered<|keep trying|form fix|go through/i);
+  expect(outbox.messages).toHaveLength(1);
+  const copy = outbox.messages![0];
+  const views = [html, copy.text, copy.html];
+  if (signedIn) {
+    const id = await env.DB.prepare("SELECT user_id FROM message_submissions WHERE bioguide_id = 'B001243' AND user_id IS NOT NULL").first<string>("user_id");
+    const history = await messageHistory(env.DB, id!);
+    views.push(history.results.find((r) => r.recipients.includes("Sen. A D"))!.recipients);
+  } else {
+    expect(html).toContain("Save this message to your account");
+    const url = new URL(copy.text.match(/https:\/\/[^\s]+/)![0]);
+    const data = await copyLoader({ request: new Request(url) } as never);
+    views.push(render(<Copy {...({ loaderData: data } as ComponentProps<typeof Copy>)} />));
+  }
+  for (const view of views) {
+    expect(view).toContain("Action Network");
+    expect(view).toContain("usually within 6 hours");
+    expect(view).toContain("confirmation");
+  }
+});
+
+it("keeps reCAPTCHA handoffs on the way for embeds and assistant confirmations", async () => {
+  expect(await send("campaign-with-step", false, true, ["B001243"])).toContain("Action Network");
+  const { response, request } = await confirmGuest("", "B001243");
+  const receipt = new URL(response.headers.get("Location"), request.url);
+  const data = await sentLoader({ request: new Request(receipt) } as never);
+  expect(data.result.outcomes[0].status).toBe("queued_an");
 });

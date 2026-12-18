@@ -318,7 +318,7 @@ export const FORM_RULES = { days: 7, minFailures: 3, minRate: 0.5, outageRate: 0
 
 export interface OfficeStats {
   bioguide_id: string;
-  /** Deliveries that tell us something about the form: successes and form errors. */
+  /** Deliveries that tell us something about the form: successes, Action Network handoffs and form errors. */
   attempts: number;
   failures: number;
   errors: string | null;
@@ -337,7 +337,7 @@ export async function officeDeliveryStats(db: D1Database, now = Date.now()): Pro
     await db
       .prepare(
         `SELECT m.bioguide_id AS bioguide_id,
-           sum(CASE WHEN delivery_status = 'success' OR ${formError} THEN 1 ELSE 0 END) AS attempts,
+           sum(CASE WHEN delivery_status IN ('success', 'queued_an') OR ${formError} THEN 1 ELSE 0 END) AS attempts,
            sum(CASE WHEN ${formError} THEN 1 ELSE 0 END) AS failures,
            group_concat(DISTINCT CASE WHEN ${formError} THEN substr(delivery_error, 1, 300) END) AS errors
          FROM message_submissions m
@@ -354,12 +354,14 @@ function failing(s: OfficeStats) {
   return s.failures >= FORM_RULES.minFailures && s.failures / s.attempts >= FORM_RULES.minRate;
 }
 
-async function successesSince(db: D1Database, bioguideId: string | null, since: string): Promise<number> {
-  const row = await db
-    .prepare(`SELECT count(*) AS n FROM message_submissions WHERE delivery_status = 'success' AND submitted_at > ? ${bioguideId ? "AND bioguide_id = ?" : ""}`)
+async function handoffsSince(db: D1Database, bioguideId: string | null, since: string) {
+  return db
+    .prepare(`SELECT count(CASE WHEN delivery_status = 'success' THEN 1 END) AS delivered,
+                     count(CASE WHEN delivery_status = 'queued_an' THEN 1 END) AS queued
+              FROM message_submissions WHERE delivery_status IN ('success', 'queued_an')
+              AND submitted_at > ? ${bioguideId ? "AND bioguide_id = ?" : ""}`)
     .bind(...(bioguideId ? [since, bioguideId] : [since]))
-    .first<{ n: number }>();
-  return row?.n ?? 0;
+    .first<{ delivered: number; queued: number }>();
 }
 
 /**
@@ -457,10 +459,16 @@ export async function checkFormHealth(
     // During an outage nothing can be judged; offices stay as they were.
     if (outage) continue;
     const s = stats.find((x) => x.bioguide_id === id);
-    // Fresh evidence it works: successful deliveries since it was flagged, and no longer over the threshold.
-    const wins = await successesSince(db, id === "_ALL" ? null : id, prev.updated_at);
-    if (id === "_ALL" ? wins < 5 : wins < 1 || (s && failing(s))) continue;
-    if (filing && prev.github_issue) {
+    // A reCAPTCHA office may never report success. Clear a stale flag after a new
+    // handoff if no form errors remain, without claiming confirmed delivery.
+    const recent = await handoffsSince(db, id === "_ALL" ? null : id, prev.updated_at);
+    if (!recent) continue;
+    if (id === "_ALL") {
+      if (recent.delivered < 5) continue;
+    } else if (!recent.delivered && (!recent.queued || s?.failures !== 0)) {
+      continue;
+    }
+    if (filing && prev.github_issue && recent.delivered > 0) {
       await commentOnIssue(gh, prev.github_issue, id === "_ALL" ? "Messages are being delivered again." : "Messages to this office are being delivered again.");
     }
     await db.prepare("UPDATE form_health SET status = 'ok', updated_at = ? WHERE bioguide_id = ?").bind(ts, id).run();

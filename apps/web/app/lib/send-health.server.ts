@@ -25,7 +25,7 @@ const FAILED = "lower(delivery_status) IN ('error', 'failed', 'failure')";
 const OUTCOME = `CASE
   WHEN lower(delivery_status) = 'success' THEN 'delivered'
   WHEN ${FAILED} THEN 'failed'
-  WHEN lower(delivery_status) = 'queued' THEN 'waiting'
+  WHEN lower(delivery_status) IN ('queued', 'queued_an') THEN 'waiting'
   WHEN lower(delivery_status) = 'captcha_needed' AND NOT (endpoint LIKE '/write%' OR endpoint LIKE '/embed%' OR endpoint LIKE '/mcp%') THEN 'unknown'
   WHEN lower(delivery_status) = 'captcha_needed' AND submitted_at >= ?3 THEN 'waiting'
   WHEN lower(delivery_status) = 'captcha_needed' THEN 'unsolved'
@@ -94,7 +94,9 @@ export interface Totals {
   failed: number;
   /** Failures to offices that have no contact form we can use: expected, not a bug. */
   failedNoForm: number;
+  /** Local retries and Action Network handoffs are separate. Only local retries can get stuck. */
   queued: number;
+  queuedAn: number;
   stuck: number;
   /** CAPTCHAs under a day old: the person may still finish. */
   captcha: number;
@@ -219,6 +221,7 @@ export async function sendHealth(
     q(`SELECT count(*) AS messages, count(DISTINCT batch_id) AS sends, count(DISTINCT request_ip_hash) AS people,
          sum(request_ip_hash IS NULL) AS noHash, sum(outcome = 'delivered') AS delivered, sum(outcome = 'failed') AS failed,
          sum(outcome = 'failed' AND delivery_error = 'no_contact_form') AS failedNoForm,
+         sum(lower(delivery_status) = 'queued_an') AS queuedAn,
          sum(lower(delivery_status) = 'queued') AS queued, sum(lower(delivery_status) = 'queued' AND submitted_at < ?4) AS stuck,
          sum(outcome = 'waiting' AND lower(delivery_status) = 'captcha_needed') AS captcha,
          sum(outcome = 'unsolved') AS unsolved, sum(outcome = 'unknown') AS unknown
@@ -307,6 +310,7 @@ export async function sendHealth(
       failed: num(t.failed),
       failedNoForm: num(t.failedNoForm),
       queued: num(t.queued),
+      queuedAn: num(t.queuedAn),
       stuck: num(t.stuck),
       captcha: num(t.captcha),
       unsolved: num(t.unsolved),

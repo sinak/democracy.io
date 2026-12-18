@@ -1,4 +1,6 @@
 import { heldStatusSql } from "./held-letters.server";
+import { ACTION_NETWORK_STATUS } from "./message-copy";
+
 export interface SentBatch {
   batch_id: string;
   at: string;
@@ -18,6 +20,7 @@ export function messageHistory(db: D1Database, userId: string) {
                 WHEN 'held' THEN ' (waiting for a form fix)'
                 WHEN 'cancelled' THEN ' (not sent: you cancelled it)'
                 WHEN 'queued' THEN ' (sending)'
+                WHEN 'queued_an' THEN ' (' || ? || ')'
                 WHEN 'captcha_needed' THEN ' (not sent: the office''s "are you a person" check wasn''t finished)'
                 ELSE '' END, ', ') AS recipients,
               max(is_public) AS is_public
@@ -25,6 +28,6 @@ export function messageHistory(db: D1Database, userId: string) {
              FROM message_submissions m WHERE m.user_id = ? ORDER BY m.batch_id, coalesce(m.recipient_name, m.bioguide_id))
        GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
     )
-    .bind(userId)
+    .bind(ACTION_NETWORK_STATUS, userId)
     .all<SentBatch>();
 }

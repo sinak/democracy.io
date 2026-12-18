@@ -291,6 +291,7 @@ export async function action({ request }: Route.ActionArgs) {
     await sendCopy({
       user, typedEmail: sender.email, subject, message, signer: sender, place: placeLine(address.components, address.state),
       greeting: greetingFor(offices[0]), fields: joined ? officeFields(offices[0]) : undefined,
+      queuedWithAn: kept.filter((o) => o.status === "queued_an").map((o) => o.recipientName),
       recipients: offices.map((l) => officeFields(l).MEMBER), submissionIds: kept.map((o) => o.submissionId),
     }).catch(() => {});
   }

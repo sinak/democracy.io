@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareOptions, expectedOptions, looksBlocked, parseMember, problemSignature, sampleValue, severityForMissing, statusFor } from "../src/steps.mjs";
+import { compareOptions, expectedOptions, looksBlocked, parseMember, recaptchaCandidate, problemSignature, sampleValue, severityForMissing, statusFor } from "../src/steps.mjs";
 
 const YAML = `bioguide: X000001
 contact_form:
@@ -26,6 +26,17 @@ contact_form:
     - click_on:
         - selector: "#go"
 `;
+
+it("selects only Senate visits with a real reCAPTCHA step in the matching member file", () => {
+  const form = YAML + "    - recaptcha: true\n";
+  const file = "members/X000001.yaml";
+  expect(recaptchaCandidate(file, form)).toBe("X000001");
+  expect(recaptchaCandidate(file, form.replace("senate.gov", "house.gov"))).toBeNull();
+  expect(recaptchaCandidate(file, YAML + "    - javascript: 'window.recaptcha()'\n")).toBeNull();
+  expect(recaptchaCandidate(file, form.replace("https://", "bad url "))).toBeNull();
+  expect(recaptchaCandidate("members/old-copy.yaml", form)).toBeNull();
+  expect(recaptchaCandidate("members/X000002.yaml", form)).toBeNull();
+});
 
 describe("parseMember", () => {
   it("flattens steps", () => {

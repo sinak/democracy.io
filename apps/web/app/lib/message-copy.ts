@@ -3,7 +3,8 @@
 import { letterBody, type Signer } from "./letter";
 import { fillFields, type OfficeFields } from "./office-fields";
 
-export const ACTION_NETWORK_STATUS = "On its way. Action Network delivers these messages in batches, usually within 6 hours. We don’t receive a delivery confirmation.";
+export const ACTION_NETWORK_STATUS = "On its way via Action Network";
+export const ACTION_NETWORK_NOTE = "Action Network sends these messages in batches, usually within about 6 hours. We don’t receive a delivery confirmation.";
 
 export interface CopyRequest {
   greeting: string;
@@ -33,7 +34,7 @@ export function otherOffices(names: string[]): string {
 }
 
 function handoffNote(i: Pick<CopyRequest, "queuedWithAn">): string {
-  return i.queuedWithAn?.length ? `${new Intl.ListFormat("en").format(i.queuedWithAn)} — ${ACTION_NETWORK_STATUS}` : "";
+  return i.queuedWithAn?.length ? `${new Intl.ListFormat("en").format(i.queuedWithAn)} — On its way. ${ACTION_NETWORK_NOTE}` : "";
 }
 
 /** Signed in: the full copy (the address is proven). */
@@ -51,8 +52,8 @@ export function fullCopyEmail(i: CopyRequest): CopyEmail {
 
 /** A guest: only a link, never words the sender typed, since anyone can type anyone's email. */
 export function linkCopyEmail(i: Pick<CopyRequest, "recipients" | "queuedWithAn">, url: string): CopyEmail {
-  const intro = `You asked for a copy of your message to ${i.recipients.join(", ")}, written on Democracy.io. Open it here (the link works for 30 days):`;
-  const paragraphs = [handoffNote(i), intro].filter(Boolean);
+  const intro = `You asked for a copy of your message to ${i.recipients.join(", ")}, written on Democracy.io.`;
+  const paragraphs = [intro, handoffNote(i), "Open your copy using the link below. It works for 30 days."].filter(Boolean);
   const footnote = "If you didn't send a message, someone may have typed your email by mistake. You can ignore this email.";
   return {
     subject: "Your copy of your message to Congress",

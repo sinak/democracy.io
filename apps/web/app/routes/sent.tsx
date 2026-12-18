@@ -2,7 +2,7 @@ import { noFormOffice } from "@dio/core";
 import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
-import { ACTION_NETWORK_STATUS } from "~/lib/message-copy";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS } from "~/lib/message-copy";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
@@ -269,6 +269,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <span className="font-semibold">{o.name}</span>
                 <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
               </div>
+              {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">
                   <input type="hidden" name="r" value={r} />

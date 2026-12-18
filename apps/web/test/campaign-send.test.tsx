@@ -277,21 +277,23 @@ it.each([false, true])("explains the handoff on the receipt and requested copy (
   expect(html).not.toMatch(/>Delivered<|keep trying|form fix|go through/i);
   expect(outbox.messages).toHaveLength(1);
   const copy = outbox.messages![0];
+  expect(html).toContain(">On its way via Action Network</span>");
   const views = [html, copy.text, copy.html];
   if (signedIn) {
     const id = await env.DB.prepare("SELECT user_id FROM message_submissions WHERE bioguide_id = 'B001243' AND user_id IS NOT NULL").first<string>("user_id");
     const history = await messageHistory(env.DB, id!);
-    views.push(history.results.find((r) => r.recipients.includes("Sen. A D"))!.recipients);
+    expect(history.results.find((r) => r.recipients.includes("Sen. A D"))!.recipients).toBe("Sen. A D (On its way via Action Network)");
   } else {
     expect(html).toContain("Save this message to your account");
+    for (const body of [copy.text, copy.html]) expect(body).toMatch(/You asked for a copy[\s\S]*Action Network/);
     const url = new URL(copy.text.match(/https:\/\/[^\s]+/)![0]);
     const data = await copyLoader({ request: new Request(url) } as never);
     views.push(render(<Copy {...({ loaderData: data } as ComponentProps<typeof Copy>)} />));
   }
   for (const view of views) {
     expect(view).toContain("Action Network");
-    expect(view).toContain("usually within 6 hours");
-    expect(view).toContain("confirmation");
+    expect(view).toContain("usually within about 6 hours");
+    expect(view).toContain("We don’t receive a delivery confirmation");
   }
 });
 

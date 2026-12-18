@@ -1,6 +1,6 @@
 // A guest's copy of their message, opened from the link in their "Email me a copy" email
 // (lib/message-copy.server.ts). The signed link is the only key, so the page is never cached or indexed.
-import { ACTION_NETWORK_STATUS } from "~/lib/message-copy";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS } from "~/lib/message-copy";
 import type { Route } from "./+types/copy";
 import { Link } from "react-router";
 import { Page } from "~/components/site";
@@ -43,6 +43,7 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
                 </li>
               ))}
             </ul>
+            {copy.offices.some((o) => o.status === "queued_an") && <p className="mt-2 text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
             <article className="mt-8 rounded-[8px] border border-line bg-paper-2 p-5 text-[17px] leading-relaxed text-body sm:p-6">
               {copy.subject && <h2 className="mb-4 font-display text-xl font-semibold text-ink">{copy.subject}</h2>}
               <div className="whitespace-pre-wrap">{copy.body}</div>

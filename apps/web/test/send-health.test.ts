@@ -26,7 +26,7 @@ describe("sendHealth", () => {
     for (let i = 0; i < 3; i++) {
       await insertSubmission(db, {
         bioguide_id: "B001243", campaign_id: "campaign", endpoint: "/write",
-        delivery_status: "queued_an", submitted_at: "2026-12-12T04:30:00.000Z",
+        delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERR}`, submitted_at: "2026-12-12T04:30:00.000Z",
       });
     }
     const h = await sendHealth(db, { range: "7d", now: NOW });
@@ -44,7 +44,7 @@ describe("sendHealth", () => {
 
   it("clears a stale failing-form flag when only Action Network handoffs remain", async () => {
     await db.prepare("INSERT INTO form_health (bioguide_id, status, failures, attempts, updated_at) VALUES ('B001243', 'failing', 3, 3, '2026-12-12T03:00:00.000Z')").run();
-    await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "queued_an", submitted_at: "2026-12-12T04:30:00.000Z" });
+    await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERR}`, submitted_at: "2026-12-12T04:30:00.000Z" });
     await checkFormHealth(db, {}, { now: NOW });
     expect(await db.prepare("SELECT status FROM form_health WHERE bioguide_id = 'B001243'").first("status")).toBe("ok");
   });

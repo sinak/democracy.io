@@ -215,6 +215,7 @@ export function d1FormCache(db: D1Database, now = () => new Date()): FormCache {
   };
 }
 
+export const AN_ASSUMED_PREFIX = "an_assumed: ";
 export const FORM_FILL_ERROR = /error has occurred while filling out the remote form/i;
 
 export interface DeliveryResult {
@@ -235,10 +236,10 @@ function toResult(raw: { status?: string; url?: string; uid?: string; message?: 
 async function deliveryResult(res: Response, bioguideId: string): Promise<DeliveryResult> {
   const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: raw.message ?? `HTTP ${res.status}` };
-  // Phantom raises at a reCAPTCHA step and puts the fill on its own six-hour batch
-  // queue. Retrying that response here would submit the same letter again.
+  // Only infer a handoff where Phantom's history shows six-hour batches.
+  // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && RECAPTCHA_OFFICES.includes(bioguideId)) {
-    return { status: "queued_an" };
+    return { status: "queued_an", error: AN_ASSUMED_PREFIX + result.error };
   }
   return result;
 }

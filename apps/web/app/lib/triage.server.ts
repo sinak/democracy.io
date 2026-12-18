@@ -468,7 +468,12 @@ export async function checkFormHealth(
     } else if (!recent.delivered && (!recent.queued || s?.failures !== 0)) {
       continue;
     }
-    if (filing && prev.github_issue && recent.delivered > 0) {
+    if (filing && !recent.delivered) {
+      const issue = prev.github_issue ?? findOpen(`<!-- dio-form:${id} -->`);
+      if (issue) {
+        await commentOnIssue(gh, issue, "Cleared the failing flag because recent messages are marked queued_an (assumed Action Network handoffs) and no form errors remain. Delivery is unconfirmed.");
+      }
+    } else if (filing && prev.github_issue) {
       await commentOnIssue(gh, prev.github_issue, id === "_ALL" ? "Messages are being delivered again." : "Messages to this office are being delivered again.");
     }
     await db.prepare("UPDATE form_health SET status = 'ok', updated_at = ? WHERE bioguide_id = ?").bind(ts, id).run();

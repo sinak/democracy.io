@@ -23,7 +23,8 @@ You are the scheduled maintainer for democracy.io. Each run, work through the op
    3. `error` (highest count first), then `bug`
    4. `idea`
 2. For each issue you take, label it `ai-in-progress`, do the work below, then remove the label.
-3. End with one short comment per touched issue saying what you did (PR link, or why you didn't).
+3. Check [Senate reCAPTCHA handoffs](#senate-recaptcha-handoffs) for missing batches and review upstream candidates.
+4. End with one short comment per touched issue saying what you did (PR link, or why you didn't).
 
 ## Bugs and errors (sinak/democracy.io)
 
@@ -71,17 +72,26 @@ Phantom of the Capitol (run by Action Network) delivers messages by following `m
 
 ### Senate reCAPTCHA handoffs
 
-Phantom raises at a `recaptcha` step during live delivery and queues the job for Action Network’s batch, usually within six hours. Its form lookup returns required fields and omits that step. For offices in `packages/core/src/recaptcha-offices.json`, the usual remote form-fill error therefore means `queued_an`. We get no delivery confirmation. Don’t retry these letters, file a broken-form issue for that response alone, or treat it as proof a form fix worked. Other errors and actual Form check failures still need investigation. The no-contact-form list still takes precedence for new sends.
+Phantom can return a remote form-fill error at a `recaptcha` step and queue the job for Action Network’s automated batch, usually within about 6 hours. For offices in `packages/core/src/recaptcha-offices.json`, democracy.io records that response as `queued_an` and keeps the original message in `delivery_error` with the prefix `an_assumed: `. We don’t receive a delivery confirmation. Don’t retry the letter, file a broken-form issue for that response alone or count it as evidence of a fix. Investigate other errors and actual Form check failures. A no-contact-form listing takes precedence, including for existing holds.
 
-**Each run**, check whether upstream master changed any reCAPTCHA steps. From the democracy.io root, using an existing contact-congress checkout, run
+**Monitor each run**, even if no new issue was filed or the YAML is unchanged.
+
+1. Read only the bioguide IDs and submission times of production `message_submissions` rows with `delivery_status = 'queued_an'` in the last 7 days. For each listed office with any such rows, read Phantom’s `GET /recent-statuses-detailed/<bioguide>` from the relay droplet on Sina’s Mac. Use GET only. Compare UTC timestamps and aggregate counts. Never copy raw logs or letter details into an issue.
+2. Look for batch successes **after** the handoffs. If handoffs are more than about 12 hours old and there has been no subsequent batch success for that office, label its issue `needs-sina` and note the times and counts. An earlier success doesn’t cover newer handoffs. If there’s no issue, open one for the missing batches. A failed lookup is inconclusive.
+3. If an office has `queued_an` rows and no batch successes for about 24 hours after handoff, remove it from the list in a democracy.io PR so new form failures stay held. Never replay earlier handoffs. A batch success is evidence about the office, never a receipt for an individual letter.
+
+**Review candidates each run.** Phantom’s form lookup omits the reCAPTCHA step. From the democracy.io root, use a contact-congress checkout to inspect upstream master.
 
 ```sh
 git -C ../contact-congress fetch origin master
 node apps/form-check/src/recaptcha-offices.mjs ../contact-congress
-git diff -- packages/core/src/recaptcha-offices.json
 ```
 
-The generator reads `origin/master`, including historical Senate forms so old jobs are covered. It checks the first visit’s Senate hostname and the parsed step kinds. House offices use CWC. Review any diff against the upstream YAML, run `npm test`, and include changes in a democracy.io PR after the upstream change lands. Check the list’s example IDs in the core test if an example’s form changed. Adding an office also retires its old holds on the next hourly run, without another submission or a failure email.
+The generator prints candidates only. It checks the first visit’s Senate hostname and a parsed `recaptcha` step. House offices use CWC. Compare the output with the verified list and check that the member is still in office.
+
+**Add an office only after verification.** Use the same GET to confirm that successes cluster around 00:20, 06:20, 12:20 and 18:20 UTC, roughly matching the errors in the preceding six hours for each batch. A YAML match alone, no Phantom form-fill history, or errors without batch successes do not qualify. For example, B000944 showed ten errors and no successes in the December 16–18 check, so its letters stay held.
+
+Edit the sorted list by hand, run `npm test` and include the aggregate evidence in the PR. Adding an office converts unresolved holds (waiting, queued or sending with no outcome) on the next hourly run and deletes their encrypted payloads. Pending outcome emails keep their original result. Hourly triage explains when it clears a failing flag solely because of handoffs and leaves the issue open.
 
 ## Offices with no contact form
 

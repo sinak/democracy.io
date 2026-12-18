@@ -24,7 +24,7 @@ import { RECAPTCHA_OFFICES, noFormOffice, type POTCMessage } from "@dio/core";
 import { HOLD_DAYS } from "./constants";
 import { openValue, randomToken, sealValue } from "./crypto.server";
 import { simpleHtml } from "./email-html";
-import { FORM_FILL_ERROR, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+import { AN_ASSUMED_PREFIX, FORM_FILL_ERROR, fillOutForm, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { missingTopic } from "./send.server";
 
 export { HOLD_DAYS };
@@ -284,16 +284,16 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
 }
 
 /**
- * Only form-fill errors were ever held. A reCAPTCHA office already has a job at
- * Action Network. Retire the hold and its encrypted payload in the same transaction,
- * before expiry, probes or failure emails. Preserve confirmed delivery notices.
+ * Only form-fill errors were ever held. For verified offices, assume Action Network
+ * queued the job. Retire the hold and its encrypted payload together, leaving
+ * no-form offices and pending outcome emails to their usual handlers.
  */
 async function retireRecaptchaHolds(db: D1Database) {
-  const ids = JSON.stringify(RECAPTCHA_OFFICES);
-  const held = "bioguide_id IN (SELECT value FROM json_each(?)) AND notify IS NOT 'delivered'";
+  const ids = JSON.stringify(RECAPTCHA_OFFICES.filter((id) => !noFormOffice(id)));
+  const held = "bioguide_id IN (SELECT value FROM json_each(?)) AND state IN ('waiting', 'queued', 'sending') AND notify IS NULL";
   await db.batch([
-    db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = NULL
-                WHERE delivery_status = 'error' AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(ids),
+    db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ? || coalesce(delivery_error, '')
+                WHERE delivery_status = 'error' AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(AN_ASSUMED_PREFIX, ids),
     db.prepare(`DELETE FROM held_letters WHERE ${held}`).bind(ids),
   ]);
 }
@@ -401,6 +401,10 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     await drop();
     return;
   }
+  if (noFormOffice(row.bioguide_id)) {
+    await finish(deps, row, "no_form", job.claim);
+    return;
+  }
   // A probe already in the queue before the list changed can arrive before cron.
   if (RECAPTCHA_OFFICES.includes(row.bioguide_id)) {
     await retireRecaptchaHolds(deps.db);
@@ -408,10 +412,6 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
   }
   if (iso(now) >= row.expires_at) {
     await finish(deps, row, "expired", job.claim);
-    return;
-  }
-  if (noFormOffice(row.bioguide_id)) {
-    await finish(deps, row, "no_form", job.claim);
     return;
   }
   const payload = await open(deps, row);

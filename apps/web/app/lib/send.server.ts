@@ -223,7 +223,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         recipientName: r.recipientName,
         status: held ? "held" : result.status,
         captchaUrl: "captchaUrl" in result ? result.captchaUrl : undefined,
-        error: "error" in result ? result.error : undefined,
+        error: result.status === "error" ? result.error : undefined,
       });
     }),
   );
@@ -258,8 +258,8 @@ export async function solveCaptcha(
   }
   if (result.status === "success" || result.status === "queued_an") {
     await deps.db
-      .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = NULL WHERE id = ?")
-      .bind(result.status, submissionId)
+      .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ?")
+      .bind(result.status, result.error ?? null, submissionId)
       .run();
   } else if (result.status === "captcha_needed") {
     // A wrong answer gets a fresh CAPTCHA image.

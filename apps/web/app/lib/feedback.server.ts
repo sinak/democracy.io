@@ -218,6 +218,9 @@ export interface ErrorReport {
 
 /** Message with ids, numbers and quoted values replaced, so repeats group together. */
 export function normalizeMessage(message: string): string {
+  // For a confirmed chunk failure the build filename and HTTP status identify
+  // the problem. Replacing either with a placeholder would merge unrelated failures.
+  if (/^Failed to load \/assets\/[\w.-]{1,100}\.m?js \(HTTP \d{3}\)$/.test(message)) return scrub(message);
   const ids = message
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")
     // Tokens that mix letters and digits (hashes, slugs with ids).

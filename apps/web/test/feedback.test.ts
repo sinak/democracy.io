@@ -133,6 +133,22 @@ describe("error grouping", () => {
     expect(c).not.toBe(a);
   });
 
+  it("keeps chunk failures separate by file and status and counts repeated 404s", async () => {
+    const missing = "Failed to load /assets/report-error-BLPHvqLV.js (HTTP 404)";
+    const other = "Failed to load /assets/home-CA-hqIaW.js (HTTP 404)";
+    const unavailable = "Failed to load /assets/report-error-BLPHvqLV.js (HTTP 503)";
+    for (const message of [missing, other, missing, unavailable]) {
+      expect(isClientNoise(message)).toBe(false);
+      await recordError(db, { source: "client", name: "ChunkLoadError", message });
+    }
+    const rows = await db.prepare("SELECT message, count FROM error_groups ORDER BY message").all();
+    expect(rows.results).toEqual([
+      { message: other, count: 1 },
+      { message: missing, count: 2 },
+      { message: unavailable, count: 1 },
+    ]);
+  });
+
   it("counts repeats and stores scrubbed text", async () => {
     await recordError(db, { source: "server", name: "Error", message: "Lookup failed for jane@example.com", route: "/write?zip=94110" });
     await recordError(db, { source: "server", name: "Error", message: "Lookup failed for bob@example.org", route: "/write" });

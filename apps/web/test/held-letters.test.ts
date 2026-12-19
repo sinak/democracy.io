@@ -6,12 +6,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
-import { verifyRelayRequest } from "@dio/core";
+import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest } from "@dio/core";
 import { formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
   deliveredEmail,
   gaveUpEmail,
+  heldSummary,
   holdable,
   holdStatement,
   processResend,
@@ -149,12 +150,71 @@ describe("Action Network reCAPTCHA queue", () => {
   });
 
   async function oldHold(ageDays: number, bioguide = "B001243") {
-    const id = await insertSubmission(db, { bioguide_id: bioguide, delivery_status: "error", delivery_error: FORM_ERROR });
-    await (await holdStatement(db, HOLD_SECRET, id, {
-      bio_id: bioguide, fields: { $EMAIL: req([]).sender.email }, campaign_tag: "d",
-    }, Date.now() - ageDays * 86400_000)).run();
+    const { sender, subject, message, address } = req([]);
+    const id = await insertSubmission(db, {
+      bioguide_id: bioguide, delivery_status: "error", delivery_error: FORM_ERROR,
+      recipient_name: "Sen. Test", submitted_at: "2026-12-13T18:00:00Z", subject, message_body: message,
+    });
+    const potc = makePOTCMessage({ bioguideId: bioguide, sender, subject, message, canonicalAddress: address }, null, "d");
+    await (await holdStatement(db, HOLD_SECRET, id, potc, Date.now() - ageDays * 86400_000)).run();
     return id;
   }
+
+  it("emails the sender once about the handoff without including their words or details", async () => {
+    const id = await oldHold(1);
+    const { d, sent } = deps();
+    await Promise.all([runHeldLetters(d), runHeldLetters(d)]);
+    expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe("jo@example.com");
+    expect(sent[0].subject).toBe("Your message to Sen. Test is on its way");
+    for (const body of [sent[0].text, sent[0].html]) {
+      expect(body).toContain("Sen. Test");
+      expect(body).toContain("December 13");
+      expect(body).toContain("Action Network");
+      expect(body).toContain("6 hours");
+      expect(body).toContain("confirmation");
+      expect(body).toContain("deleted the contact details");
+      expect(body).not.toMatch(/reef|coral|\bJo\b|Rivera|Main St|Honolulu|jo@example|https?:|href=/i);
+    }
+    expect(await heldRow(id)).toBeNull();
+    await runHeldLetters(d);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps a failed handoff notice for the next hour without allowing cancellation", async () => {
+    const id = await oldHold(1);
+    await db.prepare("UPDATE message_submissions SET user_id = 'u1' WHERE id = ?").bind(id).run();
+    const now = Date.now();
+    const { d, sent } = deps();
+    await runHeldLetters({ ...d, now: () => now, send: async () => { throw new Error("email down"); } });
+    expect(await heldRow(id)).toMatchObject({
+      state: "notifying", notify: "queued_an", claim: null,
+      outcome_at: new Date(now).toISOString(), next_try_at: new Date(now + 3600_000).toISOString(),
+    });
+    expect(await cancelHeld(db, id)).toBe("queued_an");
+    expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(await heldSummary(db)).toEqual([]);
+    expect((await messageHistory(db, "u1")).results[0].recipients).toBe("Sen. Test (On its way via Action Network)");
+    await runHeldLetters({ ...d, now: () => now + 3600_000 - 1 });
+    expect(sent).toHaveLength(0);
+    await runHeldLetters({ ...d, now: () => now + 3600_000 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain("is on its way");
+    expect(await heldRow(id)).toBeNull();
+    expect(await cancelHeld(db, id)).toBe("queued_an");
+  });
+
+  it("drops a persistently failing notice three days after the handoff", async () => {
+    const id = await oldHold(15);
+    const now = Date.now();
+    const { d } = deps({ send: async () => { throw new Error("email down"); } });
+    await runHeldLetters({ ...d, now: () => now });
+    await runHeldLetters({ ...d, now: () => now + 71 * 3600_000 });
+    expect(await heldRow(id)).toMatchObject({ notify: "queued_an" });
+    await runHeldLetters({ ...d, now: () => now + 72 * 3600_000 });
+    expect(await heldRow(id)).toBeNull();
+  });
 
   it("keeps B000944 form failures held even though the YAML mentions reCAPTCHA", async () => {
     const out = await holdOne(undefined, { ...office, bioguideId: "B000944" });
@@ -201,15 +261,16 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(sent[0].text).toContain("no longer has a contact form");
   });
 
-  it("retires old holds before probing or emailing, even on expiry", async () => {
+  it("emails about the handoff before probing or giving up, even on expiry", async () => {
     const due = await oldHold(1);
     const expired = await oldHold(15);
     const pending = await oldHold(1);
     await db.prepare("UPDATE held_letters SET state = 'queued', claim = 'old' WHERE submission_id = ?").bind(pending).run();
     const { d, queued, sent } = deps();
-    await runHeldLetters(d);
+    expect((await runHeldLetters(d)).gaveUp).toBe(0);
     expect(queued).toHaveLength(0);
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(3);
+    for (const email of sent) expect(email.subject).toContain("is on its way");
     for (const id of [due, expired, pending]) {
       expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
       expect(await heldRow(id)).toBeNull();
@@ -226,7 +287,36 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(seen).toHaveLength(0);
     expect(sent).toHaveLength(0);
     expect((await status(id))?.delivery_status).toBe("queued_an");
+    expect(await heldRow(id)).toMatchObject({ state: "notifying", notify: "queued_an", claim: null });
+    await runHeldLetters(d);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain("is on its way");
     expect(await heldRow(id)).toBeNull();
+  });
+
+  it.each(["success", "captcha_needed"])("ignores a late Phantom %s after retirement took the sending claim", async (statusCode) => {
+    const { submissionId } = await holdOne();
+    const { d, sent, queued } = deps();
+    await retryOfficeNow(d, schatz.bioguideId);
+    const now = Date.now();
+    // A newer cron knows about the batch office while the old consumer is inside Phantom.
+    const fetchImpl = fakeRelay(async () => {
+      RECAPTCHA_OFFICES.push(schatz.bioguideId);
+      try {
+        await runHeldLetters({ ...d, now: () => now, send: async () => { throw new Error("email down"); } });
+      } finally {
+        RECAPTCHA_OFFICES.pop();
+      }
+      return json({ status: statusCode });
+    });
+    await processResend({ ...d, fetchImpl }, queued[0].body);
+    expect(await heldRow(submissionId)).toMatchObject({ state: "notifying", claim: null, notify: "queued_an" });
+    expect(await status(submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(sent).toHaveLength(0);
+    await runHeldLetters({ ...d, now: () => now + 3600_000 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toContain("is on its way");
+    expect(await heldRow(submissionId)).toBeNull();
   });
 });
 

@@ -109,6 +109,11 @@ describe("small helpers", () => {
     expect(isClientNoise("TypeError: Failed to fetch")).toBe(true);
     expect(isClientNoise("TypeError: x.map is not a function")).toBe(false);
   });
+  it("ignores Safari's missing Dark Reader global even when the stack points at the page", () => {
+    const stack = "global code@https://democracy.io/:1:1";
+    expect(isClientNoise("Can't find variable: DarkReader", stack)).toBe(true);
+    expect(isClientNoise("Can't find variable: DarkReaderSettings", stack)).toBe(false);
+  });
   it("drops errors from scripts that in-app browsers inject", () => {
     expect(isClientNoise("Can't find variable: __gCrWeb", "global code@https://democracy.io/:1:9")).toBe(true);
     expect(isClientNoise("undefined is not an object (evaluating 'window.ethereum.selectedAddress = undefined')")).toBe(true);

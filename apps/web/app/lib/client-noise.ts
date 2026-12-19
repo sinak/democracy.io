@@ -7,6 +7,8 @@ export const CLIENT_NOISE = [
   /Failed to fetch|NetworkError|Load failed|network error/i,
   /^Non-Error (promise rejection|thrown)/i,
   /Importing a module script failed|error loading dynamically imported module/i,
+  // Safari can attribute the Dark Reader extension's injected script to the page itself.
+  /^Can't find variable: DarkReader$/,
   // Globals that in-app and wallet browsers inject into every page and then trip over
   // (Chrome and Firefox on iOS, crypto wallets, Facebook/Instagram, Edge on iOS). Our code uses none of them.
   /__gCrWeb|__firefox__|window\.ethereum|_AutofillCallbackHandler|instantSearchSDKJSBridgeClearHighlight/,

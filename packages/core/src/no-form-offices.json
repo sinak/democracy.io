@@ -4,5 +4,6 @@
   {"bioguide": "M000355", "name": "Sen. Mitch McConnell", "reason": "retiring", "since": "2026-12-18"},
   {"bioguide": "S001181", "name": "Sen. Jeanne Shaheen", "reason": "retiring", "since": "2026-12-12"},
   {"bioguide": "S001194", "name": "Sen. Brian Schatz", "reason": "unavailable", "since": "2026-12-14", "form_url": "https://www.schatz.senate.gov/contact/share-your-thoughts/form"},
-  {"bioguide": "S001203", "name": "Tina Smith", "reason": "retiring", "since": "2026-12-16"}
+  {"bioguide": "S001203", "name": "Tina Smith", "reason": "retiring", "since": "2026-12-16"},
+  {"bioguide": "T000278", "name": "Sen. Tommy Tuberville", "reason": "leaving", "since": "2026-12-19"}
 ]

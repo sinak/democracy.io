@@ -51,18 +51,27 @@ let installed = false;
  * An inline script in <head> (root.tsx), so errors from before any of our modules
  * run are held until this module takes over: uncaught errors (not noise), at most
  * 5. Our own scripts that fail to load (seen in the capture phase, since those
- * events don't bubble) are reported to /api/errors at once, at most 2, since a
- * failed chunk can stop the app, and this module with it. If this module still
- * hasn't taken over 5 seconds after the page loads, or the page is closed first,
- * the script sends what it held to /api/errors itself.
+ * events don't bubble) can stop the app, and this module with it. Check them
+ * here with an uncached HEAD and report at most 2 confirmed HTTP failures.
+ * Ignore interrupted loads, including checks pending when the page hides.
+ * If this module hasn't taken over 5 seconds after the page loads, or the page
+ * is closed first, the script sends what it held to /api/errors itself.
  */
-export const EARLY_ERROR_SCRIPT = `(function(){var q=window.__dioEarly=[],c=0,n=/ResizeObserver|Script error|extension:\\/\\/|Failed to fetch|Load failed|NetworkError/i;
+export const EARLY_ERROR_SCRIPT = `(function(){var q=window.__dioEarly=[],c=0,hidden=false,n=/ResizeObserver|Script error|extension:\\/\\/|Failed to fetch|Load failed|NetworkError/i;
 function b(v){try{navigator.sendBeacon("/api/errors",JSON.stringify({name:String(v&&v.name||"Error").slice(0,100),message:String(v&&v.message||v).slice(0,1000),stack:String(v&&v.stack||"").slice(0,4000),route:location.pathname}))}catch(_){}}
+function active(){return c<2&&!hidden&&document.visibilityState!=="hidden"}
+function check(s){
+  if(!active()||typeof fetch!=="function")return;
+  fetch(s,{method:"HEAD",cache:"no-store"}).then(function(r){
+    if(!r.ok&&r.status&&active()){c++;b({name:"ChunkLoadError",message:"Failed to load "+s.slice(location.origin.length).split(/[?#]/)[0]+" (HTTP "+r.status+")"})}
+  },function(){})
+}
 function f(e){var t=e.target;if(t&&t!==window&&t.tagName){var s=t.src||t.href||"",o=location.origin+"/assets/";
-if((t.tagName==="SCRIPT"||t.rel==="modulepreload")&&s.indexOf(o)===0&&c<2){c++;b({name:"ChunkLoadError",message:"Failed to load "+s.slice(location.origin.length).split("?")[0]})}return}
+if((t.tagName==="SCRIPT"||t.rel==="modulepreload")&&s.indexOf(o)===0)check(s);return}
 var v="reason" in e?e.reason:(e.error||e.message),m=String(v&&v.message||v);if(window.__dioEarly&&q.length<5&&!n.test(m)&&!n.test(String(v&&v.stack||"")))q.push(v)}
 function l(){if(!window.__dioEarly)return;window.__dioEarly=null;q.forEach(b)}
-window.__dioEarlyFn=f;addEventListener("error",f,true);addEventListener("unhandledrejection",f);addEventListener("pagehide",l);
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")hidden=true});
+window.__dioEarlyFn=f;addEventListener("error",f,true);addEventListener("unhandledrejection",f);addEventListener("pagehide",function(){hidden=true;l()});
 addEventListener("load",function(){setTimeout(l,5000)})})();`;
 
 /**

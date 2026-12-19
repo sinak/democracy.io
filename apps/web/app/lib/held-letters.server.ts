@@ -65,7 +65,8 @@ export interface QueuedResend {
   probe?: boolean;
 }
 
-type Notice = "delivered" | "expired" | "no_form" | "captcha";
+type GaveUpReason = "expired" | "no_form" | "captcha";
+type Notice = "delivered" | "queued_an" | GaveUpReason;
 
 function iso(ms: number) {
   return new Date(ms).toISOString();
@@ -148,12 +149,21 @@ export function deliveredEmail(to: string, recipient: string, sentAt: string): O
   ]);
 }
 
+export function queuedAnEmail(to: string, recipient: string, sentAt: string): OutgoingEmail {
+  return mail(to, `Your message to ${recipient} is on its way`, [
+    `The message you wrote on Democracy.io on ${day(sentAt)} to ${recipient} couldn't go through the office's contact form right away.`,
+    "We've handed it to Action Network, the service that delivers your message to the office. It usually arrives within about 6 hours. We don't get a confirmation when it arrives.",
+    "You don't need to do anything else. We've deleted the contact details we kept to send it.",
+    "Thank you for speaking up.",
+  ]);
+}
+
 export function gaveUpEmail(
   to: string,
   recipient: string,
   sentAt: string,
   office: Office | null,
-  why: Exclude<Notice, "delivered">,
+  why: GaveUpReason,
 ): OutgoingEmail {
   const reasons: Record<typeof why, string> = {
     expired: `Democracy.io still couldn't get it through the office's contact form after ${HOLD_DAYS} days of trying, so we've stopped.`,
@@ -219,6 +229,7 @@ async function notify(deps: HeldDeps, row: HeldRow) {
   if (deps.send && to && row.notify) {
     try {
       if (row.notify === "delivered") await deps.send(deliveredEmail(to, recipient, sentAt));
+      else if (row.notify === "queued_an") await deps.send(queuedAnEmail(to, recipient, sentAt));
       else {
         // No link to the letter: the address was typed, not proven, and they may not have asked for a copy.
         const office = (await deps.office?.(row.bioguide_id).catch(() => null)) ?? null;
@@ -243,7 +254,7 @@ async function notify(deps: HeldDeps, row: HeldRow) {
  * Records an outcome and emails it. `claim` is the try that's finishing; without one, only
  * a waiting letter can be finished. Returns false if someone else already moved it on.
  */
-async function finish(deps: HeldDeps, row: HeldRow, why: Notice, claim?: string): Promise<boolean> {
+async function finish(deps: HeldDeps, row: HeldRow, why: GaveUpReason, claim?: string): Promise<boolean> {
   const owned = claim ? "state = 'sending' AND claim = ?" : "state = 'waiting'";
   const r = await deps.db
     .prepare(`UPDATE held_letters SET state = 'notifying', notify = ?, outcome_at = ?, claim = NULL, next_try_at = ? WHERE submission_id = ? AND ${owned}`)
@@ -285,16 +296,17 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
 
 /**
  * Only form-fill errors were ever held. For verified offices, assume Action Network
- * queued the job. Retire the hold and its encrypted payload together, leaving
- * no-form offices and pending outcome emails to their usual handlers.
+ * queued the job. Revoke any in-flight claim in the same batch as the handoff
+ * so a late Phantom response can't replace it. The hourly job leases the email.
  */
-async function retireRecaptchaHolds(db: D1Database) {
+async function retireRecaptchaHolds(db: D1Database, ts: string) {
   const ids = JSON.stringify(RECAPTCHA_OFFICES.filter((id) => !noFormOffice(id)));
   const held = "bioguide_id IN (SELECT value FROM json_each(?)) AND state IN ('waiting', 'queued', 'sending') AND notify IS NULL";
   await db.batch([
     db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ? || coalesce(delivery_error, '')
                 WHERE delivery_status = 'error' AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(AN_ASSUMED_PREFIX, ids),
-    db.prepare(`DELETE FROM held_letters WHERE ${held}`).bind(ids),
+    db.prepare(`UPDATE held_letters SET state = 'notifying', notify = 'queued_an', outcome_at = ?, claim = NULL, next_try_at = ?
+                WHERE ${held}`).bind(ts, ts, ids),
   ]);
 }
 
@@ -305,7 +317,7 @@ async function retireRecaptchaHolds(db: D1Database) {
 export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]; gaveUp: number }> {
   const now = nowOf(deps);
   const ts = iso(now);
-  await retireRecaptchaHolds(deps.db);
+  await retireRecaptchaHolds(deps.db, ts);
   await deps.db.batch([
     deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL WHERE state = 'queued' AND queued_at < ?").bind(iso(now - QUEUED_STALE_MINUTES * 60_000)),
     deps.db.prepare("UPDATE held_letters SET state = 'waiting', claim = NULL WHERE state = 'sending' AND started_at < ?").bind(iso(now - SENDING_STALE_MINUTES * 60_000)),
@@ -335,7 +347,7 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
     const rows = (await deps.db.prepare(`${ROW_SQL} WHERE h.bioguide_id = ? AND h.state = 'waiting' LIMIT 200`).bind(o.bioguide_id).all<HeldRow>()).results;
     for (const row of rows) if (await finish(deps, row, "no_form")) gaveUp++;
   }
-  // Outcome emails that failed before.
+  // Newly retired Action Network holds and outcome emails that failed before.
   const unsent = (await deps.db.prepare(`${ROW_SQL} WHERE h.state = 'notifying' AND h.next_try_at <= ? LIMIT 50`).bind(ts).all<HeldRow>()).results;
   for (const row of unsent) {
     // Take it first, so two runs (or a run and the consumer) can't both email.
@@ -407,7 +419,7 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
   }
   // A probe already in the queue before the list changed can arrive before cron.
   if (RECAPTCHA_OFFICES.includes(row.bioguide_id)) {
-    await retireRecaptchaHolds(deps.db);
+    await retireRecaptchaHolds(deps.db, iso(now));
     return;
   }
   if (iso(now) >= row.expires_at) {
@@ -473,7 +485,8 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
       ]);
     // The office has it: recording that must not fail quietly, or a stale-row recovery would send it again.
     const r = await record().catch(() => record());
-    if (r[0].meta.changes) await notify(deps, { ...row, notify: "delivered", outcome_at: iso(nowOf(deps)) });
+    if (!r[0].meta.changes) return;
+    await notify(deps, { ...row, notify: "delivered", outcome_at: iso(nowOf(deps)) });
     if (job.probe) await releaseOffice(deps, row.bioguide_id);
     return;
   }
@@ -528,7 +541,7 @@ export const CANCELLED_PREFIX = "cancelled_by_sender";
  * The sender asked us not to send it (from the receipt): delete the letter and its details,
  * mark it cancelled and take it off any public letter page.
  */
-export async function cancelHeld(db: D1Database, submissionId: string): Promise<"cancelled" | "sending" | "delivered" | "gone"> {
+export async function cancelHeld(db: D1Database, submissionId: string): Promise<"cancelled" | "sending" | "delivered" | "queued_an" | "gone"> {
   // One batch (one transaction): mark it cancelled and private while its hold still waits, then drop the hold.
   // A queued resend that hasn't started yet can still be stopped: its consumer finds nothing to take.
   const cancellable = "state IN ('waiting', 'queued')";
@@ -542,10 +555,12 @@ export async function cancelHeld(db: D1Database, submissionId: string): Promise<
     db.prepare(`DELETE FROM held_letters WHERE submission_id = ? AND ${cancellable}`).bind(submissionId),
   ]);
   if (r.meta.changes === 1) return "cancelled";
-  const held = await db.prepare("SELECT state, notify FROM held_letters WHERE submission_id = ?").bind(submissionId).first<{ state: string; notify: string | null }>();
+  const held = await db.prepare("SELECT state, notify FROM held_letters WHERE submission_id = ?").bind(submissionId).first<{ state: string; notify: Notice | null }>();
   if (held?.state === "sending") return "sending";
   if (held?.notify === "delivered") return "delivered";
+  if (held?.notify === "queued_an") return "queued_an";
   const m = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(submissionId).first<{ delivery_status: string }>();
+  if (m?.delivery_status === "queued_an") return "queued_an";
   return m?.delivery_status === "success" ? "delivered" : "gone";
 }
 

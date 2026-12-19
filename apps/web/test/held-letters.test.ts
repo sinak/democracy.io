@@ -216,8 +216,8 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(await heldRow(id)).toBeNull();
   });
 
-  it("keeps B000944 form failures held even though the YAML mentions reCAPTCHA", async () => {
-    const out = await holdOne(undefined, { ...office, bioguideId: "B000944" });
+  it.each(["B000944", "B001236"])("keeps %s form failures held without recent batch successes", async (bioguideId) => {
+    const out = await holdOne(undefined, { ...office, bioguideId });
     await runHeldLetters(deps().d);
     expect(out.status).toBe("held");
     expect(await heldRow(out.submissionId)).toMatchObject({ state: "waiting" });

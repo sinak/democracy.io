@@ -24,3 +24,10 @@ Production still runs the legacy stack from `master` (`frontend/` + `backend/`) 
 - Tests must be able to fail for real bugs. Use the real local D1 (`getPlatformProxy` from `wrangler`) rather than mocking the database. Mock only external services (POTC, OpenRouter).
 - Generated output: `apps/*/build/`, `apps/*/dist/`, `.react-router/`, `.wrangler/`, `node_modules/`.
 - Commands: `npm test`, `npm run typecheck`, `npm run build`, `npm run dev` (web app).
+
+## Cloudflare CLIs
+
+- Wrangler owns this project: `dev`, `build`, `deploy`, `versions upload`, D1 migrations, queues and secrets, locally and in CI. Keep using it while `apps/web/wrangler.jsonc` is the config.
+- Use Cloudflare's `cf` CLI (`npm i -g cf`, beta) for account work Wrangler cannot do, such as DNS records and zone settings (`cf dns records list --zone democracy.io`). It also does read-only checks well (`cf workers list`, `cf d1 list`). Find commands with `cf cli search "<task>"` and preview writes with `--dry-run`.
+- Do not run `cf dev`, `cf build`, `cf deploy` or `cf migrate` here: they want a `cloudflare.config.ts`, and migrating is a separate decision.
+- `cf` has its own login (`cf auth login`), separate from `wrangler login`. Its resource commands take IDs, not names (D1 database IDs are in `wrangler.jsonc`).

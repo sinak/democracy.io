@@ -126,7 +126,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const matches = await Promise.all(
         found.slice(0, 5).map(async (a) => ({
           address: a.address,
-          district: `${a.state}-${a.district}`,
+          district: a.houseUnknown ? "unknown right now: try again in a few minutes to find the House member" : `${a.state}-${a.district}`,
           address_token: await signMcpAddress(a),
           legislators: (await legislatorsFor(a)).map(describeLegislator),
         })),
@@ -236,9 +236,12 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const signed = await readMcpAddress(input.address_token);
       if (!signed) return fail("The address_token is invalid or expired. Call find_legislators again.");
       const address = await currentAddress(signed);
-      if (!address) return fail("Couldn't check who represents this address right now. Try again in a minute, or call find_legislators again.");
 
       let legislators = await legislatorsFor(address);
+      // Never leave the House member out quietly: go ahead only if just the senators were asked for.
+      if (address.houseUnknown && !(input.recipients?.length && input.recipients.every((r) => legislators.some((l) => l.bioguideId === r.toUpperCase())))) {
+        return fail("Couldn't check which House district this address is in right now. Try again in a few minutes, or list only the senators in recipients.");
+      }
       const joined = input.campaign_slug ? await loadCampaign(input.campaign_slug) : null;
       if (input.campaign_slug && !joined) return fail("No open campaign with that slug.");
       if (joined) legislators = legislators.filter((l) => campaignAllows(joined, l));

@@ -36,20 +36,22 @@ export async function readMcpAddress(token: string | null): Promise<VerifiedAddr
 
 export async function lookupAddress(input: { street: string; secondary?: string; city?: string; zip: string }) {
   // The map has to be the one our members were elected on. If their data can't load, today's Congress is the best guess.
-  const congress = await getLegislatorData().then(({ index }) => index.congress, () => undefined);
+  // Loaded while Smarty answers, so a cold start doesn't wait for one and then the other.
+  const congress = getLegislatorData().then(({ index }) => index.congress, () => undefined);
   return verifyAddress(input, {
     baseUrl: env.SMARTY_BASE_URL,
     authId: env.SMARTY_AUTH_ID,
     authToken: env.SMARTY_AUTH_TOKEN,
-    census: env.CENSUS_GEOCODER_URL === "off" ? false : { baseUrl: env.CENSUS_GEOCODER_URL, congress },
+    census: env.CENSUS_GEOCODER_URL === "off" ? false : congress.then((c) => ({ baseUrl: env.CENSUS_GEOCODER_URL, congress: c })),
   });
 }
 
 /**
  * An address signed or stored earlier, with its district on the map our members are for
- * now. Use before legislatorsFor. Null when that takes a new lookup and it fails.
+ * now. Use before legislatorsFor. If that takes a new lookup and it fails, the result has
+ * `houseUnknown` set.
  */
-export async function currentAddress(address: VerifiedAddress): Promise<VerifiedAddress | null> {
+export async function currentAddress(address: VerifiedAddress): Promise<VerifiedAddress> {
   if (env.CENSUS_GEOCODER_URL === "off") return address;
   const { index } = await getLegislatorData();
   return onCurrentMap(address, { baseUrl: env.CENSUS_GEOCODER_URL, congress: index.congress });
@@ -57,11 +59,11 @@ export async function currentAddress(address: VerifiedAddress): Promise<Verified
 
 export async function legislatorsFor(address: VerifiedAddress): Promise<Legislator[]> {
   const { index } = await getLegislatorData();
-  // A district number from another Congress's map would pick a stranger: leave the House seat out.
-  const otherMap = address.congress !== undefined && address.congress !== index.congress;
+  // A guess, or a number from another Congress's map, would pick a stranger: leave the House seat out.
+  const unsure = address.houseUnknown || (address.congress !== undefined && address.congress !== index.congress);
   return index
     .forDistrict(address.state, address.district)
-    .filter((l) => !(otherMap && l.chamber === "house"))
+    .filter((l) => !(unsure && l.chamber === "house"))
     .sort((a, b) => (a.chamber === b.chamber ? a.lastName.localeCompare(b.lastName) : a.chamber === "house" ? -1 : 1));
 }
 

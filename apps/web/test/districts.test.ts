@@ -178,10 +178,12 @@ describe("onCurrentMap (an address signed before a new Congress, used after)", (
     expect(never).not.toHaveBeenCalled();
   });
 
-  it("gives up rather than guess when the geocoder is down, and logs no address", async () => {
+  it("says the House district is unknown when the geocoder is down, and logs no address", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const down = (async () => new Response("busy", { status: 503 })) as unknown as typeof fetch;
-    expect(await onCurrentMap(signed, { congress: 120 }, down)).toBeNull();
+    expect(await onCurrentMap(signed, { congress: 120 }, down)).toEqual({ ...signed, houseUnknown: true });
+    // And finds out on a later try.
+    expect(await onCurrentMap({ ...signed, houseUnknown: true }, { congress: 120 }, answer)).toEqual({ ...signed, district: "4", congress: 120 });
     expect(String(log.mock.calls)).not.toMatch(/Lake Michigan|49401|Allendale/);
     log.mockRestore();
   });

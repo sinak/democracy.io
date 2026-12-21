@@ -4,8 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { LegislatorIndex } from "@dio/core";
 import { freshDb } from "./helpers/d1";
 import { env } from "../app/lib/config.server";
-import { edgeTtl, memoryTtl, setLegislatorDataForTest } from "../app/lib/legislators.server";
-import { currentAddress, legislatorsFor, lookupAddress, signAddress } from "../app/lib/flow.server";
+import { edgeTtl, getLegislatorData, memoryTtl, setLegislatorDataForTest } from "../app/lib/legislators.server";
+import { lookupAddress, signAddress } from "../app/lib/flow.server";
 import { createPendingSend } from "../app/lib/pending-sends.server";
 import { action as write, loader as writeLoader } from "../app/routes/write";
 import { action as confirm, loader as confirmLoader } from "../app/routes/confirm";
@@ -101,23 +101,40 @@ describe("an address looked up before the new members are listed, used after", (
     expect(await house(a)).toEqual(["L000009"]);
   });
 
-  for (const first of ["street", "down"] as const) {
-    it(`never picks a member with the old number while the geocoder is down (first lookup: ${first})`, async () => {
-      census = first;
-      setLegislatorDataForTest(oldList);
-      const address = await lookup();
-      const a = await signAddress(address);
-      census = "down";
-      setLegislatorDataForTest(newList);
-      // The page asks for the address again; a letter already written isn't sent, and stays on the page.
-      const redirect = await page(a).then(() => null, (r: Response) => r);
-      expect(redirect?.headers.get("Location")).toBe("/#start");
-      expect(await send(a, "N000009")).toBe(503);
-      expect(sent).toEqual([]);
-      expect(await currentAddress(address)).toBeNull();
-      expect((await legislatorsFor(address)).map((l) => l.bioguideId)).toEqual(["S000001"]);
-    });
-  }
+  it("lists only the senators while the geocoder is down, then finds the House member", async () => {
+    setLegislatorDataForTest(oldList);
+    const a = await signAddress(await lookup());
+    census = "down";
+    setLegislatorDataForTest(newList);
+    // Never the stranger with the old number. A letter already written isn't sent, and stays on the page.
+    expect(await house(a)).toEqual([]);
+    expect((await page(a)).houseUnknown).toBe(true);
+    expect(await send(a, "N000009")).toBe(409);
+    expect(await send(a, "S000001")).toBe(302);
+    expect(sent).toEqual(["S000001"]);
+    census = "street";
+    expect(await house(a)).toEqual(["K000018"]);
+    expect((await page(a)).houseUnknown).toBe(false);
+  });
+
+  it("doesn't trust Smarty's number for an address looked up in an outage early in a Congress", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: GAP });
+    census = "down";
+    setLegislatorDataForTest(newList);
+    const a = await signAddress(await lookup());
+    expect(await house(a)).toEqual([]);
+    expect(await send(a, "N000009")).toBe(409);
+    expect(sent).toEqual([]);
+    census = "street";
+    expect(await house(a)).toEqual(["K000018"]);
+    // Later in the Congress, and while the old members are still listed, Smarty's is good enough.
+    census = "down";
+    setLegislatorDataForTest(oldList);
+    expect(await house(await signAddress(await lookup()))).toEqual(["L000009"]);
+    vi.setSystemTime(new Date("2027-06-01T12:00:00Z"));
+    setLegislatorDataForTest(newList);
+    expect((await lookup()).houseUnknown).toBeUndefined();
+  });
 
   it("a message an assistant prepared only goes to people it was prepared for who still represent the address", async () => {
     setLegislatorDataForTest(oldList);
@@ -133,12 +150,39 @@ describe("an address looked up before the new members are listed, used after", (
     setLegislatorDataForTest(newList);
     const data = await confirmLoader({ request: new Request(`https://democracy.io/confirm?t=${token}`) } as never);
     expect(data.review?.toIds).toEqual(["S000001"]);
+    expect(data.review?.dropped).toEqual(["A member who has left Congress: no longer one of this address's legislators"]);
     const body = new FormData();
     for (const [key, value] of Object.entries({ t: token, intent: "send", to: "S000001" })) body.set(key, value);
     const r = await confirm({ request: new Request("https://democracy.io/confirm", { method: "POST", body }) } as never).catch((e) => e);
     expect(r.status).toBe(302);
     expect(sent).toEqual(["S000001"]);
   });
+});
+
+it("a prepared message follows a member whose district got a new number, and says so when it can't check", async () => {
+  setLegislatorDataForTest(oldList);
+  // Old TX-9 becomes TX-18, and here its member moves with it.
+  const moved = LegislatorIndex.fromRaw([person("L000009", "Leaving", term("rep", 2025, 2027, 9), term("rep", 2027, 2029, 18)), senator], GAP);
+  const { token } = await createPendingSend(env.DB, {
+    address: await lookup(),
+    bioguideIds: ["L000009", "S000001"],
+    subject: "Schools please",
+    message: "Please support schools across the state.",
+    campaignSlug: null,
+    sender: { firstName: "First", lastName: "Last", email: `${crypto.randomUUID()}@example.test` },
+    client: null,
+  } as never);
+  setLegislatorDataForTest(moved);
+  const review = async () => (await confirmLoader({ request: new Request(`https://democracy.io/confirm?t=${token}`) } as never)).review;
+  census = "down";
+  expect((await review())?.dropped).toEqual([expect.stringMatching(/Leaving: we couldn't check which House district/)]);
+  census = "street";
+  expect((await review())?.toIds).toEqual(["L000009", "S000001"]);
+  const body = new FormData();
+  for (const [key, value] of [["t", token], ["intent", "send"], ["to", "L000009"], ["to", "S000001"]]) body.append(key, value);
+  const r = await confirm({ request: new Request("https://democracy.io/confirm", { method: "POST", body }) } as never).catch((e) => e);
+  expect(r.status).toBe(302);
+  expect(sent.sort()).toEqual(["L000009", "S000001"]);
 });
 
 describe("while the new members aren't listed yet", () => {
@@ -150,6 +194,24 @@ describe("while the new members aren't listed yet", () => {
     expect((await page(await signAddress(a))).membersChanging).toBe(true);
     setLegislatorDataForTest(newList);
     expect((await page(await signAddress(await lookup()))).membersChanging).toBe(false);
+  });
+
+  it("picks up the new list within 10 minutes of it reaching the edge", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: GAP });
+    setLegislatorDataForTest(oldList);
+    const files = vi.fn(async (_url: string, _init?: { cf?: { cacheTtl: number } }) => Response.json([person("N000009", "Newcomer", term("rep", 2027, 2029, 9))]));
+    const services = globalThis.fetch;
+    vi.stubGlobal("fetch", files);
+    try {
+      vi.setSystemTime(GAP.getTime() + 9 * 60_000);
+      expect((await getLegislatorData()).index.congress).toBe(119);
+      expect(files).not.toHaveBeenCalled();
+      vi.setSystemTime(GAP.getTime() + 11 * 60_000);
+      expect((await getLegislatorData()).index.congress).toBe(120);
+      expect(files.mock.calls.map(([, init]) => init?.cf?.cacheTtl)).toEqual([600, 600]);
+    } finally {
+      vi.stubGlobal("fetch", services);
+    }
   });
 
   it("checks for the new list every 10 minutes, and every 6 hours otherwise", () => {

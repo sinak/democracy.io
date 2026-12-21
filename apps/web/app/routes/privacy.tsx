@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 17, 2026">
+    <ProsePage title="Privacy policy" updated="December 21, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -25,7 +25,10 @@ export default function Privacy() {
           matching addresses. So that nearby addresses come first, we also send your rough area (to within about 10 km, estimated from
           your IP address), but never the IP address itself. HERE's own <a href="https://legal.here.com/privacy">privacy policy</a> covers what it receives.
         </li>
-        <li>Your address is checked with Smarty, an address verification service, to find your congressional district.</li>
+        <li>
+          Your address is checked with Smarty, an address verification service, and then looked up in the U.S. Census Bureau's public geocoder
+          to find your congressional district. Neither gets your name, email or message.
+        </li>
         <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>
         <li>
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their

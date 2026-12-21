@@ -35,7 +35,12 @@ export async function readMcpAddress(token: string | null): Promise<VerifiedAddr
 }
 
 export function lookupAddress(input: { street: string; secondary?: string; city?: string; zip: string }) {
-  return verifyAddress(input, { baseUrl: env.SMARTY_BASE_URL, authId: env.SMARTY_AUTH_ID, authToken: env.SMARTY_AUTH_TOKEN });
+  return verifyAddress(input, {
+    baseUrl: env.SMARTY_BASE_URL,
+    authId: env.SMARTY_AUTH_ID,
+    authToken: env.SMARTY_AUTH_TOKEN,
+    census: env.CENSUS_GEOCODER_URL === "off" ? false : { baseUrl: env.CENSUS_GEOCODER_URL },
+  });
 }
 
 export async function legislatorsFor(address: VerifiedAddress): Promise<Legislator[]> {

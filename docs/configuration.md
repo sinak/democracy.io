@@ -37,7 +37,8 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `SENTRY_ENVIRONMENT` | `production` / `staging` | Sentry's environment. PR previews run on the staging Worker, so they report as `staging`. |
 | `SENTRY_DEV` | unset | `npm run dev` never reports to Sentry unless this is `1` (then as `development`). |
 | `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
-| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
+| `CENSUS_GEOCODER_URL` | `https://geocoding.geo.census.gov` | Where congressional districts come from (no key needed). Smarty's district follows the old maps, so it's used only when the geocoder fails. `off` skips the geocoder and keeps Smarty's. Each Congress's vintage and layer are in `app/lib/districts.server.ts`: add the next one before January 3 of each odd year. |
+| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE`, `CENSUS_GEOCODER_URL` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
 
 ## Bindings
 

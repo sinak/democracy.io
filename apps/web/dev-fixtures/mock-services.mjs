@@ -1,11 +1,13 @@
 // Local stand-ins for the services the Worker calls, for development and UI tests:
 //   - congress-legislators JSON (this folder's fixture files)
 //   - Smarty US Street API (/street-address)
+//   - Census geocoder districts (/geocoder/geographies/address and /coordinates)
 //   - HERE address autocomplete (/v1/autocomplete)
 //   - the POTC relay (/retrieve-form-elements, /fill-out-form, /fill-out-captcha)
 // Run: node dev-fixtures/mock-services.mjs   (listens on :8799)
 // .dev.vars: LEGISLATOR_DATA_BASE=http://localhost:8799  SMARTY_BASE_URL=http://localhost:8799
 //            SMARTY_AUTH_ID=dev SMARTY_AUTH_TOKEN=dev RELAY_URL=http://localhost:8799
+//            CENSUS_GEOCODER_URL=http://localhost:8799
 //            HERE_BASE_URL=http://localhost:8799 HERE_API_KEY=dev
 //            RELAY_SECRET=<32+ chars> SESSION_SECRET=<32+ chars> EMAIL_MODE=log
 import { createServer } from "node:http";
@@ -19,9 +21,21 @@ const ADDRESSES = {
   "92653": { line1: "24000 Alicia Pkwy", last: "Mission Viejo CA 92691-3900", state: "CA", district: "40", county: "Orange", city: "Mission Viejo" },
   "10467": { line1: "2000 Grand Concourse", last: "Bronx NY 10457-1504", state: "NY", district: "14", county: "Bronx", city: "Bronx" },
   "82001": { line1: "2001 Capitol Ave", last: "Cheyenne WY 82001-3602", state: "WY", district: "AL", county: "Laramie", city: "Cheyenne" },
+  // Smarty still gives the old map's district here (triage #116); the Census mock gives the current one.
+  "49401": { line1: "6676 Lake Michigan Dr", last: "Allendale MI 49401-9257", state: "MI", district: "02", census: "03", county: "Ottawa", city: "Allendale" },
   // Sen. Durbin is on the no-contact-form list (packages/core/src/no-form-offices.json).
   "60607": { line1: "433 W Van Buren St", last: "Chicago IL 60607-9998", state: "IL", district: "7", county: "Cook", city: "Chicago" },
 };
+
+const FIPS = { CA: "06", NY: "36", WY: "56", IL: "17", MI: "26" };
+
+/** A Census geocoder geographies block for a mock address, for every Congress the app may ask about. */
+function censusGeographies(a) {
+  const cd = a.census ?? (a.district === "AL" ? "00" : a.district.padStart(2, "0"));
+  const out = {};
+  for (const n of [119, 120]) out[`${n}th Congressional Districts`] = [{ GEOID: `${FIPS[a.state]}${cd}`, STATE: FIPS[a.state], [`CD${n}`]: cd, BASENAME: String(Number(cd)) }];
+  return out;
+}
 
 const TOPICS = ["Agriculture", "Defense", "Economy", "Education", "Environment", "Foreign Affairs", "Health Care", "Immigration", "Other"];
 const captchaSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><rect width="200" height="60" fill="#eee"/><text x="40" y="40" font-size="32" font-family="monospace" fill="#333">abc</text></svg>`;
@@ -72,6 +86,15 @@ createServer(async (req, res) => {
         metadata: { county_name: a.county, congressional_district: a.district },
       },
     ]);
+  }
+  if (p === "/geocoder/geographies/address") {
+    const zip = url.searchParams.get("zip") ?? "";
+    const a = ADDRESSES[zip];
+    const matches = a ? [{ matchedAddress: `${a.line1.toUpperCase()}, ${a.city.toUpperCase()}, ${a.state}, ${zip}`, addressComponents: { zip }, geographies: censusGeographies(a) }] : [];
+    return json(res, 200, { result: { addressMatches: matches } });
+  }
+  if (p === "/geocoder/geographies/coordinates") {
+    return json(res, 200, { result: { geographies: {} } });
   }
   if (p === "/v1/autocomplete") {
     // Each mock address whose street starts like what was typed after the

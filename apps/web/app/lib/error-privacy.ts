@@ -60,7 +60,7 @@ export function scrub(text: string): string {
 // Workers (with their preview prefixes) and local development.
 const OWN_HOST = /^(?:[a-z0-9-]{1,30}\.)?democracy\.io$|^(?:(?:pr-\d{1,5}|[0-9a-f]{8})-)?democracy-io(?:-staging)?\.waveform\.workers\.dev$|^localhost$|^127\.0\.0\.1$/i;
 // The other hosts our code calls, exactly. Any other host becomes [external]: a host name can name a person.
-const KNOWN_EXTERNAL = new Set(["us-street.api.smarty.com", "autocomplete.search.hereapi.com", "openrouter.ai", "api.github.com", "github.com", "theunitedstates.io"]);
+const KNOWN_EXTERNAL = new Set(["us-street.api.smarty.com", "geocoding.geo.census.gov", "autocomplete.search.hereapi.com", "openrouter.ai", "api.github.com", "github.com", "theunitedstates.io"]);
 
 // Files our build makes (Vite names end in an 8-character hash), by the path the browser loads
 // them from or the module name the Worker reports. Kept as they are, so source maps match them.

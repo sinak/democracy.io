@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AddressError, fromSmarty, unitsAt, verifyAddress } from "../app/lib/address.server";
 
-const cfg = { authId: "id", authToken: "token" };
+const cfg = { authId: "id", authToken: "token", census: false as const };
 const input = { street: "1 Dr Carlton B Goodlett Pl", city: "San Francisco", zip: "94102" };
 
 describe("verifyAddress", () => {

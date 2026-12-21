@@ -61,7 +61,7 @@ describe("verifyAddress with a unit", () => {
       requested = url;
       return new Response("[]");
     }) as unknown as typeof fetch;
-    await verifyAddress({ street: "350 5th Ave", secondary: "Ste 300", zip: "10118" }, { authId: "id", authToken: "t" }, fetchImpl);
+    await verifyAddress({ street: "350 5th Ave", secondary: "Ste 300", zip: "10118" }, { authId: "id", authToken: "t", census: false }, fetchImpl);
     expect(requested?.searchParams.get("secondary")).toBe("Ste 300");
     expect(requested?.searchParams.has("city")).toBe(false);
   });

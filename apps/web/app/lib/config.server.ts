@@ -12,6 +12,8 @@ export interface AppEnv {
   SMARTY_BASE_URL?: string;
   SMARTY_AUTH_ID?: string;
   SMARTY_AUTH_TOKEN?: string;
+  /** Census geocoder for congressional districts (default https://geocoding.geo.census.gov); "off" keeps Smarty's. */
+  CENSUS_GEOCODER_URL?: string;
   /** HERE API key for street address suggestions as people type. Unset: no suggestions. */
   HERE_API_KEY?: string;
   HERE_BASE_URL?: string;

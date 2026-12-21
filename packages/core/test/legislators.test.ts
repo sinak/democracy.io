@@ -186,6 +186,12 @@ describe('a new Congress', () => {
     expect(index.byBioguideId('STAYS')?.district).toBe(9);
   });
 
+  it("isn't fooled by the one House seat with a four-year term (Puerto Rico's)", () => {
+    const commissioner = person('PR', term('rep', '2025', '2029', 'PR', 0));
+    expect(ids([...before, commissioner], '2027-01-03T12:00:00Z')[0]).toBe(119);
+    expect(ids([...after, commissioner], '2027-01-04T03:21:00Z')[0]).toBe(120);
+  });
+
   it('stays on the new Congress as seats fall vacant', () => {
     expect(ids(after.filter((r) => r.id.bioguide !== 'NEW'), '2028-11-01T00:00:00Z')).toEqual([120, 'STAYS', 'SENATOR', 'NEWSEN']);
   });

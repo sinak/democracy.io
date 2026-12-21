@@ -236,6 +236,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const signed = await readMcpAddress(input.address_token);
       if (!signed) return fail("The address_token is invalid or expired. Call find_legislators again.");
       const address = await currentAddress(signed);
+      if (!address) return fail("Couldn't check who represents this address right now. Try again in a minute, or call find_legislators again.");
 
       let legislators = await legislatorsFor(address);
       const joined = input.campaign_slug ? await loadCampaign(input.campaign_slug) : null;

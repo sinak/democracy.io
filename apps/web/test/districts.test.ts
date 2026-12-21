@@ -10,7 +10,7 @@ describe("CENSUS_LAYERS", () => {
   it("has a Census layer for the Congress sitting now and the next one", () => {
     const now = congressAt(new Date());
     expect(CENSUS_LAYERS[now]).toBeDefined();
-    // Fails about a year ahead of the next Congress, as a reminder to add its layer.
+    // Fails about four months ahead of the next Congress, as a reminder to add its layer.
     const soon = congressAt(new Date(Date.now() + 120 * 86_400_000));
     expect(CENSUS_LAYERS[soon], `add the ${soon}th Congress to CENSUS_LAYERS`).toBeDefined();
   });
@@ -96,6 +96,11 @@ describe("censusDistrict", () => {
     expect(await censusDistrict({ ...query, point: { ...query.point, precision: "Zip6" } }, { congress: 119 }, fetchImpl)).toBeNull();
   });
 
+  it("never puts part of a broken answer in the error", async () => {
+    const broken = (async () => new Response("6676 Lake Michigan Dr")) as unknown as typeof fetch;
+    await expect(censusDistrict(query, { congress: 119 }, broken)).rejects.toThrow("Census geocoder's answer wasn't JSON");
+  });
+
   it("returns null when neither lookup places the address, and throws when the geocoder is down", async () => {
     const empty = (async () => Response.json({ result: { addressMatches: [], geographies: {} } })) as unknown as typeof fetch;
     expect(await censusDistrict(query, { congress: 119 }, empty)).toBeNull();
@@ -123,8 +128,8 @@ describe("verifyAddress districts (triage #116)", () => {
         : Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49401" }, geographies: cd(119, "26", "03") }] } })) as unknown as typeof fetch;
     const [a] = await verifyAddress({ street: "6676 Lake Michigan Dr", zip: "49401" }, cfg, fetchImpl);
     expect(a).toMatchObject({ state: "MI", district: "3", congress: 119 });
-    // The point is only used for the lookup, never kept on the signed address.
-    expect(JSON.stringify(a)).not.toContain("42.97");
+    // Kept for looking the address up again under a new Congress.
+    expect(a.point).toEqual({ lat: 42.97, lon: -85.95, precision: "Zip9" });
   });
 
   it("keeps Smarty's district when the geocoder is down, and logs no address", async () => {
@@ -133,7 +138,7 @@ describe("verifyAddress districts (triage #116)", () => {
       url.hostname === "us-street.api.smarty.com" ? Response.json(smarty) : new Response("busy", { status: 503 })) as unknown as typeof fetch;
     const [a] = await verifyAddress({ street: "6676 Lake Michigan Dr", zip: "49401" }, cfg, fetchImpl);
     expect(a.district).toBe("2");
-    expect(a.congress).toBeUndefined();
+    expect(a.congress).toBe(119);
     expect(String(log.mock.calls)).toContain("HTTP 503");
     expect(String(log.mock.calls)).not.toMatch(/Lake Michigan|49401|Allendale/);
     log.mockRestore();
@@ -165,18 +170,18 @@ describe("onCurrentMap (an address signed before a new Congress, used after)", (
     expect(await onCurrentMap(signed, { congress: 120 }, answer)).toEqual({ ...signed, district: "4", congress: 120 });
   });
 
-  it("asks nothing when the map is the same, or unknown", async () => {
+  it("asks nothing when the map is the same, or the geocoder was off", async () => {
     const never = vi.fn() as unknown as typeof fetch;
     expect(await onCurrentMap(signed, { congress: 119 }, never)).toBe(signed);
-    const fromSmarty = { ...signed, congress: undefined };
-    expect(await onCurrentMap(fromSmarty, { congress: 120 }, never)).toBe(fromSmarty);
+    const noCongress = { ...signed, congress: undefined };
+    expect(await onCurrentMap(noCongress, { congress: 120 }, never)).toBe(noCongress);
     expect(never).not.toHaveBeenCalled();
   });
 
-  it("keeps the address when the geocoder is down, and logs no address", async () => {
+  it("gives up rather than guess when the geocoder is down, and logs no address", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const down = (async () => new Response("busy", { status: 503 })) as unknown as typeof fetch;
-    expect(await onCurrentMap(signed, { congress: 120 }, down)).toBe(signed);
+    expect(await onCurrentMap(signed, { congress: 120 }, down)).toBeNull();
     expect(String(log.mock.calls)).not.toMatch(/Lake Michigan|49401|Allendale/);
     log.mockRestore();
   });

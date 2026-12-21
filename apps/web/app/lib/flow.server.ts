@@ -45,8 +45,11 @@ export async function lookupAddress(input: { street: string; secondary?: string;
   });
 }
 
-/** An address signed or stored earlier, with its district on the map our members are for now. Use before legislatorsFor. */
-export async function currentAddress(address: VerifiedAddress): Promise<VerifiedAddress> {
+/**
+ * An address signed or stored earlier, with its district on the map our members are for
+ * now. Use before legislatorsFor. Null when that takes a new lookup and it fails.
+ */
+export async function currentAddress(address: VerifiedAddress): Promise<VerifiedAddress | null> {
   if (env.CENSUS_GEOCODER_URL === "off") return address;
   const { index } = await getLegislatorData();
   return onCurrentMap(address, { baseUrl: env.CENSUS_GEOCODER_URL, congress: index.congress });
@@ -54,8 +57,11 @@ export async function currentAddress(address: VerifiedAddress): Promise<Verified
 
 export async function legislatorsFor(address: VerifiedAddress): Promise<Legislator[]> {
   const { index } = await getLegislatorData();
+  // A district number from another Congress's map would pick a stranger: leave the House seat out.
+  const otherMap = address.congress !== undefined && address.congress !== index.congress;
   return index
     .forDistrict(address.state, address.district)
+    .filter((l) => !(otherMap && l.chamber === "house"))
     .sort((a, b) => (a.chamber === b.chamber ? a.lastName.localeCompare(b.lastName) : a.chamber === "house" ? -1 : 1));
 }
 

@@ -4,6 +4,7 @@
 // never leave the data center.
 import { env } from "cloudflare:workers";
 import {
+  congressAt,
   DISTRICT_OFFICES_JSON_URL,
   LEGISLATORS_JSON_URL,
   LegislatorIndex,
@@ -11,6 +12,24 @@ import {
 } from "@dio/core";
 
 const TTL_MS = 6 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Every Worker isolate and data center keeps its own copy, so when a new Congress's
+// members are published, some would switch hours before others: a page from one and a
+// send through another would disagree about who represents an address. So the copies
+// are short-lived while the switch is due.
+const CHANGEOVER_TTL_MS = 10 * 60 * 1000;
+
+/** How long an isolate keeps its copy: briefly while the list is still the last Congress's. */
+export function memoryTtl(listCongress: number, now: Date): number {
+  return listCongress < congressAt(now) ? CHANGEOVER_TTL_MS : TTL_MS;
+}
+
+/** How long the edge keeps the files: briefly from the day before a new Congress until 30 days in. */
+export function edgeTtl(now: Date): number {
+  const at = (days: number) => congressAt(new Date(now.getTime() + days * DAY_MS));
+  return at(1) > at(-30) ? CHANGEOVER_TTL_MS : TTL_MS;
+}
 
 interface Loaded {
   index: LegislatorIndex;
@@ -22,7 +41,7 @@ let cached: Loaded | null = null;
 let inflight: Promise<Loaded> | null = null;
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cf: { cacheTtl: TTL_MS / 1000, cacheEverything: true } } as RequestInit);
+  const res = await fetch(url, { cf: { cacheTtl: edgeTtl(new Date()) / 1000, cacheEverything: true } } as RequestInit);
   if (!res.ok) throw new Error(`Legislator data fetch failed: ${res.status} ${url}`);
   return (await res.json()) as T;
 }
@@ -48,7 +67,7 @@ async function load(): Promise<Loaded> {
 }
 
 export async function getLegislatorData(): Promise<Loaded> {
-  if (cached && Date.now() - cached.at < TTL_MS) return cached;
+  if (cached && Date.now() - cached.at < memoryTtl(cached.index.congress, new Date())) return cached;
   inflight ??= load()
     .then((l) => (cached = l))
     .catch((err) => {
@@ -58,6 +77,11 @@ export async function getLegislatorData(): Promise<Loaded> {
     })
     .finally(() => (inflight = null));
   return inflight;
+}
+
+/** True from January 3 until the new Congress's members are published: some people we list may have left office. */
+export async function membersChanging(): Promise<boolean> {
+  return (await getLegislatorData()).index.congress < congressAt(new Date());
 }
 
 /** For tests: install data without fetching. */

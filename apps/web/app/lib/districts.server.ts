@@ -39,6 +39,12 @@ const STATE_FIPS: Record<string, string> = {
   WY: "56", AS: "60", GU: "66", MP: "69", PR: "72", VI: "78",
 };
 
+export interface DistrictPoint {
+  lat: number;
+  lon: number;
+  precision?: string;
+}
+
 export interface DistrictQuery {
   /** Street line without the unit ("6676 Lake Michigan Dr"). */
   street?: string;
@@ -49,7 +55,7 @@ export interface DistrictQuery {
    * Smarty's point for the address, for when the geocoder can't match the street.
    * Usually the middle of the ZIP+4, not the building, so it comes second.
    */
-  point?: { lat: number; lon: number; precision?: string };
+  point?: DistrictPoint;
 }
 
 export interface CensusConfig {
@@ -84,7 +90,10 @@ async function ask(url: URL, fetchImpl: typeof fetch): Promise<Record<string, un
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   // Status only: the URL carries the person's address.
   if (!res.ok) throw new Error(`Census geocoder answered HTTP ${res.status}`);
-  const body = (await res.json()) as { result?: Record<string, unknown> };
+  // Fixed text: a parse error quotes the start of the answer, which can hold the address.
+  const body = (await res.json().catch(() => {
+    throw new Error("Census geocoder's answer wasn't JSON");
+  })) as { result?: Record<string, unknown> };
   return body.result ?? null;
 }
 

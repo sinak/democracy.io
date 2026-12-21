@@ -22,7 +22,7 @@ import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
 import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT, ORGANIZER_UPDATES } from "~/lib/constants";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
-import { getLegislatorData } from "~/lib/legislators.server";
+import { getLegislatorData, membersChanging } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
@@ -53,12 +53,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const start = { c: url.searchParams.get("c"), to: url.searchParams.get("to"), topic: url.searchParams.get("topic") };
 
   const signed = await readAddress(token);
-  if (!signed) {
+  const address = signed && (await currentAddress(signed));
+  if (!address) {
     if (embed) throw redirect(embedStartHref(embed, start));
     throw redirect(await siteStartHref(start));
   }
 
-  const address = await currentAddress(signed);
   const joined = await loadCampaign(url.searchParams.get("c"));
   // The campaign closed (its end time passed, or the organizer ended it) after they started: its page or embed says so.
   if (start.c && !joined) {
@@ -146,6 +146,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       };
     }),
     relayDown,
+    membersChanging: await membersChanging(),
     // Only offices the person can pick decide which titles and details are needed.
     prefixes: prefixOptions(forms.filter((f) => f.supported)),
     phoneRequired: phoneRequired(forms.filter((f) => f.supported)),
@@ -198,7 +199,11 @@ export async function action({ request }: Route.ActionArgs) {
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
   const unit = s("unit").trim();
-  const address = withUnit(await currentAddress(verified), unit);
+  const current = await currentAddress(verified);
+  if (!current) {
+    return data({ errors: ["We couldn't check who represents this address just now, so nothing was sent. Please try again in a minute."], unit: unit.slice(0, 40) }, { status: 503 });
+  }
+  const address = withUnit(current, unit);
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
@@ -660,6 +665,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {d.offices.length === 1
                     ? "This office can't take messages through Democracy.io right now. You can still reach it using the links below."
                     : `None of these ${d.offices.length} offices can take messages through Democracy.io right now. You can still reach them using the links below.`}
+                </p>
+              )}
+              {d.membersChanging && d.offices.length > 0 && (
+                <p role="note" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  A new Congress starts on January 3. We're still listing the last one's members, and we'll switch as soon as the new list is
+                  published, usually within a day or two. If one of yours is leaving office, you may want to wait until then.
                 </p>
               )}
               {d.relayDown && d.offices.some((o) => o.supported) && (

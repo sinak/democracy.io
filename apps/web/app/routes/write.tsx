@@ -208,7 +208,10 @@ export async function action({ request }: Route.ActionArgs) {
   const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
   // Someone they ticked can't get it any more (the address's legislators changed): never send to fewer people quietly.
   if (picked.length !== chosen.size) {
-    return data({ errors: ["The offices for this address changed since the page loaded. Check the recipients and send again."], unit: unit.slice(0, 40) }, { status: 409 });
+    const changed = address.houseUnknown
+      ? "We couldn't check which House district this address is in, so nothing was sent. Check the recipients below and send again."
+      : "The offices for this address changed since the page loaded. Check the recipients and send again.";
+    return data({ errors: [changed], unit: unit.slice(0, 40) }, { status: 409 });
   }
 
   // A campaign letter is the campaign's text plus, optionally, the person's own story.
@@ -623,7 +626,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {d.toMissing} doesn't represent this address. Offices answer mail from their own constituents, so we've picked the legislators who do.
                 </p>
               )}
-              {d.offices.length === 0 && (
+              {d.offices.length === 0 && !(d.houseUnknown && d.restrictedTo !== "senate") && (
                 <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   {d.restrictedTo === "senate"
                     ? "This campaign only goes to senators, and this address has no senators in Congress."

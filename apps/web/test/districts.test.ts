@@ -184,6 +184,8 @@ describe("onCurrentMap (an address signed before a new Congress, used after)", (
     expect(await onCurrentMap(signed, { congress: 120 }, down)).toEqual({ ...signed, houseUnknown: true });
     // And finds out on a later try.
     expect(await onCurrentMap({ ...signed, houseUnknown: true }, { congress: 120 }, answer)).toEqual({ ...signed, district: "4", congress: 120 });
+    // One seat for the whole state: the same number on any map.
+    expect(await onCurrentMap({ ...signed, state: "WY", district: "0" }, { congress: 120 }, down)).toEqual({ ...signed, state: "WY", district: "0", congress: 120 });
     expect(String(log.mock.calls)).not.toMatch(/Lake Michigan|49401|Allendale/);
     log.mockRestore();
   });

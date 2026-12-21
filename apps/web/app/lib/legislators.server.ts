@@ -2,7 +2,7 @@
 // unitedstates/congress-legislators dataset. The Worker keeps a copy in memory
 // and asks Cloudflare's edge cache to hold the upstream files, so most requests
 // never leave the data center.
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import {
   congressAt,
   DISTRICT_OFFICES_JSON_URL,
@@ -68,14 +68,20 @@ async function load(): Promise<Loaded> {
 
 export async function getLegislatorData(): Promise<Loaded> {
   if (cached && Date.now() - cached.at < memoryTtl(cached.index.congress, new Date())) return cached;
-  inflight ??= load()
-    .then((l) => (cached = l))
-    .catch((err) => {
-      // Serve stale data rather than an error page if upstream is briefly down.
-      if (cached) return cached;
-      throw err;
-    })
-    .finally(() => (inflight = null));
+  if (!inflight) {
+    inflight = load()
+      .then((l) => (cached = l))
+      .catch((err) => {
+        // Serve stale data rather than an error page if upstream is briefly down.
+        if (cached) return cached;
+        throw err;
+      })
+      .finally(() => (inflight = null));
+    // Other requests wait on this load too. If the request that started it ends first,
+    // the runtime drops its fetches, `inflight` never settles, and every later page on
+    // this isolate fails: so keep that request alive until the load is done.
+    waitUntil(inflight.catch(() => undefined));
+  }
   return inflight;
 }
 

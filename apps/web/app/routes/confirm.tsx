@@ -41,18 +41,19 @@ async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor
     .map((id) => {
       const l = index.byBioguideId(id);
       const reason = noFormOffice(id);
-      const name = l ? recipientName(l) : "A member who has left Congress";
+      const name = l ? recipientName(l) : "A member we no longer list";
       const call = l?.phone ? `call ${l.phone}` : "call the office";
       if (reason) return reason.reason === "unavailable" && reason.form_url ? `${name}: ${noFormLabel(reason.reason).toLowerCase()}. Use ${reason.form_url} or ${call}` : `${name}: ${noFormLabel(reason.reason).toLowerCase()}. You can ${call} instead`;
       if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
-      if (p.address.houseUnknown && l?.chamber !== "senate") return `${l ? name : "Your House member"}: we couldn't check which House district this address is in. Reload this page in a few minutes to try again`;
+      if (!l) return `${name}: they may have left Congress`;
+      if (p.address.houseUnknown && l.chamber === "house") return `${name}: we couldn't check which House district this address is in. You can reload this page to check again`;
       return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
     });
   const kept = (id: string) => recipients.some((l) => l.bioguideId === id);
   return {
     recipients,
     forms: forms.filter((f) => kept(f.bioguideId)),
-    dropped,
+    dropped: [...new Set(dropped)],
     // Only the offices it goes to, so a dropped office's form (county options) can't shape the send.
     lookup: { ...lookup, forms: forms.filter((f) => kept(f.bioguideId)), failed: lookup.failed.filter(kept), cached: lookup.cached.filter(kept) },
   };

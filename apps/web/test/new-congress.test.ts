@@ -10,7 +10,9 @@ import { createPendingSend } from "../app/lib/pending-sends.server";
 import { action as write, loader as writeLoader } from "../app/routes/write";
 import { action as confirm, loader as confirmLoader } from "../app/routes/confirm";
 
+const waitUntil = vi.hoisted(() => vi.fn((_: Promise<unknown>) => {}));
 vi.mock("cloudflare:workers", () => ({
+  waitUntil,
   env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test", SMARTY_AUTH_ID: "a", SMARTY_AUTH_TOKEN: "b" },
 }));
 
@@ -22,7 +24,8 @@ const oldList = LegislatorIndex.fromRaw([person("L000009", "Leaving", term("rep"
 const newList = LegislatorIndex.fromRaw([person("N000009", "Newcomer", term("rep", 2027, 2029, 9)), person("K000018", "Keeps", term("rep", 2025, 2027, 18), term("rep", 2027, 2029, 18)), senator], GAP);
 
 let dispose: () => Promise<void>;
-let census: "street" | "point" | "down";
+let census: "street" | "point" | "down" | "nowhere";
+let smartyDistrict = "09";
 let sent: string[] = [];
 beforeAll(async () => {
   const local = await freshDb();
@@ -32,6 +35,7 @@ beforeAll(async () => {
     const url = new URL(String(input));
     if (url.hostname === "geocoding.geo.census.gov") {
       if (census === "down") return new Response("busy", { status: 503 });
+      if (census === "nowhere") return Response.json({ result: { addressMatches: [], geographies: {} } });
       const layer = url.searchParams.get("layers")!;
       const geographies = { [layer]: [{ GEOID: layer.startsWith("119") ? "4809" : "4818" }] };
       if (url.pathname.endsWith("/coordinates")) return Response.json({ result: { geographies } });
@@ -43,7 +47,7 @@ beforeAll(async () => {
           delivery_line_1: "1 Main St",
           last_line: "Houston TX 77001",
           components: { primary_number: "1", street_name: "Main", street_suffix: "St", city_name: "Houston", state_abbreviation: "TX", zipcode: "77001" },
-          metadata: { congressional_district: "09", latitude: 29.7, longitude: -95.3, precision: "Zip9" },
+          metadata: { congressional_district: smartyDistrict, latitude: 29.7, longitude: -95.3, precision: "Zip9" },
         },
       ]);
     }
@@ -56,6 +60,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   census = "street";
+  smartyDistrict = "09";
   sent = [];
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -117,24 +122,31 @@ describe("an address looked up before the new members are listed, used after", (
     expect((await page(a)).houseUnknown).toBe(false);
   });
 
-  it("doesn't trust Smarty's number for an address looked up in an outage early in a Congress", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: GAP });
-    census = "down";
-    setLegislatorDataForTest(newList);
-    const a = await signAddress(await lookup());
-    expect(await house(a)).toEqual([]);
-    expect(await send(a, "N000009")).toBe(409);
-    expect(sent).toEqual([]);
-    census = "street";
-    expect(await house(a)).toEqual(["K000018"]);
-    // Later in the Congress, and while the old members are still listed, Smarty's is good enough.
-    census = "down";
-    setLegislatorDataForTest(oldList);
-    expect(await house(await signAddress(await lookup()))).toEqual(["L000009"]);
-    vi.setSystemTime(new Date("2027-06-01T12:00:00Z"));
-    setLegislatorDataForTest(newList);
-    expect((await lookup()).houseUnknown).toBeUndefined();
-  });
+  for (const [problem, why] of [["down", "is down"], ["nowhere", "can't place the address"]] as const) {
+    it(`doesn't trust Smarty's number early in a Congress when the geocoder ${why}`, async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: GAP });
+      census = problem;
+      setLegislatorDataForTest(newList);
+      const a = await signAddress(await lookup());
+      expect(await house(a)).toEqual([]);
+      expect(await send(a, "N000009")).toBe(409);
+      expect(sent).toEqual([]);
+      census = "street";
+      expect(await house(a)).toEqual(["K000018"]);
+      // A state with one seat has no map to be wrong about.
+      census = problem;
+      smartyDistrict = "AL";
+      expect(await lookup()).toMatchObject({ district: "0", congress: 120 });
+      expect((await lookup()).houseUnknown).toBeUndefined();
+      // Later in the Congress, and while the old members are still listed, Smarty's is good enough.
+      smartyDistrict = "09";
+      setLegislatorDataForTest(oldList);
+      expect(await house(await signAddress(await lookup()))).toEqual(["L000009"]);
+      vi.setSystemTime(new Date("2027-06-01T12:00:00Z"));
+      setLegislatorDataForTest(newList);
+      expect((await lookup()).houseUnknown).toBeUndefined();
+    });
+  }
 
   it("a message an assistant prepared only goes to people it was prepared for who still represent the address", async () => {
     setLegislatorDataForTest(oldList);
@@ -150,7 +162,7 @@ describe("an address looked up before the new members are listed, used after", (
     setLegislatorDataForTest(newList);
     const data = await confirmLoader({ request: new Request(`https://democracy.io/confirm?t=${token}`) } as never);
     expect(data.review?.toIds).toEqual(["S000001"]);
-    expect(data.review?.dropped).toEqual(["A member who has left Congress: no longer one of this address's legislators"]);
+    expect(data.review?.dropped).toEqual(["A member we no longer list: they may have left Congress"]);
     const body = new FormData();
     for (const [key, value] of Object.entries({ t: token, intent: "send", to: "S000001" })) body.set(key, value);
     const r = await confirm({ request: new Request("https://democracy.io/confirm", { method: "POST", body }) } as never).catch((e) => e);
@@ -206,9 +218,12 @@ describe("while the new members aren't listed yet", () => {
       vi.setSystemTime(GAP.getTime() + 9 * 60_000);
       expect((await getLegislatorData()).index.congress).toBe(119);
       expect(files).not.toHaveBeenCalled();
+      waitUntil.mockClear();
       vi.setSystemTime(GAP.getTime() + 11 * 60_000);
       expect((await getLegislatorData()).index.congress).toBe(120);
       expect(files.mock.calls.map(([, init]) => init?.cf?.cacheTtl)).toEqual([600, 600]);
+      // Kept going if the request that started it ends first, or the isolate would wait on it forever.
+      expect(waitUntil).toHaveBeenCalledTimes(1);
     } finally {
       vi.stubGlobal("fetch", services);
     }

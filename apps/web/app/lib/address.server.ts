@@ -130,9 +130,13 @@ async function onMap(a: VerifiedAddress, congress: number, census: CensusConfig,
 export async function onCurrentMap(a: VerifiedAddress, census: CensusConfig & { congress: number }, fetchImpl: typeof fetch = fetch): Promise<VerifiedAddress> {
   if (!a.houseUnknown && (!a.congress || a.congress === census.congress)) return a;
   const moved = await onMap(a, census.congress, census, fetchImpl).catch(() => null);
-  if (!moved) console.error(`Couldn't move an address in ${a.state} to the ${census.congress}th Congress's map`);
-  return moved ?? { ...a, houseUnknown: true };
+  if (moved) return moved;
+  console.error(`Couldn't move an address in ${a.state} to the ${census.congress}th Congress's map`);
+  return a.district === AT_LARGE ? { ...a, congress: census.congress } : { ...a, houseUnknown: true };
 }
+
+/** A whole state's (or DC's) one seat: no map to be wrong about. */
+const AT_LARGE = "0";
 
 /** How long after a new Congress starts Smarty may still answer from the last one's map. */
 const SMARTY_LAG_DAYS = 90;
@@ -140,9 +144,9 @@ const SMARTY_LAG_DAYS = 90;
 /**
  * Replaces Smarty's district with the Census geocoder's. Keeps Smarty's when the
  * geocoder can't place the address or can't be reached, so people can still
- * write, and logs it (without the address) so a lasting outage shows up. But in an
- * outage early in a Congress, Smarty's number may come from the old map and pick a
- * stranger from the new members, so then the House district is unknown.
+ * write, and logs it (without the address) so a lasting outage shows up. But early
+ * in a Congress, Smarty's number may come from the old map and pick a stranger from
+ * the new members, so then the House district is unknown.
  */
 async function withCurrentDistrict(c: SmartyCandidate, found: VerifiedAddress, census: CensusConfig, fetchImpl: typeof fetch): Promise<VerifiedAddress> {
   const lat = c.metadata?.latitude;
@@ -153,18 +157,19 @@ async function withCurrentDistrict(c: SmartyCandidate, found: VerifiedAddress, c
     congress: census.congress ?? congressAt(new Date()),
     point: typeof lat === "number" && typeof lon === "number" ? { lat, lon, precision: c.metadata.precision } : undefined,
   };
+  let why: string;
   try {
     const placed = await onMap(a, a.congress, census, fetchImpl);
     if (placed) return placed;
-    console.error(`Census geocoder couldn't place an address in ${a.state}; kept Smarty's district`);
+    why = `Census geocoder couldn't place an address in ${a.state}`;
   } catch (err) {
-    const why = `Census district lookup failed (${err instanceof Error ? err.message : "unknown error"})`;
-    if (a.congress > congressAt(new Date(Date.now() - SMARTY_LAG_DAYS * 86_400_000))) {
-      console.error(`${why}; left the House district unknown`);
-      return { ...a, houseUnknown: true };
-    }
-    console.error(`${why}; kept Smarty's district`);
+    why = `Census district lookup failed (${err instanceof Error ? err.message : "unknown error"})`;
   }
+  if (a.district !== AT_LARGE && a.congress > congressAt(new Date(Date.now() - SMARTY_LAG_DAYS * 86_400_000))) {
+    console.error(`${why}; left the House district unknown`);
+    return { ...a, houseUnknown: true };
+  }
+  console.error(`${why}; kept Smarty's district`);
   return a;
 }
 

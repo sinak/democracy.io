@@ -7,16 +7,10 @@
 // check of 208 addresses across every multi-seat state it was wrong for 6. So Smarty
 // only checks and tidies the address, and the district comes from the Census
 // geocoder, which has a layer for each Congress's maps. We ask for the layer of the
-// Congress sitting now, so the switch to new maps happens on January 3 of each odd
-// year, the same day the legislator data (congress-legislators term dates) switches
-// to the new members.
+// Congress our member list is for (LegislatorIndex.congress), so new maps take over
+// together with the new members, not before.
 
-/** The Congress sitting at `now`. Each starts on January 3 of an odd year (the 119th in 2025). */
-export function congressAt(now: Date): number {
-  const y = now.getUTCFullYear();
-  const startYear = y % 2 === 1 ? (now.getUTCMonth() > 0 || now.getUTCDate() >= 3 ? y : y - 2) : y - 1;
-  return (startYear - 1789) / 2 + 1;
-}
+import { congressAt } from "@dio/core";
 
 /**
  * The geocoder vintage that has each Congress's districts. The default "Current"
@@ -60,7 +54,8 @@ export interface DistrictQuery {
 
 export interface CensusConfig {
   baseUrl?: string;
-  now?: Date;
+  /** Whose map to use. Default: the Congress sitting today. */
+  congress?: number;
 }
 
 type Geographies = Record<string, Array<Record<string, unknown>> | undefined>;
@@ -98,7 +93,7 @@ async function ask(url: URL, fetchImpl: typeof fetch): Promise<Record<string, un
  * point. Null when the geocoder can't place it; throws when it can't be reached.
  */
 export async function censusDistrict(q: DistrictQuery, cfg: CensusConfig = {}, fetchImpl: typeof fetch = fetch): Promise<string | null> {
-  const congress = congressAt(cfg.now ?? new Date());
+  const congress = cfg.congress ?? congressAt(new Date());
   const layer = CENSUS_LAYERS[congress];
   if (!layer) throw new Error(`No Census district layer configured for the ${congress}th Congress`);
   const base = (cfg.baseUrl ?? DEFAULT_BASE).replace(/\/$/, "");

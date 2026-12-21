@@ -11,7 +11,7 @@ import { env, siteUrl } from "./config.server";
 import { emailKey, createPendingSend, PENDING_TTL_HOURS } from "./pending-sends.server";
 import { officeFor, templateHash, campaignAllows, loadCampaign } from "./deliver.server";
 import { placeLine } from "./letter";
-import { districtLabel, formsFor, legislatorsFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
+import { currentAddress, districtLabel, formsFor, legislatorsFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
 import { getLegislatorData } from "./legislators.server";
 import { officeErrors } from "./potc.server";
 import { hit } from "./rate-limit.server";
@@ -233,8 +233,9 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const address = await readMcpAddress(input.address_token);
-      if (!address) return fail("The address_token is invalid or expired. Call find_legislators again.");
+      const signed = await readMcpAddress(input.address_token);
+      if (!signed) return fail("The address_token is invalid or expired. Call find_legislators again.");
+      const address = await currentAddress(signed);
 
       let legislators = await legislatorsFor(address);
       const joined = input.campaign_slug ? await loadCampaign(input.campaign_slug) : null;

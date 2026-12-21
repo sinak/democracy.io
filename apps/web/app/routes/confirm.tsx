@@ -11,7 +11,7 @@ import { readEmbed } from "~/lib/embed";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
-import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
+import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
 import { hit } from "~/lib/rate-limit.server";
@@ -66,7 +66,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const token = new URL(request.url).searchParams.get("t");
   const state = await readPendingSend(env.DB, token);
   if (state.status !== "ready") return { state: state.status, token: null, review: null };
-  const p = state.payload;
+  const p = { ...state.payload, address: await currentAddress(state.payload.address) };
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
   // The campaign closed (or was taken down) since the assistant prepared it: say so before they press Send.
   // The token stays so they can delete the prepared message (and their details) at once.
@@ -106,7 +106,7 @@ export async function action({ request }: Route.ActionArgs) {
   const prefix = String(form.get("prefix") ?? "").trim();
   const peek = await readPendingSend(env.DB, token);
   if (peek.status !== "ready") return data({ errors: ["This link was already used or has expired."] }, { status: 410 });
-  const pending = peek.payload;
+  const pending = { ...peek.payload, address: await currentAddress(peek.payload.address) };
   const joined = pending.campaignSlug ? await loadCampaign(pending.campaignSlug) : null;
   if (pending.campaignSlug && !joined) {
     return data({ errors: ["This campaign closed or was taken down after your assistant prepared the message, so it can't be sent."] }, { status: 410 });

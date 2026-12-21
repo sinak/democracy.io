@@ -1,7 +1,7 @@
 // Shared pieces of the address → write → send flow.
 import { noFormOffice, type Legislator } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
-import { verifyAddress } from "./address.server";
+import { onCurrentMap, verifyAddress } from "./address.server";
 import { env, required } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { getLegislatorData } from "./legislators.server";
@@ -34,13 +34,22 @@ export async function readMcpAddress(token: string | null): Promise<VerifiedAddr
   return v?.mcp && typeof v.mcp.state === "string" ? v.mcp : null;
 }
 
-export function lookupAddress(input: { street: string; secondary?: string; city?: string; zip: string }) {
+export async function lookupAddress(input: { street: string; secondary?: string; city?: string; zip: string }) {
+  // The map has to be the one our members were elected on. If their data can't load, today's Congress is the best guess.
+  const congress = await getLegislatorData().then(({ index }) => index.congress, () => undefined);
   return verifyAddress(input, {
     baseUrl: env.SMARTY_BASE_URL,
     authId: env.SMARTY_AUTH_ID,
     authToken: env.SMARTY_AUTH_TOKEN,
-    census: env.CENSUS_GEOCODER_URL === "off" ? false : { baseUrl: env.CENSUS_GEOCODER_URL },
+    census: env.CENSUS_GEOCODER_URL === "off" ? false : { baseUrl: env.CENSUS_GEOCODER_URL, congress },
   });
+}
+
+/** An address signed or stored earlier, with its district on the map our members are for now. Use before legislatorsFor. */
+export async function currentAddress(address: VerifiedAddress): Promise<VerifiedAddress> {
+  if (env.CENSUS_GEOCODER_URL === "off") return address;
+  const { index } = await getLegislatorData();
+  return onCurrentMap(address, { baseUrl: env.CENSUS_GEOCODER_URL, congress: index.congress });
 }
 
 export async function legislatorsFor(address: VerifiedAddress): Promise<Legislator[]> {

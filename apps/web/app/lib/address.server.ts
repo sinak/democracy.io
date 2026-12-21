@@ -2,8 +2,8 @@
 // Census geocoder (districts.server.ts). Smarty's own metadata.congressional_district
 // is sometimes on the old maps, so it's only a fallback for when the geocoder is down.
 import type { CanonicalAddress } from "@dio/core";
-import { stateByCode, unitLine } from "@dio/core";
-import { censusDistrict, type CensusConfig } from "./districts.server";
+import { congressAt, stateByCode, unitLine } from "@dio/core";
+import { censusDistrict, type CensusConfig, type DistrictQuery } from "./districts.server";
 
 export interface VerifiedAddress extends CanonicalAddress {
   district: string;
@@ -14,6 +14,8 @@ export interface VerifiedAddress extends CanonicalAddress {
    * when Smarty couldn't tell (or the address was signed before we kept this).
    */
   units?: boolean;
+  /** The Congress whose map `district` is on. Unset when the district is Smarty's, which can be on any. */
+  congress?: number;
 }
 
 interface SmartyCandidate {
@@ -95,10 +97,31 @@ export async function verifyAddress(
 }
 
 /** The street line the Census geocoder matches best: no unit, no PO box. */
-function streetLine(c: SmartyCandidate): string | undefined {
-  const k = c.components;
-  if (!k.primary_number || !k.street_name) return undefined;
-  return [k.primary_number, k.street_predirection, k.street_name, k.street_suffix, k.street_postdirection].filter(Boolean).join(" ");
+function streetLine({ components: k }: VerifiedAddress): string | undefined {
+  if (!k.primaryNumber || !k.streetName) return undefined;
+  return [k.primaryNumber, k.streetPredirection, k.streetName, k.streetSuffix, k.streetPostdirection].filter(Boolean).join(" ");
+}
+
+/** Looks a verified address up on one Congress's map. Null when the geocoder can't place it; throws when it's down. */
+async function onMap(a: VerifiedAddress, point: DistrictQuery["point"], census: CensusConfig, fetchImpl: typeof fetch): Promise<VerifiedAddress | null> {
+  const congress = census.congress ?? congressAt(new Date());
+  const query = { street: streetLine(a), city: a.components.cityName, state: a.state, zip: a.components.zipcode, point };
+  const district = await censusDistrict(query, { ...census, congress }, fetchImpl);
+  return district === null ? null : { ...a, district, congress };
+}
+
+/**
+ * Moves an address looked up earlier (a signed link lasts hours, a prepared message
+ * a day) onto the map of the Congress the member list is for now, so a district
+ * number from the old map never picks a member from the new one. Unchanged, with no
+ * lookup, except in the hours around a new Congress. Keeps the address as it was if
+ * the geocoder can't answer.
+ */
+export async function onCurrentMap(a: VerifiedAddress, census: CensusConfig & { congress: number }, fetchImpl: typeof fetch = fetch): Promise<VerifiedAddress> {
+  if (!a.congress || a.congress === census.congress) return a;
+  const moved = await onMap(a, undefined, census, fetchImpl).catch(() => null);
+  if (!moved) console.error(`Couldn't move an address in ${a.state} to the ${census.congress}th Congress's map; kept its old district`);
+  return moved ?? a;
 }
 
 /**
@@ -110,18 +133,9 @@ async function withCurrentDistrict(c: SmartyCandidate, a: VerifiedAddress, censu
   const lat = c.metadata?.latitude;
   const lon = c.metadata?.longitude;
   try {
-    const district = await censusDistrict(
-      {
-        street: streetLine(c),
-        city: c.components.city_name,
-        state: a.state,
-        zip: c.components.zipcode,
-        point: typeof lat === "number" && typeof lon === "number" ? { lat, lon, precision: c.metadata.precision } : undefined,
-      },
-      census,
-      fetchImpl,
-    );
-    if (district !== null) return { ...a, district };
+    const point = typeof lat === "number" && typeof lon === "number" ? { lat, lon, precision: c.metadata.precision } : undefined;
+    const placed = await onMap(a, point, census, fetchImpl);
+    if (placed) return placed;
     console.error(`Census geocoder couldn't place an address in ${a.state}; kept Smarty's district`);
   } catch (err) {
     console.error(`Census district lookup failed (${err instanceof Error ? err.message : "unknown error"}); kept Smarty's district`);

@@ -11,6 +11,7 @@ import {
   clientIp,
   districtLabel,
   formsFor,
+  currentAddress,
   legislatorsFor,
   readAddress,
   greetingFor,
@@ -51,12 +52,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   const embed = readEmbed(url.searchParams);
   const start = { c: url.searchParams.get("c"), to: url.searchParams.get("to"), topic: url.searchParams.get("topic") };
 
-  const address = await readAddress(token);
-  if (!address) {
+  const signed = await readAddress(token);
+  if (!signed) {
     if (embed) throw redirect(embedStartHref(embed, start));
     throw redirect(await siteStartHref(start));
   }
 
+  const address = await currentAddress(signed);
   const joined = await loadCampaign(url.searchParams.get("c"));
   // The campaign closed (its end time passed, or the organizer ended it) after they started: its page or embed says so.
   if (start.c && !joined) {
@@ -196,7 +198,7 @@ export async function action({ request }: Route.ActionArgs) {
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
   const unit = s("unit").trim();
-  const address = withUnit(verified, unit);
+  const address = withUnit(await currentAddress(verified), unit);
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);

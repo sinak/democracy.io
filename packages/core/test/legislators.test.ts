@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LegislatorIndex, legislatorPath, mapLegislator, officesFor, slugify } from '../src/legislators.ts';
+import { LegislatorIndex, congressAt, legislatorPath, mapLegislator, officesFor, slugify } from '../src/legislators.ts';
 import { stateByCode, stateBySlug } from '../src/states.ts';
 
 const NOW = new Date('2026-12-04T12:00:00Z');
@@ -141,5 +141,52 @@ describe('states', () => {
     expect(stateByCode('ny')?.slug).toBe('new-york');
     expect(stateBySlug('district-of-columbia')?.delegateOnly).toBe(true);
     expect(stateBySlug('narnia')).toBeUndefined();
+  });
+});
+
+describe('congressAt', () => {
+  it('starts each Congress on January 3 of an odd year', () => {
+    expect(congressAt(new Date('2025-01-02T23:59:59Z'))).toBe(118);
+    expect(congressAt(new Date('2025-01-03T00:00:00Z'))).toBe(119);
+    expect(congressAt(new Date('2026-12-21T18:00:00Z'))).toBe(119);
+    expect(congressAt(new Date('2027-01-02T23:59:59Z'))).toBe(119);
+    expect(congressAt(new Date('2027-01-03T00:00:00Z'))).toBe(120);
+    expect(congressAt(new Date('2028-06-01T00:00:00Z'))).toBe(120);
+  });
+});
+
+describe('a new Congress', () => {
+  const term = (type: 'rep' | 'sen', start: string, end: string, state: string, district?: number) => ({ type, start: `${start}-01-03`, end: `${end}-01-03`, state, district });
+  const person = (bioguide: string, ...terms: ReturnType<typeof term>[]) => ({ id: { bioguide }, name: { first: 'Rep', last: bioguide }, terms });
+  const stays = person('STAYS', term('rep', '2025', '2027', 'TX', 1));
+  const senator = person('SENATOR', term('sen', '2025', '2031', 'TX'));
+  // What the dataset holds until someone updates it, and after: departed members are gone, new terms are in.
+  const before = [stays, person('LEAVES', term('rep', '2025', '2027', 'TX', 2)), senator, person('LEAVESSEN', term('sen', '2021', '2027', 'TX'))];
+  const after = [
+    person('STAYS', ...stays.terms, term('rep', '2027', '2029', 'TX', 9)),
+    person('NEW', term('rep', '2027', '2029', 'TX', 2)),
+    senator,
+    person('NEWSEN', term('sen', '2027', '2033', 'TX')),
+  ];
+  const ids = (raw: typeof before, now: string) => {
+    const index = LegislatorIndex.fromRaw(raw, new Date(now));
+    return [index.congress, ...index.all.map((l) => l.bioguideId)];
+  };
+
+  it('keeps the old members, and the old map, until the new ones are in the dataset', () => {
+    const old = [119, 'STAYS', 'LEAVES', 'SENATOR', 'LEAVESSEN'];
+    expect(ids(before, '2027-01-02T23:59:59Z')).toEqual(old);
+    expect(ids(before, '2027-01-03T00:00:00Z')).toEqual(old);
+    expect(ids(before, '2027-01-06T12:00:00Z')).toEqual(old);
+  });
+
+  it('switches members and map together when they are', () => {
+    expect(ids(after, '2027-01-04T03:21:00Z')).toEqual([120, 'STAYS', 'NEW', 'SENATOR', 'NEWSEN']);
+    const index = LegislatorIndex.fromRaw(after, new Date('2027-01-04T03:21:00Z'));
+    expect(index.byBioguideId('STAYS')?.district).toBe(9);
+  });
+
+  it('stays on the new Congress as seats fall vacant', () => {
+    expect(ids(after.filter((r) => r.id.bioguide !== 'NEW'), '2028-11-01T00:00:00Z')).toEqual([120, 'STAYS', 'SENATOR', 'NEWSEN']);
   });
 });

@@ -12,7 +12,8 @@ The Mac has to be awake with the Claude desktop app running. If Remote Control c
 
 ## How Codex is run
 
-- `--sandbox workspace-write` with network on and `approval_policy="never"`: a command that needs more access fails instead of being approved by Codex's automatic reviewer. Writable: the run's worktree, the repo's `.git`, `.worktrees/` (the contact-congress checkout and send-test output live there), `~/.npm` and wrangler's config folder. `gh` and `git push` (SSH) use Sina's own credentials.
+- `--sandbox workspace-write` with network on and `approval_policy="never"`: a command that needs more access fails instead of being approved by Codex's automatic reviewer. Writable: the run's worktree, the repo's `.git`, `.worktrees/` (the contact-congress checkout and send-test output live there), `~/.npm` and `~/.wrangler` (wrangler's login lives in `~/.wrangler/config/default.toml`; it must be writable or wrangler can't save a refreshed token and every run reports the login as expired). `gh` and `git push` (SSH) use Sina's own credentials.
+- **SSH to the relay droplet**: use the `democracy-new` host alias (`ssh -o BatchMode=yes democracy-new ...`), which picks the right key from `~/.ssh/config`. `root@209.38.77.171` by IP uses no key and fails with `Permission denied (publickey)`. Read-only from a scheduled run: GETs against Phantom (docs/ai-fixer.md), no restarts, deploys or edits on the droplet.
 - `--strict-config`, so a mistyped override fails the run rather than being ignored.
 - Gmail: Codex reaches Sina's Gmail through the ChatGPT Gmail connector its sign-in brings. The script turns that connector off for the AI fixer and, for the inbox triage, allows only its read tools (search and read emails and threads, list labels, profile). Send, draft, forward, delete, archive and label tools are switched off for the run, so the inbox rules hold even if an email tries to talk Codex into something.
 

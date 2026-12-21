@@ -61,7 +61,7 @@ codex exec \
   --add-dir "$repo/.git" \
   --add-dir "$repo/.worktrees" \
   --add-dir "$HOME/.npm" \
-  --add-dir "$HOME/Library/Preferences/.wrangler" \
+  --add-dir "$HOME/.wrangler" \
   "${gmail_args[@]}" \
   -o "$run/summary.md" \
   "$prompt" < /dev/null > "$run/codex.log" 2>&1

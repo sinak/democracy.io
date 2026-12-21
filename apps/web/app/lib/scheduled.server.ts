@@ -8,6 +8,7 @@ import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageF
 import { recordError } from "./feedback.server";
 import { surveyDigestLine, surveySummary } from "./site-survey.server";
 import { getLegislatorData } from "./legislators.server";
+import { refreshMemberBills } from "./bills.server";
 import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
 import { updateSendCounts } from "./send-counts.server";
@@ -20,6 +21,12 @@ import { publicText } from "./letter";
 async function runHeld() {
   const deps = heldDeps();
   if (deps) await runHeldLetters(deps);
+}
+
+async function refreshBills(env: CronEnv) {
+  if (!env.CONGRESS_API_KEY) return;
+  const { index } = await getLegislatorData();
+  await refreshMemberBills(env.DB, index.all.map((l) => l.bioguideId), { apiKey: env.CONGRESS_API_KEY, baseUrl: env.CONGRESS_API_BASE });
 }
 
 interface CronEnv {
@@ -35,6 +42,8 @@ interface CronEnv {
   TRIAGE_REPO?: string;
   SITE_URL?: string;
   IP_SALT?: string;
+  CONGRESS_API_KEY?: string;
+  CONGRESS_API_BASE?: string;
   OPENROUTER_RESEARCH_MODEL?: string;
 }
 
@@ -68,6 +77,12 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === WEEKLY_DIGEST_CRON) await sendWeeklyDigest(env);
+  // Recent bills on the legislator pages: each member about once a day. Last, because
+  // Congress.gov can take minutes and nothing else should wait for it.
+  await refreshBills(env).catch((e) => {
+    captureException(e, { tags: { source: "cron", step: "memberBills" } });
+    return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `memberBills: ${(e as Error).message}`, stack: (e as Error).stack });
+  });
 }
 
 /** Public letters are reviewed in the background, a batch at a time. */

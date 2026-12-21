@@ -1,0 +1,781 @@
+{
+ "SSAF": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "D000563"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 10,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSAF13": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 3,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSAF14": [
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSAF17": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP02": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP22": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP23": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP18": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 3,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP20": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAP24": [
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 3,
+   "bioguide": "D000563"
+  }
+ ],
+ "SSAS": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 10,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSAS14": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSAS17": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSAS15": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSCM": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 1,
+   "title": "Chairman",
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 7,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSCM33": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 7,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "D000622"
+  }
+ ],
+ "SSCM34": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 15,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 7,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSCM35": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 9,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  }
+ ],
+ "SSCM36": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 6,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  }
+ ],
+ "SSCM37": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 7,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  }
+ ],
+ "SSCM38": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 9,
+   "title": "Ex Officio",
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSEG": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 8,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSEG01": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 7,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSEG03": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSEG07": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSEV": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 7,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSEV10": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSEV15": [
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "S001150"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSEV08": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSFR": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 9,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 9,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSFR09": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 1,
+   "title": "Chairman",
+   "bioguide": "C001098"
+  }
+ ],
+ "SSFR01": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSFR15": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "D000622"
+  }
+ ],
+ "SSFR07": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 2,
+   "bioguide": "C001098"
+  }
+ ],
+ "SSFR14": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "D000622"
+  }
+ ],
+ "SSFR06": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 5,
+   "bioguide": "C001098"
+  }
+ ],
+ "SSRA": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 2,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "P000145"
+  }
+ ],
+ "SSSB": [
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 9,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSBU": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 10,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSJU": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 4,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "D000563"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 8,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 10,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSJU01": [
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSJU22": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 3,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Richard J. Durbin",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "D000563"
+  }
+ ],
+ "SSJU25": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 1,
+   "title": "Chairman",
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "P000145"
+  }
+ ],
+ "SSJU04": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 2,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "P000145"
+  }
+ ],
+ "SSJU26": [
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "S001150"
+  }
+ ],
+ "SSJU28": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 4,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSJU21": [
+  {
+   "name": "Ted Cruz",
+   "party": "majority",
+   "rank": 4,
+   "bioguide": "C001098"
+  },
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "P000145"
+  },
+  {
+   "name": "Adam B. Schiff",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "S001150"
+  }
+ ],
+ "SSVA": [
+  {
+   "name": "Tammy Duckworth",
+   "party": "minority",
+   "rank": 7,
+   "bioguide": "D000622"
+  }
+ ],
+ "JSPR": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 1,
+   "bioguide": "P000145"
+  }
+ ],
+ "JSLC": [
+  {
+   "name": "Alex Padilla",
+   "party": "minority",
+   "rank": 1,
+   "bioguide": "P000145"
+  }
+ ],
+ "HSII": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 15,
+   "bioguide": "H001096"
+  }
+ ],
+ "HSPW": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSJU": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 14,
+   "bioguide": "H001096"
+  }
+ ],
+ "HSGO": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSIF": [
+  {
+   "name": "Alexandria Ocasio-Cortez",
+   "party": "minority",
+   "rank": 18,
+   "bioguide": "O000172"
+  }
+ ],
+ "HSWM": [
+  {
+   "name": "Danny K. Davis",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "D000096"
+  }
+ ],
+ "HSBA": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 17,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSFA": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 10,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSII06": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 10,
+   "bioguide": "H001096"
+  }
+ ],
+ "HSII13": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 1,
+   "title": "Chair",
+   "bioguide": "H001096"
+  }
+ ],
+ "HSZS": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 11,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSPW05": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 13,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSPW02": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 15,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSPW12": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "N000147"
+  }
+ ],
+ "HSPW13": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSGO24": [
+  {
+   "name": "Eleanor Holmes Norton",
+   "party": "minority",
+   "rank": 2,
+   "bioguide": "N000147"
+  }
+ ],
+ "HSIF02": [
+  {
+   "name": "Alexandria Ocasio-Cortez",
+   "party": "minority",
+   "rank": 6,
+   "bioguide": "O000172"
+  }
+ ],
+ "HSIF03": [
+  {
+   "name": "Alexandria Ocasio-Cortez",
+   "party": "minority",
+   "rank": 12,
+   "bioguide": "O000172"
+  }
+ ],
+ "HSFA05": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 1,
+   "title": "Chair",
+   "bioguide": "K000397"
+  }
+ ],
+ "HSWM02": [
+  {
+   "name": "Danny K. Davis",
+   "party": "minority",
+   "rank": 5,
+   "bioguide": "D000096"
+  }
+ ],
+ "HSJU10": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 4,
+   "bioguide": "H001096"
+  }
+ ],
+ "HSBA10": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 7,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSJU05": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 5,
+   "bioguide": "H001096"
+  }
+ ],
+ "HSFA14": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 4,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSIF14": [
+  {
+   "name": "Alexandria Ocasio-Cortez",
+   "party": "minority",
+   "rank": 10,
+   "bioguide": "O000172"
+  }
+ ],
+ "HSWM03": [
+  {
+   "name": "Danny K. Davis",
+   "party": "minority",
+   "rank": 1,
+   "title": "Ranking Member",
+   "bioguide": "D000096"
+  }
+ ],
+ "HSBA20": [
+  {
+   "name": "Young Kim",
+   "party": "majority",
+   "rank": 9,
+   "bioguide": "K000397"
+  }
+ ],
+ "HSQJ": [
+  {
+   "name": "Harriet M. Hageman",
+   "party": "majority",
+   "rank": 5,
+   "bioguide": "H001096"
+  }
+ ]
+}

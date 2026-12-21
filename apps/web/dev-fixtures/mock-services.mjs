@@ -1,5 +1,6 @@
 // Local stand-ins for the services the Worker calls, for development and UI tests:
 //   - congress-legislators JSON (this folder's fixture files)
+//   - Congress.gov API sponsored bills (/v3/member/<id>/sponsored-legislation), made up
 //   - Smarty US Street API (/street-address)
 //   - Census geocoder districts (/geocoder/geographies/address and /coordinates)
 //   - HERE address autocomplete (/v1/autocomplete)
@@ -8,13 +9,15 @@
 // .dev.vars: LEGISLATOR_DATA_BASE=http://localhost:8799  SMARTY_BASE_URL=http://localhost:8799
 //            SMARTY_AUTH_ID=dev SMARTY_AUTH_TOKEN=dev RELAY_URL=http://localhost:8799
 //            CENSUS_GEOCODER_URL=http://localhost:8799
+//            CONGRESS_API_BASE=http://localhost:8799/v3 CONGRESS_API_KEY=dev
 //            HERE_BASE_URL=http://localhost:8799 HERE_API_KEY=dev
 //            RELAY_SECRET=<32+ chars> SESSION_SECRET=<32+ chars> EMAIL_MODE=log
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const dir = import.meta.dirname;
+// DATA_DIR serves other copies of the congress-legislators files, e.g. the full ones.
+const dir = process.env.DATA_DIR ?? import.meta.dirname;
 const port = Number(process.env.PORT ?? 8799);
 
 const ADDRESSES = {
@@ -35,6 +38,29 @@ function censusGeographies(a) {
   const out = {};
   for (const n of [119, 120]) out[`${n}th Congressional Districts`] = [{ GEOID: `${FIPS[a.state]}${cd}`, STATE: FIPS[a.state], [`CD${n}`]: cd, BASENAME: String(Number(cd)) }];
   return out;
+}
+
+/** Made-up bills, in the Congress.gov API's format, newest first, with an amendment and a resolution mixed in. */
+function sponsored(id) {
+  const type = /^[SPCD]/.test(id) ? "S" : "HR";
+  const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  const congress = (d) => Math.floor((Number(d.slice(0, 4)) - 1789) / 2) + 1;
+  const bill = (n, title, area, ago, action = "Referred to the committee.") => ({
+    congress: congress(day(ago)), introducedDate: day(ago), latestAction: { actionDate: day(ago), text: action }, number: String(n), policyArea: { name: area }, title, type, url: "",
+  });
+  return [
+    bill(5120, "Sample Wildfire Smoke Research Act", "Environmental Protection", 9),
+    { amendmentNumber: "2137", congress: congress(day(12)), introducedDate: day(12), latestAction: null, type: null, url: "" },
+    bill(5044, "Sample Small Business Export Assistance Act", "Commerce", 30),
+    { ...bill(301, "A resolution honoring the sample.", "Congress", 34), type: type + "RES" },
+    bill(4821, "A bill to amend the Sample Code to extend the authority of the Secretary to make grants to States for the improvement of rural hospitals, and for other purposes.", "Health", 61),
+    bill(4410, "Sample Hospital Staffing Act", "Health", 120, "Became Public Law No: 119-41."),
+    bill(3999, "Sample Veterans Travel Act", "Armed Forces and National Security", 180),
+    bill(3500, "Sample Clinic Access Act", "Health", 240),
+    bill(2210, "Sample Port Security Act", "Transportation and Public Works", 400, "Became Public Law No: 119-12."),
+    bill(1200, "Sample Coastal Cleanup Act", "Environmental Protection", 520),
+    bill(77, "Sample Act From Long Ago", "Taxation", 1200),
+  ];
 }
 
 const TOPICS = ["Agriculture", "Defense", "Economy", "Education", "Environment", "Foreign Affairs", "Health Care", "Immigration", "Other"];
@@ -61,6 +87,8 @@ createServer(async (req, res) => {
       return json(res, 404, {});
     }
   }
+  const member = p.match(/^\/v3\/member\/(\w+)\/sponsored-legislation$/);
+  if (member) return json(res, 200, { sponsoredLegislation: url.searchParams.get("offset") === "0" ? sponsored(member[1]) : [] });
   // The relay's health check (/health in app/routes/health.ts asks it).
   if (p === "/health") return json(res, 200, { status: "ok" });
   // Workers AI Whisper stand-in: canned words, so voice notes can be tested without a Cloudflare login.

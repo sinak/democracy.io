@@ -14,6 +14,9 @@ export interface AppEnv {
   SMARTY_AUTH_TOKEN?: string;
   /** Census geocoder for congressional districts (default https://geocoding.geo.census.gov); "off" keeps Smarty's. */
   CENSUS_GEOCODER_URL?: string;
+  /** Congress.gov API key, for recent bills on the legislator pages. Unset: no bills shown. */
+  CONGRESS_API_KEY?: string;
+  CONGRESS_API_BASE?: string;
   /** HERE API key for street address suggestions as people type. Unset: no suggestions. */
   HERE_API_KEY?: string;
   HERE_BASE_URL?: string;

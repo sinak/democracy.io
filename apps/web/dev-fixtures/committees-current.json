@@ -1,0 +1,404 @@
+[
+ {
+  "type": "house",
+  "name": "House Committee on Financial Services",
+  "url": "https://financialservices.house.gov/",
+  "thomas_id": "HSBA",
+  "subcommittees": [
+   {
+    "name": "Financial Institutions",
+    "thomas_id": "20"
+   },
+   {
+    "name": "National Security, Illicit Finance, and International Financial Institutions",
+    "thomas_id": "10"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Foreign Affairs",
+  "url": "https://foreignaffairs.house.gov/",
+  "thomas_id": "HSFA",
+  "subcommittees": [
+   {
+    "name": "East Asia and Pacific",
+    "thomas_id": "05"
+   },
+   {
+    "name": "Europe",
+    "thomas_id": "14"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Oversight and Government Reform",
+  "url": "https://oversight.house.gov/",
+  "thomas_id": "HSGO",
+  "subcommittees": [
+   {
+    "name": "Government Operations",
+    "thomas_id": "24"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Energy and Commerce",
+  "url": "https://energycommerce.house.gov/",
+  "thomas_id": "HSIF",
+  "subcommittees": [
+   {
+    "name": "Energy",
+    "thomas_id": "03"
+   },
+   {
+    "name": "Health",
+    "thomas_id": "14"
+   },
+   {
+    "name": "Oversight and Investigations",
+    "thomas_id": "02"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Natural Resources",
+  "url": "https://naturalresources.house.gov/",
+  "thomas_id": "HSII",
+  "subcommittees": [
+   {
+    "name": "Energy and Mineral Resources",
+    "thomas_id": "06"
+   },
+   {
+    "name": "Water, Wildlife and Fisheries",
+    "thomas_id": "13"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on the Judiciary",
+  "url": "https://judiciary.house.gov/",
+  "thomas_id": "HSJU",
+  "subcommittees": [
+   {
+    "name": "The Constitution and Limited Government",
+    "thomas_id": "10"
+   },
+   {
+    "name": "The Administrative State, Regulatory Reform, and Antitrust",
+    "thomas_id": "05"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Transportation and Infrastructure",
+  "url": "https://transportation.house.gov/",
+  "thomas_id": "HSPW",
+  "subcommittees": [
+   {
+    "name": "Aviation",
+    "thomas_id": "05"
+   },
+   {
+    "name": "Economic Development, Public Buildings, and Emergency Management",
+    "thomas_id": "13"
+   },
+   {
+    "name": "Highways and Transit",
+    "thomas_id": "12"
+   },
+   {
+    "name": "Water Resources and Environment",
+    "thomas_id": "02"
+   }
+  ]
+ },
+ {
+  "type": "house",
+  "name": "House Committee on Ways and Means",
+  "url": "https://waysandmeans.house.gov/",
+  "thomas_id": "HSWM",
+  "subcommittees": [
+   {
+    "name": "Health",
+    "thomas_id": "02"
+   },
+   {
+    "name": "Work and Welfare",
+    "thomas_id": "03"
+   }
+  ]
+ },
+ {
+  "type": "joint",
+  "name": "Joint Committee of Congress on the Library",
+  "url": "https://cha.house.gov/jointcommittees/joint-committee-library",
+  "thomas_id": "JSLC",
+  "subcommittees": []
+ },
+ {
+  "type": "joint",
+  "name": "Joint Committee on Printing",
+  "url": "https://cha.house.gov/jointcommittees/joint-committee-on-printing",
+  "thomas_id": "JSPR",
+  "subcommittees": []
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Agriculture, Nutrition, and Forestry",
+  "url": "http://www.agriculture.senate.gov/",
+  "thomas_id": "SSAF",
+  "subcommittees": [
+   {
+    "name": "Commodities, Derivatives, Risk Management, and Trade",
+    "thomas_id": "13"
+   },
+   {
+    "name": "Conservation, Forestry, Natural Resources, and Biotechnology",
+    "thomas_id": "14"
+   },
+   {
+    "name": "Livestock, Dairy, Poultry, and Food Safety",
+    "thomas_id": "17"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Appropriations",
+  "url": "http://www.appropriations.senate.gov/",
+  "thomas_id": "SSAP",
+  "subcommittees": [
+   {
+    "name": "Energy and Water Development",
+    "thomas_id": "22"
+   },
+   {
+    "name": "Financial Services and General Government",
+    "thomas_id": "23"
+   },
+   {
+    "name": "Departments of Labor, Health and Human Services, and Education, and Related Agencies",
+    "thomas_id": "18"
+   },
+   {
+    "name": "State, Foreign Operations, and Related Programs",
+    "thomas_id": "20"
+   },
+   {
+    "name": "Transportation, Housing and Urban Development, and Related Agencies",
+    "thomas_id": "24"
+   },
+   {
+    "name": "Department of Defense",
+    "thomas_id": "02"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Armed Services",
+  "url": "http://www.armed-services.senate.gov/",
+  "thomas_id": "SSAS",
+  "subcommittees": [
+   {
+    "name": "Airland",
+    "thomas_id": "14"
+   },
+   {
+    "name": "Personnel",
+    "thomas_id": "17"
+   },
+   {
+    "name": "Readiness and Management Support",
+    "thomas_id": "15"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on the Budget",
+  "url": "http://www.budget.senate.gov/",
+  "thomas_id": "SSBU",
+  "subcommittees": []
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Commerce, Science, and Transportation",
+  "url": "http://www.commerce.senate.gov/",
+  "thomas_id": "SSCM",
+  "subcommittees": [
+   {
+    "name": "Aviation, Space, and Innovation",
+    "thomas_id": "33"
+   },
+   {
+    "name": "Telecommunications and Media",
+    "thomas_id": "34"
+   },
+   {
+    "name": "Consumer Protection, Technology, and Data Privacy",
+    "thomas_id": "35"
+   },
+   {
+    "name": "Coast Guard, Maritime, and Fisheries",
+    "thomas_id": "36"
+   },
+   {
+    "name": "Science, Manufacturing, and Competitiveness",
+    "thomas_id": "37"
+   },
+   {
+    "name": "Surface Transportation, Freight, Pipelines, and Safety",
+    "thomas_id": "38"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Energy and Natural Resources",
+  "url": "http://www.energy.senate.gov/",
+  "thomas_id": "SSEG",
+  "subcommittees": [
+   {
+    "name": "Water and Power",
+    "thomas_id": "07"
+   },
+   {
+    "name": "Energy",
+    "thomas_id": "01"
+   },
+   {
+    "name": "Public Lands, Forests, and Mining",
+    "thomas_id": "03"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Environment and Public Works",
+  "url": "http://www.epw.senate.gov/",
+  "thomas_id": "SSEV",
+  "subcommittees": [
+   {
+    "name": "Clean Air, Climate, and Nuclear Innovation and Safety",
+    "thomas_id": "10"
+   },
+   {
+    "name": "Transportation and Infrastructure",
+    "thomas_id": "08"
+   },
+   {
+    "name": "Fisheries, Water, and Wildlife",
+    "thomas_id": "15"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Foreign Relations",
+  "url": "http://www.foreign.senate.gov/",
+  "thomas_id": "SSFR",
+  "subcommittees": [
+   {
+    "name": "Europe and Regional Security Cooperation",
+    "thomas_id": "01"
+   },
+   {
+    "name": "Africa and Global Health Policy",
+    "thomas_id": "09"
+   },
+   {
+    "name": "Near East, South Asia, Central Asia, and Counterterrorism",
+    "thomas_id": "07"
+   },
+   {
+    "name": "Western Hemisphere, Transnational Crime, Civilian Security, Democracy, Human Rights, and Global Women's Issues",
+    "thomas_id": "06"
+   },
+   {
+    "name": "Multilateral International Development, Multilateral Institutions, and International Economic, Energy, and Environmental Policy",
+    "thomas_id": "15"
+   },
+   {
+    "name": "State Department and USAID Management, International Operations, and Bilateral International Development",
+    "thomas_id": "14"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on the Judiciary",
+  "url": "http://www.judiciary.senate.gov/",
+  "thomas_id": "SSJU",
+  "subcommittees": [
+   {
+    "name": "the Constitution",
+    "thomas_id": "21"
+   },
+   {
+    "name": "Crime and Counterterrorism",
+    "thomas_id": "22"
+   },
+   {
+    "name": "Antitrust, Competition Policy, and Consumer Rights",
+    "thomas_id": "01"
+   },
+   {
+    "name": "Border Security and Immigration",
+    "thomas_id": "04"
+   },
+   {
+    "name": "Federal Courts, Oversight, Agency Action, and Federal Rights",
+    "thomas_id": "25"
+   },
+   {
+    "name": "Intellectual Property",
+    "thomas_id": "26"
+   },
+   {
+    "name": "Privacy, Technology, and the Law",
+    "thomas_id": "28"
+   }
+  ]
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Rules and Administration",
+  "url": "http://www.rules.senate.gov/",
+  "thomas_id": "SSRA",
+  "subcommittees": []
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Small Business and Entrepreneurship",
+  "url": "http://www.sbc.senate.gov/",
+  "thomas_id": "SSSB",
+  "subcommittees": []
+ },
+ {
+  "type": "senate",
+  "name": "Senate Committee on Veterans' Affairs",
+  "url": "http://www.veterans.senate.gov/",
+  "thomas_id": "SSVA",
+  "subcommittees": []
+ },
+ {
+  "type": "house",
+  "name": "House Select Committee on the Strategic Competition Between the United States and the Chinese Communist Party",
+  "thomas_id": "HSZS",
+  "subcommittees": []
+ },
+ {
+  "type": "house",
+  "name": "House Select Subcommittee to Investigate the Remaining Questions Surrounding January 6, 2021",
+  "thomas_id": "HSQJ",
+  "subcommittees": []
+ }
+]

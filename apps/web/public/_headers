@@ -4,3 +4,7 @@
 # full page load re-checks the fonts first, and text flashes in a fallback meanwhile.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# District maps (scripts/district-maps/): the same address can get a corrected map later.
+/district-maps/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

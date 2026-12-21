@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { congressAt } from "@dio/core";
-import { CENSUS_LAYERS, censusDistrict, districtFrom } from "../app/lib/districts.server";
+import { CENSUS_LAYERS, censusDistrict, censusLayer, districtFrom } from "../app/lib/districts.server";
 import { onCurrentMap, verifyAddress } from "../app/lib/address.server";
 
 // Some vintages leave out the CD119-style field, so the district is read from GEOID only.
@@ -62,6 +62,26 @@ describe("censusDistrict", () => {
     }) as unknown as typeof fetch;
     expect(await censusDistrict(query, { congress: 120 }, fetchImpl)).toBe("3");
     expect(requested?.searchParams.get("vintage")).toBe(CENSUS_LAYERS[120].vintage);
+  });
+
+  it("keeps Missouri on the map its members were elected on", async () => {
+    // The geocoder's 120th layer has a Missouri map that was never used in an election.
+    const asked: string[] = [];
+    const geographies = { ...cd(119, "29", "05"), ...cd(120, "29", "04") };
+    const fetchImpl = (async (url: URL) => {
+      const layer = url.searchParams.get("layers")!;
+      asked.push(`${url.searchParams.get("vintage")} ${layer}`);
+      const only = { [layer]: geographies[layer] };
+      if (url.pathname.endsWith("/address")) return Response.json({ result: { addressMatches: [] } });
+      return Response.json({ result: { geographies: only } });
+    }) as unknown as typeof fetch;
+    const kansasCity = { street: "414 E 12th St", city: "Kansas City", state: "MO", zip: "64106", point: { lat: 39.1, lon: -94.58 } };
+    expect(await censusDistrict(kansasCity, { congress: 120 }, fetchImpl)).toBe("5");
+    // Both lookups, by street and by point.
+    expect(asked).toEqual(Array(2).fill(`${CENSUS_LAYERS[119].vintage} ${CENSUS_LAYERS[119].layer}`));
+    // Only Missouri, and only for the 120th.
+    expect(censusLayer(120, "TX")).toBe(CENSUS_LAYERS[120]);
+    expect(censusLayer(121, "MO")).toBe(CENSUS_LAYERS[121]);
   });
 
   it("falls back to Smarty's point when the street doesn't match in that ZIP", async () => {

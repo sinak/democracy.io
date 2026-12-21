@@ -25,6 +25,22 @@ export const CENSUS_LAYERS: Record<number, { vintage: string; layer: string }> =
   120: { vintage: "ACS2026_Current", layer: "120th Congressional Districts" },
 };
 
+/**
+ * States where that layer is wrong, and the layer that has their real districts.
+ * Missouri: the 120th's layer has the 2025 redraw, which the Supreme Court kept out of
+ * the 2026 election (September 23, 2026), so its members were elected on the 119th's
+ * map. Census corrected its boundary files but not the geocoder:
+ * https://www.census.gov/programs-surveys/decennial-census/about/rdo/congressional-districts.html
+ */
+const STATE_LAYERS: Record<number, Record<string, { vintage: string; layer: string }>> = {
+  120: { MO: CENSUS_LAYERS[119] },
+};
+
+/** The layer with the districts `state` elected its members from. */
+export function censusLayer(congress: number, state: string): { vintage: string; layer: string } | undefined {
+  return STATE_LAYERS[congress]?.[state.toUpperCase()] ?? CENSUS_LAYERS[congress];
+}
+
 const BENCHMARK = "Public_AR_Current";
 const DEFAULT_BASE = "https://geocoding.geo.census.gov";
 const TIMEOUT_MS = 4_000;
@@ -73,7 +89,7 @@ type Geographies = Record<string, Array<Record<string, unknown>> | undefined>;
  * FIPS + district), which every vintage has; some leave out the CD119-style field.
  */
 export function districtFrom(geographies: Geographies | undefined, congress: number, state: string): string | null {
-  const d = geographies?.[CENSUS_LAYERS[congress]?.layer ?? `${congress}th Congressional Districts`]?.[0];
+  const d = geographies?.[censusLayer(congress, state)?.layer ?? `${congress}th Congressional Districts`]?.[0];
   if (!d) return null;
   const geoid = String(d.GEOID ?? "");
   const fips = STATE_FIPS[state.toUpperCase()];
@@ -103,7 +119,7 @@ async function ask(url: URL, fetchImpl: typeof fetch): Promise<Record<string, un
  */
 export async function censusDistrict(q: DistrictQuery, cfg: CensusConfig = {}, fetchImpl: typeof fetch = fetch): Promise<string | null> {
   const congress = cfg.congress ?? congressAt(new Date());
-  const layer = CENSUS_LAYERS[congress];
+  const layer = censusLayer(congress, q.state);
   if (!layer) throw new Error(`No Census district layer configured for the ${congress}th Congress`);
   const base = (cfg.baseUrl ?? DEFAULT_BASE).replace(/\/$/, "");
   const common = (url: URL) => {

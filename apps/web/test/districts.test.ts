@@ -1,0 +1,156 @@
+import { describe, expect, it, vi } from "vitest";
+import { CENSUS_LAYERS, censusDistrict, congressAt, districtFrom } from "../app/lib/districts.server";
+import { verifyAddress } from "../app/lib/address.server";
+
+// Some vintages leave out the CD119-style field, so the district is read from GEOID only.
+const cd = (congress: number, state: string, value: string) => ({ [`${congress}th Congressional Districts`]: [{ GEOID: `${state}${value}`, STATE: state, BASENAME: value }] });
+
+describe("congressAt", () => {
+  it("switches Congress on January 3 of odd years, as the legislator data does", () => {
+    expect(congressAt(new Date("2025-01-02T23:59:59Z"))).toBe(118);
+    expect(congressAt(new Date("2025-01-03T00:00:00Z"))).toBe(119);
+    expect(congressAt(new Date("2026-12-21T18:00:00Z"))).toBe(119);
+    expect(congressAt(new Date("2027-01-02T23:59:59Z"))).toBe(119);
+    expect(congressAt(new Date("2027-01-03T00:00:00Z"))).toBe(120);
+    expect(congressAt(new Date("2028-06-01T00:00:00Z"))).toBe(120);
+  });
+
+  it("has a Census layer for the Congress sitting now and the next one", () => {
+    const now = congressAt(new Date());
+    expect(CENSUS_LAYERS[now]).toBeDefined();
+    // Fails about a year ahead of the next Congress, as a reminder to add its layer.
+    const soon = congressAt(new Date(Date.now() + 120 * 86_400_000));
+    expect(CENSUS_LAYERS[soon], `add the ${soon}th Congress to CENSUS_LAYERS`).toBeDefined();
+  });
+});
+
+describe("districtFrom", () => {
+  it("reads the district for the Congress asked about", () => {
+    expect(districtFrom({ ...cd(119, "26", "03"), ...cd(120, "26", "04") }, 119, "MI")).toBe("3");
+    expect(districtFrom({ ...cd(119, "26", "03"), ...cd(120, "26", "04") }, 120, "MI")).toBe("4");
+  });
+  it("numbers at-large seats and delegates 0, like the legislator data", () => {
+    expect(districtFrom(cd(119, "56", "00"), 119, "WY")).toBe("0");
+    expect(districtFrom(cd(119, "11", "98"), 119, "DC")).toBe("0");
+    expect(districtFrom(cd(119, "06", "22"), 119, "CA")).toBe("22");
+  });
+  it("ignores an answer for another state, another Congress or a missing district", () => {
+    // A layer name the geocoder doesn't know is ignored with a 200, so its answer lacks the key.
+    expect(districtFrom({ "2018 State Legislative Districts - Lower": [{ GEOID: "26003" }] }, 119, "MI")).toBeNull();
+    expect(districtFrom(cd(119, "18", "03"), 119, "MI")).toBeNull();
+    expect(districtFrom(cd(118, "26", "03"), 119, "MI")).toBeNull();
+    expect(districtFrom(cd(119, "26", "ZZ"), 119, "MI")).toBeNull();
+    expect(districtFrom({}, 119, "MI")).toBeNull();
+    expect(districtFrom(undefined, 119, "MI")).toBeNull();
+  });
+});
+
+describe("censusDistrict", () => {
+  const query = { street: "6676 Lake Michigan Dr", city: "Allendale", state: "MI", zip: "49401", point: { lat: 42.97, lon: -85.95 } };
+  const winter = new Date("2026-12-21T18:00:00Z");
+
+  it("asks for the sitting Congress's layer by street address", async () => {
+    const urls: URL[] = [];
+    const fetchImpl = (async (url: URL) => {
+      urls.push(url);
+      return Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49401" }, geographies: cd(119, "26", "03") }] } });
+    }) as unknown as typeof fetch;
+    expect(await censusDistrict(query, { now: winter }, fetchImpl)).toBe("3");
+    expect(urls).toHaveLength(1);
+    expect(urls[0].pathname).toBe("/geocoder/geographies/address");
+    expect(urls[0].searchParams.get("vintage")).toBe(CENSUS_LAYERS[119].vintage);
+    expect(urls[0].searchParams.get("layers")).toBe(CENSUS_LAYERS[119].layer);
+    expect(urls[0].searchParams.get("street")).toBe("6676 Lake Michigan Dr");
+  });
+
+  it("uses the new Congress's layer from January 3", async () => {
+    let requested: URL | undefined;
+    const fetchImpl = (async (url: URL) => {
+      requested = url;
+      return Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49401" }, geographies: cd(120, "26", "03") }] } });
+    }) as unknown as typeof fetch;
+    expect(await censusDistrict(query, { now: new Date("2027-01-03T00:00:00Z") }, fetchImpl)).toBe("3");
+    expect(requested?.searchParams.get("vintage")).toBe(CENSUS_LAYERS[120].vintage);
+  });
+
+  it("falls back to Smarty's point when the street doesn't match in that ZIP", async () => {
+    const paths: string[] = [];
+    const fetchImpl = (async (url: URL) => {
+      paths.push(url.pathname);
+      if (url.pathname.endsWith("/address")) {
+        return Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49504" }, geographies: cd(119, "26", "05") }] } });
+      }
+      expect(url.searchParams.get("x")).toBe("-85.95");
+      expect(url.searchParams.get("y")).toBe("42.97");
+      return Response.json({ result: { geographies: cd(119, "26", "03") } });
+    }) as unknown as typeof fetch;
+    expect(await censusDistrict(query, { now: winter }, fetchImpl)).toBe("3");
+    expect(paths).toEqual(["/geocoder/geographies/address", "/geocoder/geographies/coordinates"]);
+  });
+
+  it("uses several street matches only when they agree", async () => {
+    const both = (a: string, b: string) =>
+      (async (url: URL) =>
+        url.pathname.endsWith("/address")
+          ? Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49401" }, geographies: cd(119, "26", a) }, { addressComponents: { zip: "49401" }, geographies: cd(119, "26", b) }] } })
+          : Response.json({ result: { geographies: cd(119, "26", "07") } })) as unknown as typeof fetch;
+    expect(await censusDistrict(query, { now: winter }, both("03", "03"))).toBe("3");
+    expect(await censusDistrict(query, { now: winter }, both("03", "04"))).toBe("7");
+  });
+
+  it("doesn't trust a point coarser than a ZIP+4", async () => {
+    const fetchImpl = (async (url: URL) =>
+      url.pathname.endsWith("/address") ? Response.json({ result: { addressMatches: [] } }) : Response.json({ result: { geographies: cd(119, "26", "03") } })) as unknown as typeof fetch;
+    expect(await censusDistrict({ ...query, point: { ...query.point, precision: "Zip9" } }, { now: winter }, fetchImpl)).toBe("3");
+    expect(await censusDistrict({ ...query, point: { ...query.point, precision: "Zip6" } }, { now: winter }, fetchImpl)).toBeNull();
+  });
+
+  it("returns null when neither lookup places the address, and throws when the geocoder is down", async () => {
+    const empty = (async () => Response.json({ result: { addressMatches: [], geographies: {} } })) as unknown as typeof fetch;
+    expect(await censusDistrict(query, { now: winter }, empty)).toBeNull();
+    const down = (async () => new Response("busy", { status: 503 })) as unknown as typeof fetch;
+    await expect(censusDistrict(query, { now: winter }, down)).rejects.toThrow("HTTP 503");
+  });
+});
+
+describe("verifyAddress districts (triage #116)", () => {
+  const smarty = [
+    {
+      delivery_line_1: "6676 Lake Michigan Dr",
+      last_line: "Allendale MI 49401-9257",
+      components: { primary_number: "6676", street_name: "Lake Michigan", street_suffix: "Dr", city_name: "Allendale", state_abbreviation: "MI", zipcode: "49401", plus4_code: "9257" },
+      // Smarty answers with the district's number on the pre-2022 map.
+      metadata: { county_name: "Ottawa", congressional_district: "02", latitude: 42.97, longitude: -85.95, precision: "Zip9" },
+    },
+  ];
+  const cfg = { authId: "id", authToken: "token", census: { now: new Date("2026-12-21T18:00:00Z") } };
+
+  it("takes the district from the Census geocoder, not Smarty", async () => {
+    const fetchImpl = (async (url: URL) =>
+      url.hostname === "us-street.api.smarty.com"
+        ? Response.json(smarty)
+        : Response.json({ result: { addressMatches: [{ addressComponents: { zip: "49401" }, geographies: cd(119, "26", "03") }] } })) as unknown as typeof fetch;
+    const [a] = await verifyAddress({ street: "6676 Lake Michigan Dr", zip: "49401" }, cfg, fetchImpl);
+    expect(a).toMatchObject({ state: "MI", district: "3" });
+    // The point is only used for the lookup, never kept on the signed address.
+    expect(JSON.stringify(a)).not.toContain("42.97");
+  });
+
+  it("keeps Smarty's district when the geocoder is down, and logs no address", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchImpl = (async (url: URL) =>
+      url.hostname === "us-street.api.smarty.com" ? Response.json(smarty) : new Response("busy", { status: 503 })) as unknown as typeof fetch;
+    const [a] = await verifyAddress({ street: "6676 Lake Michigan Dr", zip: "49401" }, cfg, fetchImpl);
+    expect(a.district).toBe("2");
+    expect(String(log.mock.calls)).toContain("HTTP 503");
+    expect(String(log.mock.calls)).not.toMatch(/Lake Michigan|49401|Allendale/);
+    log.mockRestore();
+  });
+
+  it("can be turned off", async () => {
+    const fetchImpl = vi.fn(async () => Response.json(smarty)) as unknown as typeof fetch;
+    const [a] = await verifyAddress({ street: "6676 Lake Michigan Dr", zip: "49401" }, { ...cfg, census: false }, fetchImpl);
+    expect(a.district).toBe("2");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});

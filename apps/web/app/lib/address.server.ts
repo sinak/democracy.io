@@ -1,7 +1,9 @@
-// Address verification and congressional district lookup through Smarty
-// (the US Street API returns the district in metadata.congressional_district).
+// Address verification through Smarty, with the congressional district from the
+// Census geocoder (districts.server.ts). Smarty's own metadata.congressional_district
+// follows the old maps, so it's only a fallback for when the geocoder is down.
 import type { CanonicalAddress } from "@dio/core";
 import { stateByCode, unitLine } from "@dio/core";
+import { censusDistrict, type CensusConfig } from "./districts.server";
 
 export interface VerifiedAddress extends CanonicalAddress {
   district: string;
@@ -19,7 +21,7 @@ interface SmartyCandidate {
   delivery_line_2?: string;
   last_line?: string;
   components: Record<string, string | undefined>;
-  metadata: { county_name?: string; congressional_district?: string; record_type?: string };
+  metadata: { county_name?: string; congressional_district?: string; record_type?: string; latitude?: number; longitude?: number; precision?: string };
   analysis?: { dpv_match_code?: string; dpv_footnotes?: string };
 }
 
@@ -67,7 +69,7 @@ export class AddressError extends Error {}
 
 export async function verifyAddress(
   input: { street: string; secondary?: string; city?: string; zip: string },
-  cfg: { baseUrl?: string; authId?: string; authToken?: string },
+  cfg: { baseUrl?: string; authId?: string; authToken?: string; census?: CensusConfig | false },
   fetchImpl: typeof fetch = fetch,
 ): Promise<VerifiedAddress[]> {
   if (!cfg.authId || !cfg.authToken) throw new AddressError("Address lookup is not configured.");
@@ -87,7 +89,44 @@ export async function verifyAddress(
     throw new AddressError(`Address lookup failed (${res.status}).`);
   }
   const data = (await res.json()) as SmartyCandidate[];
-  return data.map(fromSmarty).filter((a): a is VerifiedAddress => a !== null);
+  const found = data.map((c) => ({ c, a: fromSmarty(c) })).filter((x): x is { c: SmartyCandidate; a: VerifiedAddress } => x.a !== null);
+  if (cfg.census === false) return found.map((x) => x.a);
+  return Promise.all(found.map(({ c, a }) => withCurrentDistrict(c, a, cfg.census || {}, fetchImpl)));
+}
+
+/** The street line the Census geocoder matches best: no unit, no PO box. */
+function streetLine(c: SmartyCandidate): string | undefined {
+  const k = c.components;
+  if (!k.primary_number || !k.street_name) return undefined;
+  return [k.primary_number, k.street_predirection, k.street_name, k.street_suffix, k.street_postdirection].filter(Boolean).join(" ");
+}
+
+/**
+ * Replaces Smarty's district with the Census geocoder's. Keeps Smarty's when the
+ * geocoder can't place the address or can't be reached, so people can still
+ * write, and logs it (without the address) so a lasting outage shows up.
+ */
+async function withCurrentDistrict(c: SmartyCandidate, a: VerifiedAddress, census: CensusConfig, fetchImpl: typeof fetch): Promise<VerifiedAddress> {
+  const lat = c.metadata?.latitude;
+  const lon = c.metadata?.longitude;
+  try {
+    const district = await censusDistrict(
+      {
+        street: streetLine(c),
+        city: c.components.city_name,
+        state: a.state,
+        zip: c.components.zipcode,
+        point: typeof lat === "number" && typeof lon === "number" ? { lat, lon, precision: c.metadata.precision } : undefined,
+      },
+      census,
+      fetchImpl,
+    );
+    if (district !== null) return { ...a, district };
+    console.error(`Census geocoder couldn't place an address in ${a.state}; kept Smarty's district`);
+  } catch (err) {
+    console.error(`Census district lookup failed (${err instanceof Error ? err.message : "unknown error"}); kept Smarty's district`);
+  }
+  return a;
 }
 
 /**

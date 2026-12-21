@@ -96,7 +96,7 @@ export function committeeSeats(committees: RawCommittee[], membership: RawMember
     for (const s of c.subcommittees ?? []) {
       for (const m of membership[c.thomas_id + s.thomas_id] ?? []) {
         if (/ex officio/i.test(m.title ?? "")) continue;
-        subs.set(m.bioguide, [...(subs.get(m.bioguide) ?? []), { name: s.name, title: leadTitle(m.title) }]);
+        subs.set(m.bioguide, [...(subs.get(m.bioguide) ?? []), { name: s.name[0].toUpperCase() + s.name.slice(1), title: leadTitle(m.title) }]);
       }
     }
     for (const m of membership[c.thomas_id] ?? []) {

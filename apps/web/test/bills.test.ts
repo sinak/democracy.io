@@ -23,6 +23,12 @@ describe("summarizeBills", () => {
     expect(recent[1].url).toBe("https://www.congress.gov/bill/119th-congress/house-bill/1");
   });
 
+  it("cuts a very long title at a word", () => {
+    const { recent } = summarizeBills([item(1, "2026-12-01", { title: "A bill to provide " + "assistance, ".repeat(30) })], NOW);
+    expect(recent[0].title).toMatch(/ assistance…$/);
+    expect(recent[0].title.length).toBeLessThanOrEqual(218);
+  });
+
   it("leaves out amendments, simple resolutions, repeats and anything over two years old", () => {
     const s = summarizeBills(
       [

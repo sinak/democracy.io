@@ -76,7 +76,7 @@ function toBill(item: SponsoredItem): Bill | null {
   if (!kind || !title || !/^\d+$/.test(number) || !Number.isInteger(item.congress) || !/^\d{4}-\d{2}-\d{2}/.test(item.introducedDate ?? "")) return null;
   return {
     label: `${kind.label} ${number}`,
-    title: title.length > 220 ? title.slice(0, 217).trimEnd() + "…" : title,
+    title: title.length > 220 ? title.slice(0, 217).replace(/[\s,;]*\S*$/, "") + "…" : title,
     introduced: item.introducedDate!.slice(0, 10),
     url: `https://www.congress.gov/bill/${ordinal(item.congress!)}-congress/${kind.path}/${number}`,
     area: item.policyArea?.name?.trim() || null,

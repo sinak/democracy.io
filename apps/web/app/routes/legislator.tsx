@@ -112,6 +112,8 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
   const noForm = noFormNote(l);
   const listed = noFormOffice(l.bioguideId);
   const localOffices = offices.some((o) => o.city !== "Washington, DC" && o.phone);
+  // DC and the territories have a delegate but no senators.
+  const hasSenators = !stateByCode(l.state)?.delegateOnly;
   const tel = l.phone ? `tel:${l.phone.replace(/[^0-9+]/g, "")}` : null;
 
   return (
@@ -179,14 +181,14 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               <>
                 <dt className="font-semibold text-ink">Phone</dt>
                 <dd className="text-body">
-                  <a href={tel!} className="inline-flex min-h-[32px] items-center font-semibold whitespace-nowrap underline tabular-nums">
+                  <a href={tel!} className="inline-flex min-h-[44px] items-center font-semibold whitespace-nowrap underline tabular-nums">
                     {l.phone}
                   </a>{" "}
                   in Washington
                   {localOffices && (
                     <>
                       {" · "}
-                      <a href="#offices-h" className="whitespace-nowrap underline">
+                      <a href="#offices-h" className="py-3 whitespace-nowrap underline">
                         Local offices
                       </a>
                     </>
@@ -199,14 +201,14 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               {!noForm ? (
                 <>
                   No public address.{" "}
-                  <a href="#write-h" className="underline">
+                  <a href="#write-h" className="py-3 underline">
                     Write through the official form
                   </a>
                 </>
               ) : listed?.reason === "unavailable" && listed.form_url ? (
                 <>
                   No public address.{" "}
-                  <a href={listed.form_url} rel="noopener" className="underline">
+                  <a href={listed.form_url} rel="noopener" className="py-3 underline">
                     Use the office's own form
                   </a>
                 </>
@@ -218,8 +220,117 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
         </div>
       </section>
 
-      <div className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
-        <main id="content" tabIndex={-1} className="flex min-w-0 flex-[999_1_560px] flex-col gap-9 outline-none">
+      <main id="content" tabIndex={-1} className="mx-auto flex max-w-[1140px] flex-wrap items-start gap-9 px-5 pt-5 pb-16 outline-none sm:px-6 md:pt-11 md:pb-20 lg:gap-10">
+        {/* First for phones, keyboards and screen readers: writing is what people came for. */}
+        <section
+          className="capitol-top flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-last"
+          aria-labelledby="write-h"
+        >
+          {noForm ? (
+            <div className="flex flex-col gap-4 p-5 sm:p-7">
+              <div>
+                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
+                  Contact {shortTitle(l)}
+                </h2>
+                <p className="mt-2 inline-flex rounded-full border border-line bg-sand px-2.5 py-0.5 text-[13px] font-semibold text-muted">
+                  {noFormLabel(listed!.reason)}
+                </p>
+                <p className="mt-2 text-[15px] leading-relaxed text-body">{noForm}</p>
+              </div>
+              {listed?.reason === "unavailable" && listed.form_url ? (
+                // The office has a form, just not one we can fill: send people there first.
+                <>
+                  <a href={listed.form_url} rel="noopener" className={buttonPrimary + " w-full"}>
+                    Use the office's contact form
+                  </a>
+                  {tel && (
+                    <p className="text-[15px] text-body">
+                      Or call{" "}
+                      <a href={tel} className="font-medium whitespace-nowrap underline tabular-nums">
+                        {l.phone}
+                      </a>
+                      .
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  {tel && (
+                    <a href={tel} className={buttonPrimary + " w-full tabular-nums"}>
+                      Call {l.phone}
+                    </a>
+                  )}
+                  {l.website && (
+                    <p className="text-[15px] text-body">
+                      Or check the{" "}
+                      <a href={l.website} rel="noopener" className="font-medium underline">
+                        official website
+                      </a>{" "}
+                      for other ways to get in touch.
+                    </p>
+                  )}
+                </>
+              )}
+              {hasSenators && (
+                <div className="mt-1 flex flex-col gap-3.5 border-t border-line pt-5">
+                  <div>
+                    <h3 className="font-display text-[19px] font-semibold text-ink">Write to your other members of Congress</h3>
+                    <p className="mt-1 text-[14.5px] leading-relaxed text-body">
+                      {l.chamber === "senate"
+                        ? "Your House representative and other senator may still take messages. Enter your address to find them."
+                        : "Your two senators may still take messages. Enter your address to find them."}
+                    </p>
+                  </div>
+                  <Form method="post" action="/?index" className="flex flex-col gap-3.5">
+                    <AddressRow>
+                      <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
+                      <ZipField labelClassName={labelClass} inputClassName={inputClass} />
+                    </AddressRow>
+                    <button type="submit" className={buttonOutline + " w-full"}>
+                      Find my legislators <span aria-hidden="true" className="ml-2">→</span>
+                    </button>
+                  </Form>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+            <div className="flex flex-col gap-4 p-5 sm:p-7">
+              <div>
+                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
+                  Email {shortTitle(l)}
+                </h2>
+                <p className="mt-1.5 text-[15px] leading-relaxed text-body">
+                  {l.chamber === "senate"
+                    ? `Senators answer mail from their own state, so we check your address first.`
+                    : `Representatives answer mail from their own district, so we check your address first.`}
+                </p>
+              </div>
+              <Form method="post" action="/?index" className="flex flex-col gap-3.5">
+                <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
+                <AddressRow>
+                  <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
+                  <ZipField labelClassName={labelClass} inputClassName={inputClass} />
+                </AddressRow>
+                <button type="submit" className={buttonPrimary + " mt-1 w-full"}>
+                  Start my message <span aria-hidden="true" className="ml-2">→</span>
+                </button>
+              </Form>
+            </div>
+            {l.contactUrl && (
+              <div className="rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3.5 text-[14px] text-muted sm:px-7">
+                Prefer to go direct? Use {pronoun}{" "}
+                <a href={l.contactUrl} rel="noopener" className="font-medium underline">
+                  official contact form
+                </a>
+                .
+              </div>
+            )}
+            </>
+          )}
+        </section>
+
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-9">
           {noForm ? (
             // On phones the card above already says this, with a Call button.
             <p className="hidden text-[17px] leading-relaxed text-body sm:text-[18px] lg:block">
@@ -258,7 +369,9 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
                 Democracy.io fills it in for you and delivers your message to the office
                 {l.chamber === "senate"
                   ? `, along with your House representative and ${stateName(l)}'s other senator if you like.`
-                  : ", along with your two senators if you like."}
+                  : hasSenators
+                    ? ", along with your two senators if you like."
+                    : "."}
               </p>
               <a href="#write-h" className="-mt-5 inline-flex min-h-[44px] items-center gap-1.5 self-start text-[16px] font-semibold underline lg:hidden">
                 Write to {shortTitle(l)} <span aria-hidden="true">↑</span>
@@ -302,7 +415,7 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </div>
           )}
 
-          {district && <DistrictSection title={districtTitle(l)} who={shortTitle(l)} district={district} onlySeat={!l.district} countyWord={l.state === "LA" ? "Parishes" : "Counties"} />}
+          {district && <DistrictSection title={districtTitle(l)} who={shortTitle(l)} district={district} onlySeat={!l.district} state={l.state} />}
 
           {offices.length > 0 && (
             <section className="flex flex-col gap-3.5 border-t border-line pt-7" aria-labelledby="offices-h">
@@ -378,114 +491,8 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               ))}
             </section>
           )}
-        </main>
-
-        <aside
-          className="capitol-top order-first flex min-w-0 flex-[1_1_370px] flex-col rounded-[8px] border border-line shadow-[0_14px_34px_-16px_rgba(43,43,46,0.16)] lg:sticky lg:top-6 lg:order-none"
-          aria-labelledby="write-h"
-        >
-          {noForm ? (
-            <div className="flex flex-col gap-4 p-5 sm:p-7">
-              <div>
-                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
-                  Contact {shortTitle(l)}
-                </h2>
-                <p className="mt-2 inline-flex rounded-full border border-line bg-sand px-2.5 py-0.5 text-[13px] font-semibold text-muted">
-                  {noFormLabel(listed!.reason)}
-                </p>
-                <p className="mt-2 text-[15px] leading-relaxed text-body">{noForm}</p>
-              </div>
-              {listed?.reason === "unavailable" && listed.form_url ? (
-                // The office has a form, just not one we can fill: send people there first.
-                <>
-                  <a href={listed.form_url} rel="noopener" className={buttonPrimary + " w-full"}>
-                    Use the office's contact form
-                  </a>
-                  {tel && (
-                    <p className="text-[15px] text-body">
-                      Or call{" "}
-                      <a href={tel} className="font-medium whitespace-nowrap underline tabular-nums">
-                        {l.phone}
-                      </a>
-                      .
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  {tel && (
-                    <a href={tel} className={buttonPrimary + " w-full tabular-nums"}>
-                      Call {l.phone}
-                    </a>
-                  )}
-                  {l.website && (
-                    <p className="text-[15px] text-body">
-                      Or check the{" "}
-                      <a href={l.website} rel="noopener" className="font-medium underline">
-                        official website
-                      </a>{" "}
-                      for other ways to get in touch.
-                    </p>
-                  )}
-                </>
-              )}
-              <div className="mt-1 flex flex-col gap-3.5 border-t border-line pt-5">
-                <div>
-                  <h3 className="font-display text-[19px] font-semibold text-ink">Write to your other members of Congress</h3>
-                  <p className="mt-1 text-[14.5px] leading-relaxed text-body">
-                    {l.chamber === "senate"
-                      ? "Your House representative and other senator may still take messages. Enter your address to find them."
-                      : "Your two senators may still take messages. Enter your address to find them."}
-                  </p>
-                </div>
-                <Form method="post" action="/?index" className="flex flex-col gap-3.5">
-                  <AddressRow>
-                    <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
-                    <ZipField labelClassName={labelClass} inputClassName={inputClass} />
-                  </AddressRow>
-                  <button type="submit" className={buttonOutline + " w-full"}>
-                    Find my legislators <span aria-hidden="true" className="ml-2">→</span>
-                  </button>
-                </Form>
-              </div>
-            </div>
-          ) : (
-            <>
-            <div className="flex flex-col gap-4 p-5 sm:p-7">
-              <div>
-                <h2 id="write-h" className="scroll-mt-6 font-display text-[24px] font-semibold text-ink">
-                  Email {shortTitle(l)}
-                </h2>
-                <p className="mt-1.5 text-[15px] leading-relaxed text-body">
-                  {l.chamber === "senate"
-                    ? `Senators answer mail from their own state, so we check your address first.`
-                    : `Representatives answer mail from their own district, so we check your address first.`}
-                </p>
-              </div>
-              <Form method="post" action="/?index" className="flex flex-col gap-3.5">
-                <input type="hidden" name="next" value={`to=${l.bioguideId}`} />
-                <AddressRow>
-                  <StreetAddressField className={labelClass} inputClassName={inputClass} placeholder="123 Main St" />
-                  <ZipField labelClassName={labelClass} inputClassName={inputClass} />
-                </AddressRow>
-                <button type="submit" className={buttonPrimary + " mt-1 w-full"}>
-                  Start my message <span aria-hidden="true" className="ml-2">→</span>
-                </button>
-              </Form>
-            </div>
-            {l.contactUrl && (
-              <div className="rounded-b-[7px] border-t border-line bg-paper-2 px-5 py-3.5 text-[14px] text-muted sm:px-7">
-                Prefer to go direct? Use {pronoun}{" "}
-                <a href={l.contactUrl} rel="noopener" className="font-medium underline">
-                  official contact form
-                </a>
-                .
-              </div>
-            )}
-            </>
-          )}
-        </aside>
-      </div>
+        </div>
+      </main>
       <SiteFooter />
     </div>
   );

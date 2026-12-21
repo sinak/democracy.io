@@ -101,7 +101,8 @@ export function committeeSeats(committees: RawCommittee[], membership: RawMember
     }
     for (const m of membership[c.thomas_id] ?? []) {
       const l = index.byBioguideId(m.bioguide);
-      if (!l || stale[l.chamber]) continue;
+      // Someone who just moved to the Senate stays on House lists until the House updates them.
+      if (!l || stale[l.chamber] || (c.type !== "joint" && c.type !== l.chamber)) continue;
       out.set(m.bioguide, [
         ...(out.get(m.bioguide) ?? []),
         { name: shortName(c.name), url: c.url, title: leadTitle(m.title), topic: COMMITTEE_TOPICS[c.thomas_id] ?? null, subcommittees: subs.get(m.bioguide) ?? [] },

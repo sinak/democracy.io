@@ -52,6 +52,17 @@ describe("district maps", () => {
     expect(mapPath(119, "WY", 0)).toBe("/district-maps/119/wy-0.svg");
   });
 
+  it("uses the names people use, and says when counties are left out", () => {
+    for (const raw of Object.values(DISTRICTS).flatMap((d) => Object.values(d))) {
+      for (const name of raw.p) expect(name).not.toMatch(/ city\*?$| County\*?$|[()/]/);
+    }
+    expect(districtFor(119, "IN", 7)!.places[0].name).toBe("Indianapolis");
+    expect(districtFor(119, "WY", 0)!.allCounties).toBe(false);
+    expect(districtFor(119, "DE", 0)!.allCounties).toBe(true);
+    // Next to the separate city of Baltimore.
+    expect(districtFor(119, "MD", 7)!.counties.map((c) => c.name)).toEqual(["Baltimore city", "Baltimore County"]);
+  });
+
   it("lists places in words", () => {
     const p = (name: string, part = false) => ({ name, part });
     expect(listPlaces([])).toBe("");

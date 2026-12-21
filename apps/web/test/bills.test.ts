@@ -40,8 +40,19 @@ describe("summarizeBills", () => {
 
   it("ranks policy areas and copes with bills that have none yet", () => {
     const s = summarizeBills([item(1, "2026-12-01", { policyArea: null }), item(2, "2026-11-01"), item(3, "2026-10-01"), item(4, "2026-09-01", { policyArea: { name: "Energy" } })], NOW);
-    expect(s.areas).toEqual([{ name: "Health", count: 2 }, { name: "Energy", count: 1 }]);
+    // One Energy bill isn't "most often".
+    expect(s.areas).toEqual([{ name: "Health", count: 2 }]);
     expect(s.recent[0].area).toBeNull();
+  });
+
+  it("leaves out areas tied for a place that isn't there, instead of picking by name", () => {
+    const inAreas = (counts: Record<string, number>) => {
+      let n = 0;
+      return summarizeBills(Object.entries(counts).flatMap(([name, c]) => Array.from({ length: c }, () => item(++n, "2026-06-01", { policyArea: { name } }))), NOW).areas.map((a) => a.name);
+    };
+    expect(inAreas({ Animals: 2, Commerce: 2, Energy: 5, Health: 2 })).toEqual(["Energy"]);
+    expect(inAreas({ Animals: 2, Commerce: 2, Energy: 5 })).toEqual(["Energy", "Animals", "Commerce"]);
+    expect(inAreas({ Animals: 1, Commerce: 1 })).toEqual([]);
   });
 
   it("adds older bills that became law, but not ones already in the list", () => {
@@ -100,6 +111,12 @@ describe("refreshMemberBills", () => {
     expect((await billsFor(db, "A1"))?.total).toBe(250);
   });
 
+  it("isn't stopped by an old bill among the new ones: the list is only roughly in order", async () => {
+    const first = [...Array.from({ length: 249 }, (_, i) => item(i + 1, "2026-12-01")), item(999, "2015-07-22")];
+    await refreshMemberBills(db, ["A1"], api, { now: NOW, fetchImpl: fakeApi((_, offset) => list(offset === 0 ? first : [item(500, "2025-03-14")])) });
+    expect((await billsFor(db, "A1"))?.total).toBe(250);
+  });
+
   it("keeps the last good copy when the API fails, says so, and tries again in a few hours", async () => {
     await refreshMemberBills(db, ["A1"], api, { now: NOW, fetchImpl: fakeApi(() => list([item(1, "2026-12-01")])) });
     const later = new Date(NOW.getTime() + 86_400_000);
@@ -114,7 +131,14 @@ describe("refreshMemberBills", () => {
     await expect(refreshMemberBills(db, ids, api, { now: NOW, fetchImpl: fakeApi(() => new Response("", { status: 403 })) })).rejects.toThrow("HTTP 403");
     expect(asked.length).toBeLessThan(12);
     expect(await refreshMemberBills(db, ["NEW1"], api, { now: NOW, fetchImpl: fakeApi(() => new Response("", { status: 404 })) })).toBe(1);
-    expect((await billsFor(db, "NEW1"))?.total).toBe(0);
+    expect(await billsFor(db, "NEW1")).toBeNull();
+  });
+
+  it("keeps a member's bills, and says so, if the API stops knowing them", async () => {
+    await refreshMemberBills(db, ["A1"], api, { now: NOW, fetchImpl: fakeApi(() => list([item(1, "2026-12-01")])) });
+    const gone = fakeApi(() => new Response("", { status: 404 }));
+    await expect(refreshMemberBills(db, ["A1"], api, { now: new Date(NOW.getTime() + 86_400_000), fetchImpl: gone })).rejects.toThrow("no longer knows");
+    expect((await billsFor(db, "A1"))?.total).toBe(1);
   });
 
   it("does nothing without a key", async () => {

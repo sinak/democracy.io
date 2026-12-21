@@ -41,6 +41,16 @@ describe("committeeSeats", () => {
     expect(seats.get("S1")).toHaveLength(1);
   });
 
+  it("drops a new senator's old House seats", () => {
+    const lists: RawMembership = { HSBU: [{ bioguide: "H1" }, { bioguide: "S1" }], SCNC: [{ bioguide: "S1" }] };
+    // Enough other members that one move doesn't make the House lists look old.
+    const many = Array.from({ length: 40 }, (_, i) => member(`M${i}`, "house"));
+    const big = new LegislatorIndex([...many, member("H1", "house"), member("S1", "senate")], 119);
+    const seats = committeeSeats(committees, { ...lists, HSBU: [...lists.HSBU, ...many.map((m) => ({ bioguide: m.bioguideId }))] }, big);
+    expect(seats.get("H1")).toHaveLength(1);
+    expect(seats.get("S1")!.map((c) => c.name)).toEqual(["Caucus on International Narcotics Control"]);
+  });
+
   it("counts someone who moved from the House to the Senate as gone from the House lists", () => {
     expect(isStale({ HSBU: [{ bioguide: "S1" }, { bioguide: "H1" }] }, index, "house")).toBe(true);
   });

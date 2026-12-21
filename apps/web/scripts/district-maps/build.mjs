@@ -26,6 +26,8 @@ const CDP = "57";
 const NYC = "3651000";
 const RENAME = {
   "Boise City": "Boise",
+  "Milford city": "Milford",
+  "Cusseta-Chattahoochee County": "Cusseta",
   "Urban Honolulu": "Honolulu",
   "Nashville-Davidson": "Nashville",
   "Louisville/Jefferson County": "Louisville",
@@ -46,7 +48,7 @@ function townOf(r) {
   if (r.place_id === NYC) return [r.cousub_id, r.cousub_name]; // Brooklyn, Queens…
   const town = TOWN_STATES.has(r.STATEFP);
   if (r.place_id && !(town && r.place_lsad === CDP)) {
-    const name = r.place_name.replace(/ (Town|\(balance\))$/, "").replace(/ (metropolitan|metro|unified|consolidated) government$/i, "");
+    const name = r.place_name.replace(/ (Town|city \(balance\)|\(balance\))$/, "").replace(/ (metropolitan|metro|unified|consolidated) government$/i, "");
     return [r.place_id, RENAME[name] ?? name];
   }
   if (!town || !r.cousub_id) return null;
@@ -73,9 +75,17 @@ function parseCsv(text) {
 }
 
 const groups = parseCsv(gunzipSync(readFileSync(join(dir, "block-groups.csv.gz"))).toString("utf8"));
-const countyNames = new Map(parseCsv(readFileSync(join(dir, "counties.csv"), "utf8")).map((r) => [r.county_id, r.county_name]));
+const countyRows = parseCsv(readFileSync(join(dir, "counties.csv"), "utf8"));
+const independentCities = new Set(countyRows.filter((r) => / city$/.test(r.county_name)).map((r) => r.county_id.slice(0, 2) + r.county_name.replace(/ city$/, "")));
+/** "Orange", but "Baltimore County" where Baltimore city is a county of its own. */
+const countyNames = new Map(
+  countyRows.map((r) => {
+    const short = r.county_name.replace(/ (County|Parish|Municipio)$/, "");
+    return [r.county_id, independentCities.has(r.county_id.slice(0, 2) + short) ? r.county_name : short];
+  }),
+);
 
-/** Without New York City's boroughs, which are counties too. GEOID → { people, towns: [{ name, people, part, lon, lat }], counties: [{ name, people, part }] } */
+/** Without New York City's boroughs, which are counties too. GEOID → { people, towns: [{ name, people, part, lon, lat }], counties: [{ name, people, part }], countyCount } */
 function placesByDistrict(congress) {
   const field = `CD${congress}`;
   const totals = new Map();
@@ -89,7 +99,7 @@ function placesByDistrict(congress) {
     const d = districts.get(geoid) ?? { people: 0, towns: new Map(), counties: new Map() };
     districts.set(geoid, d);
     d.people += people;
-    for (const [kind, found] of [["towns", townOf(r)], ["counties", [countyId, r.place_id === NYC ? null : countyNames.get(countyId)?.replace(/ (County|Parish|Municipio)$/, "")]]]) {
+    for (const [kind, found] of [["towns", townOf(r)], ["counties", [countyId, r.place_id === NYC ? null : countyNames.get(countyId)]]]) {
       if (!found?.[0] || !found[1]) continue;
       const [id, name] = found;
       totals.set(id, (totals.get(id) ?? 0) + people);
@@ -108,7 +118,7 @@ function placesByDistrict(congress) {
       // Two places with one name (Kailua, Hawaii) would read as a mistake in a list.
       .filter((t, i, all) => all.findIndex((o) => o.name === t.name) === i)
       .slice(0, max);
-  return new Map([...districts].map(([geoid, d]) => [geoid, { towns: top(d, "towns", MAX_PLACES), counties: top(d, "counties", MAX_COUNTIES) }]));
+  return new Map([...districts].map(([geoid, d]) => [geoid, { towns: top(d, "towns", MAX_PLACES), counties: top(d, "counties", MAX_COUNTIES), countyCount: d.counties.size }]));
 }
 
 // ---------- Shapes ----------
@@ -374,14 +384,15 @@ for (const congress of congresses) {
     const n = Number(d.GEOID.slice(2));
     // 00 at large and 98 delegate: both are district 0 in the legislator data.
     const number = n === 98 ? 0 : n;
-    const { towns, counties } = places.get(d.GEOID) ?? { towns: [], counties: [] };
+    const { towns, counties, countyCount } = places.get(d.GEOID) ?? { towns: [], counties: [], countyCount: 0 };
     const svg = draw(d, state, all, states, towns);
     bytes += svg.length;
     writeFileSync(join(out, `${state.STUSPS.toLowerCase()}-${number}.svg`), svg);
     const name = (t) => t.name + (t.part ? "*" : "");
     // DC is one city and one county: nothing to list. Puerto Rico's towns are its counties.
     const list = state.STUSPS !== "DC";
-    data[`${state.STUSPS}-${number}`] = { p: list ? towns.map(name) : [], c: list && state.STUSPS !== "PR" ? counties.map(name) : [] };
+    const c = list && state.STUSPS !== "PR" ? counties.map(name) : [];
+    data[`${state.STUSPS}-${number}`] = { p: list ? towns.map(name) : [], c, ...(c.length && c.length < countyCount ? { more: true } : {}) };
   }
   const json = "{\n" + Object.entries(data).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(",\n") + "\n}\n";
   writeFileSync(join(root, "app", "data", `districts-${congress}.json`), json);

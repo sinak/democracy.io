@@ -35,9 +35,18 @@ export interface SponsoredItem {
   type?: string | null;
 }
 
-export const RECENT_BILLS = 5;
+export const RECENT_BILLS = 3;
 const MAX_LAWS = 3;
 const MAX_AREAS = 3;
+
+/** The areas with clearly the most bills. One bill isn't "often", and a tie that doesn't fit is left out rather than cut by name. */
+function topAreas(bills: Bill[]): MemberBills["areas"] {
+  const counts = new Map<string, number>();
+  for (const b of bills) if (b.area) counts.set(b.area, (counts.get(b.area) ?? 0) + 1);
+  const ranked = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const next = ranked[MAX_AREAS]?.count ?? 0;
+  return ranked.slice(0, MAX_AREAS).filter((a) => a.count > Math.max(1, next));
+}
 
 // Bills and joint resolutions can become law. Simple and concurrent resolutions can't:
 // they're mostly tributes and chamber rules, so they'd crowd out the bills.
@@ -83,15 +92,10 @@ export function summarizeBills(items: SponsoredItem[], now: Date): MemberBills {
     // Pages of the list can overlap when a bill is added between requests.
     .filter((b): b is Bill => b !== null && b.introduced >= since && !seen.has(b.url) && Boolean(seen.add(b.url)))
     .sort((a, b) => b.introduced.localeCompare(a.introduced));
-  const counts = new Map<string, number>();
-  for (const b of bills) if (b.area) counts.set(b.area, (counts.get(b.area) ?? 0) + 1);
   const recent = bills.slice(0, RECENT_BILLS);
   return {
     total: bills.length,
-    areas: [...counts]
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-      .slice(0, MAX_AREAS),
+    areas: topAreas(bills),
     recent,
     laws: bills.slice(RECENT_BILLS).filter((b) => b.law).slice(0, MAX_LAWS),
   };

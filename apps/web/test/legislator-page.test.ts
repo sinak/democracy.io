@@ -9,7 +9,7 @@ vi.mock("@dio/core", async (orig) => {
   };
 });
 import type { Legislator } from "@dio/core";
-import { districtTitle, faqFor, honorific, metaDescription, noFormNote, ordinal, roleLine, seatLabel } from "../app/lib/legislator-page";
+import { countyLabel, districtTitle, faqFor, honorific, metaDescription, noFormNote, ordinal, roleLine, seatLabel } from "../app/lib/legislator-page";
 
 const base: Legislator = {
   bioguideId: "X",
@@ -81,5 +81,16 @@ describe("offices without a contact form", () => {
     expect(metaDescription(durbin)).not.toMatch(/Write to/);
     // Its questions are about writing through Democracy.io, which this office can't receive.
     expect(faqFor(durbin)).toEqual([]);
+  });
+});
+
+describe("countyLabel", () => {
+  it("uses the state's own word, and doesn't claim a cut list is all of them", () => {
+    expect(countyLabel("CA", 3, true)).toBe("Counties");
+    expect(countyLabel("WY", 6, false)).toBe("Main counties");
+    expect(countyLabel("IN", 1, true)).toBe("County");
+    expect(countyLabel("LA", 6, false)).toBe("Main parishes");
+    expect(countyLabel("AK", 6, false)).toBe("Main boroughs and census areas");
+    expect(countyLabel("VA", 5, true)).toBe("Counties and cities");
   });
 });

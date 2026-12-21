@@ -70,11 +70,6 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   });
   // After tagging, so this hour's new topics count. Feeds the trend charts.
   await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
-  // Recent bills on the legislator pages: each member about once a day.
-  await refreshBills(env).catch((e) => {
-    captureException(e, { tags: { source: "cron", step: "memberBills" } });
-    return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `memberBills: ${(e as Error).message}`, stack: (e as Error).stack });
-  });
   await runTriage(env);
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
@@ -82,6 +77,12 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);
   if (cron === WEEKLY_DIGEST_CRON) await sendWeeklyDigest(env);
+  // Recent bills on the legislator pages: each member about once a day. Last, because
+  // Congress.gov can take minutes and nothing else should wait for it.
+  await refreshBills(env).catch((e) => {
+    captureException(e, { tags: { source: "cron", step: "memberBills" } });
+    return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `memberBills: ${(e as Error).message}`, stack: (e as Error).stack });
+  });
 }
 
 /** Public letters are reviewed in the background, a batch at a time. */

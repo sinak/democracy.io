@@ -11,6 +11,8 @@ export interface District {
   places: DistrictPlace[];
   /** Counties (or parishes, boroughs) with a real share of the district's people, biggest first. */
   counties: DistrictPlace[];
+  /** False when smaller ones are left out of `counties`. */
+  allCounties: boolean;
   /** Path of the map image. */
   map: string;
 }
@@ -19,6 +21,8 @@ export interface District {
 export interface RawDistrict {
   p: string[];
   c: string[];
+  /** Some counties aren't in `c`. */
+  more?: boolean;
 }
 
 const place = (s: string): DistrictPlace => (s.endsWith("*") ? { name: s.slice(0, -1), part: true } : { name: s, part: false });
@@ -28,7 +32,7 @@ export function mapPath(congress: number, state: string, district: number): stri
 }
 
 export function districtFromRaw(raw: RawDistrict, congress: number, state: string, district: number): District {
-  return { places: raw.p.map(place), counties: raw.c.map(place), map: mapPath(congress, state, district) };
+  return { places: raw.p.map(place), counties: raw.c.map(place), allCounties: !raw.more, map: mapPath(congress, state, district) };
 }
 
 /** "Mission Viejo, Anaheim (part) and Corona" */

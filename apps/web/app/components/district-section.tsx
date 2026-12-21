@@ -1,7 +1,8 @@
 import { listPlaces, type District } from "~/lib/district-map";
+import { countyLabel } from "~/lib/legislator-page";
 
 /** A small map of the member's district and its main cities, so people can tell it's theirs. */
-export function DistrictSection({ title, who, district, onlySeat, countyWord }: { title: string; who: string; district: District; onlySeat: boolean; countyWord: string }) {
+export function DistrictSection({ title, who, district, onlySeat, state }: { title: string; who: string; district: District; onlySeat: boolean; state: string }) {
   const cities = listPlaces(district.places);
   const counties = listPlaces(district.counties);
   return (
@@ -11,7 +12,8 @@ export function DistrictSection({ title, who, district, onlySeat, countyWord }: 
       </h2>
       <img
         src={district.map}
-        alt={`Map of ${title}${cities ? `, with ${cities}` : ""}`}
+        // The cities on it are listed below.
+        alt={`Map of ${title.replace(/'s only House seat$/, "")}`}
         width={480}
         height={320}
         loading="lazy"
@@ -25,7 +27,7 @@ export function DistrictSection({ title, who, district, onlySeat, countyWord }: 
       )}
       {counties && (
         <p className="text-[16px] leading-relaxed text-body">
-          <strong className="font-semibold text-ink">{countyWord}:</strong> {counties}.
+          <strong className="font-semibold text-ink">{countyLabel(state, district.counties.length, district.allCounties)}:</strong> {counties}.
         </p>
       )}
       <p className="text-[14px] leading-relaxed text-muted">

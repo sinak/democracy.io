@@ -42,6 +42,14 @@ export function districtTitle(l: Legislator): string {
   return state(l)?.delegateOnly ? stateName(l) : `${stateName(l)}'s only House seat`;
 }
 
+/** Label of the county list: Louisiana has parishes, Alaska boroughs, and Virginia's cities stand alone. */
+export function countyLabel(state: string, count: number, all: boolean): string {
+  const one = count === 1;
+  const word =
+    state === "LA" ? (one ? "parish" : "parishes") : state === "AK" ? "boroughs and census areas" : state === "VA" && !one ? "counties and cities" : one ? "county" : "counties";
+  return all ? word[0].toUpperCase() + word.slice(1) : `Main ${word}`;
+}
+
 export function displayName(l: Legislator): string {
   return `${l.firstName} ${l.lastName}`;
 }
@@ -61,7 +69,7 @@ export function metaDescription(l: Legislator): string {
   const who = `${honorific(l)} ${displayName(l)}`;
   const note = noFormNote(l);
   if (note) return `${note} Phone numbers and office addresses for ${who} (${seatLabel(l)}).`;
-  return `${l.phone ? `Call ${l.phone} or write` : "Write"} to ${who} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan. Local offices and phone numbers included.`;
+  return `${l.phone ? `Call ${l.phone} or write` : "Write"} to ${who} (${seatLabel(l)}) in two minutes. Democracy.io fills in the official contact form for you. Free and nonpartisan. Office addresses and phone numbers included.`;
 }
 
 export function roleLine(l: Legislator): string {

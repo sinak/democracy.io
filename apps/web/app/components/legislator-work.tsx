@@ -6,7 +6,7 @@ const date = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-US
 
 function TopicLink({ name, slug }: { name: string; slug: string | undefined }) {
   return slug ? (
-    <Link to={`/topics/${slug}`} className="font-medium underline">
+    <Link to={`/topics/${slug}`} className="pt-1 pb-3 font-medium underline">
       {name}
     </Link>
   ) : (
@@ -14,7 +14,7 @@ function TopicLink({ name, slug }: { name: string; slug: string | undefined }) {
   );
 }
 
-/** "Health (12), Education (7) and Energy (4)", each linked to its topic page. */
+/** "Health, Education and Energy", each linked to its topic page. */
 function Areas({ areas, slugs }: { areas: MemberBills["areas"]; slugs: Record<string, string> }) {
   return areas.map((a, i) => (
     <span key={a.name}>
@@ -70,7 +70,7 @@ export function LegislatorWork({
       {committees.length > 0 && (
         <div>
           <h3 className="text-[17px] font-semibold text-ink">Committees</h3>
-          <ul className="mt-1 divide-y divide-line border-b border-line">
+          <ul className="mt-1 divide-y divide-line">
             {committees.map((c) => (
               <li key={c.name} className="py-3.5">
                 <p className="text-[16px] leading-snug font-medium text-ink">
@@ -99,14 +99,14 @@ export function LegislatorWork({
           <h3 className="text-[17px] font-semibold text-ink">Recent bills</h3>
           <p className="mt-1 text-[15.5px] leading-relaxed text-body">
             {who} has introduced {bills!.total === 1 ? "1 bill" : `${bills!.total.toLocaleString("en-US")} bills`} in the last two years
-            {bills!.areas.length > 1 && bills!.total > RECENT_ENOUGH ? (
+            {bills!.areas.length > 0 && bills!.total > RECENT_ENOUGH ? (
               <>
                 , most often on <Areas areas={bills!.areas} slugs={topics} />
               </>
             ) : null}
             .
           </p>
-          <ul className="mt-1 divide-y divide-line border-b border-line">
+          <ul className="mt-1 divide-y divide-line">
             {bills!.recent.map((b) => (
               <BillItem key={b.url} b={b} slugs={topics} />
             ))}
@@ -114,7 +114,7 @@ export function LegislatorWork({
           {bills!.laws.length > 0 && (
             <>
               <h4 className="mt-5 text-[15.5px] font-semibold text-ink">Also became law in the last two years</h4>
-              <ul className="divide-y divide-line border-b border-line">
+              <ul className="divide-y divide-line">
                 {bills!.laws.map((b) => (
                   <BillItem key={b.url} b={b} slugs={topics} />
                 ))}

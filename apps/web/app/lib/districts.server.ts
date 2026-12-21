@@ -7,16 +7,10 @@
 // check of 208 addresses across every multi-seat state it was wrong for 6. So Smarty
 // only checks and tidies the address, and the district comes from the Census
 // geocoder, which has a layer for each Congress's maps. We ask for the layer of the
-// Congress sitting now, so the switch to new maps happens on January 3 of each odd
-// year, the same day the legislator data (congress-legislators term dates) switches
-// to the new members.
+// Congress our member list is for (LegislatorIndex.congress), so new maps take over
+// together with the new members, not before.
 
-/** The Congress sitting at `now`. Each starts on January 3 of an odd year (the 119th in 2025). */
-export function congressAt(now: Date): number {
-  const y = now.getUTCFullYear();
-  const startYear = y % 2 === 1 ? (now.getUTCMonth() > 0 || now.getUTCDate() >= 3 ? y : y - 2) : y - 1;
-  return (startYear - 1789) / 2 + 1;
-}
+import { congressAt } from "@dio/core";
 
 /**
  * The geocoder vintage that has each Congress's districts. The default "Current"
@@ -45,6 +39,12 @@ const STATE_FIPS: Record<string, string> = {
   WY: "56", AS: "60", GU: "66", MP: "69", PR: "72", VI: "78",
 };
 
+export interface DistrictPoint {
+  lat: number;
+  lon: number;
+  precision?: string;
+}
+
 export interface DistrictQuery {
   /** Street line without the unit ("6676 Lake Michigan Dr"). */
   street?: string;
@@ -55,12 +55,13 @@ export interface DistrictQuery {
    * Smarty's point for the address, for when the geocoder can't match the street.
    * Usually the middle of the ZIP+4, not the building, so it comes second.
    */
-  point?: { lat: number; lon: number; precision?: string };
+  point?: DistrictPoint;
 }
 
 export interface CensusConfig {
   baseUrl?: string;
-  now?: Date;
+  /** Whose map to use. Default: the Congress sitting today. */
+  congress?: number;
 }
 
 type Geographies = Record<string, Array<Record<string, unknown>> | undefined>;
@@ -89,7 +90,10 @@ async function ask(url: URL, fetchImpl: typeof fetch): Promise<Record<string, un
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   // Status only: the URL carries the person's address.
   if (!res.ok) throw new Error(`Census geocoder answered HTTP ${res.status}`);
-  const body = (await res.json()) as { result?: Record<string, unknown> };
+  // Fixed text: a parse error quotes the start of the answer, which can hold the address.
+  const body = (await res.json().catch(() => {
+    throw new Error("Census geocoder's answer wasn't JSON");
+  })) as { result?: Record<string, unknown> };
   return body.result ?? null;
 }
 
@@ -98,7 +102,7 @@ async function ask(url: URL, fetchImpl: typeof fetch): Promise<Record<string, un
  * point. Null when the geocoder can't place it; throws when it can't be reached.
  */
 export async function censusDistrict(q: DistrictQuery, cfg: CensusConfig = {}, fetchImpl: typeof fetch = fetch): Promise<string | null> {
-  const congress = congressAt(cfg.now ?? new Date());
+  const congress = cfg.congress ?? congressAt(new Date());
   const layer = CENSUS_LAYERS[congress];
   if (!layer) throw new Error(`No Census district layer configured for the ${congress}th Congress`);
   const base = (cfg.baseUrl ?? DEFAULT_BASE).replace(/\/$/, "");

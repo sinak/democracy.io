@@ -11,7 +11,7 @@ import { env, siteUrl } from "./config.server";
 import { emailKey, createPendingSend, PENDING_TTL_HOURS } from "./pending-sends.server";
 import { officeFor, templateHash, campaignAllows, loadCampaign } from "./deliver.server";
 import { placeLine } from "./letter";
-import { districtLabel, formsFor, legislatorsFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
+import { currentAddress, districtLabel, formsFor, legislatorsFor, lookupAddress, readMcpAddress, recipientName, signMcpAddress } from "./flow.server";
 import { getLegislatorData } from "./legislators.server";
 import { officeErrors } from "./potc.server";
 import { hit } from "./rate-limit.server";
@@ -126,7 +126,7 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       const matches = await Promise.all(
         found.slice(0, 5).map(async (a) => ({
           address: a.address,
-          district: `${a.state}-${a.district}`,
+          district: a.houseUnknown ? "unknown: we couldn't check which House district this address is in, so the House member isn't listed. Trying again later may find them" : `${a.state}-${a.district}`,
           address_token: await signMcpAddress(a),
           legislators: (await legislatorsFor(a)).map(describeLegislator),
         })),
@@ -233,10 +233,15 @@ export function buildMcpServer(ctx: McpContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const address = await readMcpAddress(input.address_token);
-      if (!address) return fail("The address_token is invalid or expired. Call find_legislators again.");
+      const signed = await readMcpAddress(input.address_token);
+      if (!signed) return fail("The address_token is invalid or expired. Call find_legislators again.");
+      const address = await currentAddress(signed);
 
       let legislators = await legislatorsFor(address);
+      // Never leave the House member out quietly: go ahead only if just the senators were asked for.
+      if (address.houseUnknown && !(input.recipients?.length && input.recipients.every((r) => legislators.some((l) => l.bioguideId === r.toUpperCase())))) {
+        return fail("Couldn't check which House district this address is in. List only the senators in recipients, or try again later.");
+      }
       const joined = input.campaign_slug ? await loadCampaign(input.campaign_slug) : null;
       if (input.campaign_slug && !joined) return fail("No open campaign with that slug.");
       if (joined) legislators = legislators.filter((l) => campaignAllows(joined, l));

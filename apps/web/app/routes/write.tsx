@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { data, Form, Link, redirect, useFetcher, useNavigation, type ShouldRevalidateFunctionArgs } from "react-router";
+import { data, Form, Link, redirect, useFetcher, useNavigation, useRevalidator, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/write";
 import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { WritingHelp, type MessageNote } from "~/components/writing-help";
@@ -11,6 +11,7 @@ import {
   clientIp,
   districtLabel,
   formsFor,
+  currentAddress,
   legislatorsFor,
   readAddress,
   greetingFor,
@@ -21,7 +22,7 @@ import { formatPhone, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
 import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT, ORGANIZER_UPDATES } from "~/lib/constants";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
-import { getLegislatorData } from "~/lib/legislators.server";
+import { getLegislatorData, membersChanging } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
@@ -51,12 +52,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   const embed = readEmbed(url.searchParams);
   const start = { c: url.searchParams.get("c"), to: url.searchParams.get("to"), topic: url.searchParams.get("topic") };
 
-  const address = await readAddress(token);
-  if (!address) {
+  const signed = await readAddress(token);
+  if (!signed) {
     if (embed) throw redirect(embedStartHref(embed, start));
     throw redirect(await siteStartHref(start));
   }
 
+  const address = await currentAddress(signed);
   const joined = await loadCampaign(url.searchParams.get("c"));
   // The campaign closed (its end time passed, or the organizer ended it) after they started: its page or embed says so.
   if (start.c && !joined) {
@@ -144,6 +146,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       };
     }),
     relayDown,
+    membersChanging: await membersChanging(),
+    houseUnknown: Boolean(address.houseUnknown),
     // Only offices the person can pick decide which titles and details are needed.
     prefixes: prefixOptions(forms.filter((f) => f.supported)),
     phoneRequired: phoneRequired(forms.filter((f) => f.supported)),
@@ -196,7 +200,7 @@ export async function action({ request }: Route.ActionArgs) {
   const verified = await readAddress(s("a"));
   if (!verified) return data({ errors: ["Your session expired. Please enter your address again."] }, { status: 400 });
   const unit = s("unit").trim();
-  const address = withUnit(verified, unit);
+  const address = withUnit(await currentAddress(verified), unit);
 
   const joined = await loadCampaign(s("c") || null);
   const legislators = await legislatorsFor(address);
@@ -204,7 +208,10 @@ export async function action({ request }: Route.ActionArgs) {
   const picked = legislators.filter((l) => chosen.has(l.bioguideId) && campaignAllows(joined, l));
   // Someone they ticked can't get it any more (the address's legislators changed): never send to fewer people quietly.
   if (picked.length !== chosen.size) {
-    return data({ errors: ["The offices for this address changed since the page loaded. Check the recipients and send again."], unit: unit.slice(0, 40) }, { status: 409 });
+    const changed = address.houseUnknown
+      ? "We couldn't check which House district this address is in, so nothing was sent. Check the recipients below and send again."
+      : "The offices for this address changed since the page loaded. Check the recipients and send again.";
+    return data({ errors: [changed], unit: unit.slice(0, 40) }, { status: 409 });
   }
 
   // A campaign letter is the campaign's text plus, optionally, the person's own story.
@@ -348,6 +355,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actionData]);
   const nav = useNavigation();
+  const recheck = useRevalidator();
   const sending = nav.state === "submitting";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   // The campaign closed while they wrote: what's on screen becomes their own message.
@@ -618,7 +626,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {d.toMissing} doesn't represent this address. Offices answer mail from their own constituents, so we've picked the legislators who do.
                 </p>
               )}
-              {d.offices.length === 0 && (
+              {d.offices.length === 0 && !(d.houseUnknown && d.restrictedTo !== "senate") && (
                 <p role="alert" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
                   {d.restrictedTo === "senate"
                     ? "This campaign only goes to senators, and this address has no senators in Congress."
@@ -658,6 +666,26 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                   {d.offices.length === 1
                     ? "This office can't take messages through Democracy.io right now. You can still reach it using the links below."
                     : `None of these ${d.offices.length} offices can take messages through Democracy.io right now. You can still reach them using the links below.`}
+                </p>
+              )}
+              {d.houseUnknown && d.restrictedTo !== "senate" && (
+                <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  We couldn't check which House district this address is in, so your representative isn't listed.{" "}
+                  {/* Not a page reload: that would lose what they've written. */}
+                  <button type="button" onClick={() => void recheck.revalidate()} disabled={recheck.state !== "idle"} className="cursor-pointer underline">
+                    {recheck.state === "idle" ? "Check again" : "Checking…"}
+                  </button>
+                  , or{" "}
+                  <a href="https://www.house.gov/representatives/find-your-representative" target="_blank" rel="noreferrer" className="underline">
+                    find your representative on house.gov
+                  </a>
+                  .
+                </p>
+              )}
+              {d.membersChanging && d.offices.length > 0 && (
+                <p role="note" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
+                  A new Congress starts on January 3. We're still listing the last one's members, and we'll switch as soon as the new list is
+                  published, usually within a day or two. If one of yours is leaving office, you may want to wait until then.
                 </p>
               )}
               {d.relayDown && d.offices.some((o) => o.supported) && (

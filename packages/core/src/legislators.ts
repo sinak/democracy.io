@@ -69,6 +69,34 @@ export function slugify(name: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/** The Congress sitting at `now`. Each starts on January 3 of an odd year (the 119th in 2025). */
+export function congressAt(now: Date): number {
+  const y = now.getUTCFullYear();
+  const startYear = y % 2 === 1 ? (now >= congressStart(y) ? y : y - 2) : y - 1;
+  return (startYear - 1789) / 2 + 1;
+}
+
+/** Terms in the dataset end and start on this date, which reads as midnight UTC. */
+function congressStart(year: number): Date {
+  return new Date(Date.UTC(year, 0, 3));
+}
+
+/**
+ * The moment to read the member list as of. Usually now. But every House term (and a
+ * third of the Senate's) ends on January 3 of an odd year, and the dataset gets the
+ * new members in one update some time after: 20 hours later in 2023, 27 in 2025.
+ * Until then nobody in it is a current House member, so read it as of the last
+ * moment of the old Congress, which keeps those members in place. Once the new
+ * terms are in, more people hold a House seat now than did then: the update also
+ * takes out the members who left.
+ */
+export function membersAsOf(raw: RawLegislator[], now: Date): Date {
+  const start = congressStart(1789 + (congressAt(now) - 1) * 2);
+  const before = new Date(start.getTime() - 1);
+  const seated = (at: Date) => raw.filter((r) => currentTerm(r.terms, at)?.type === 'rep').length;
+  return seated(now) >= seated(before) ? now : before;
+}
+
 /** The term in force at `now`, or null if the person holds no current term. */
 export function currentTerm(terms: RawTerm[], now: Date): RawTerm | null {
   const t = now.getTime();
@@ -147,7 +175,11 @@ export class LegislatorIndex {
   /** Every current member, with collision-free slugs. */
   readonly all: Legislator[];
 
-  constructor(members: Legislator[]) {
+  /**
+   * `congress` is the Congress these members sit in. District numbers only mean
+   * something on that Congress's map, so look addresses up on the same one.
+   */
+  constructor(members: Legislator[], readonly congress: number = congressAt(new Date())) {
     this.all = [];
     for (const m of members) {
       // Two members can share a name; the second gets the state appended.
@@ -167,7 +199,8 @@ export class LegislatorIndex {
   }
 
   static fromRaw(raw: RawLegislator[], now: Date = new Date()): LegislatorIndex {
-    return new LegislatorIndex(raw.map((r) => mapLegislator(r, now)).filter((l): l is Legislator => l !== null));
+    const asOf = membersAsOf(raw, now);
+    return new LegislatorIndex(raw.map((r) => mapLegislator(r, asOf)).filter((l): l is Legislator => l !== null), congressAt(asOf));
   }
 
   /** The two senators plus the House member for a district (0 = at-large). */

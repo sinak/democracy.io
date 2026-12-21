@@ -11,7 +11,7 @@ import { readEmbed } from "~/lib/embed";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
-import { clientIp, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
+import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
 import { hit } from "~/lib/rate-limit.server";
@@ -41,17 +41,19 @@ async function reviewedRecipients(p: { address: Parameters<typeof legislatorsFor
     .map((id) => {
       const l = index.byBioguideId(id);
       const reason = noFormOffice(id);
-      const name = l ? recipientName(l) : id;
+      const name = l ? recipientName(l) : "A member we no longer list";
       const call = l?.phone ? `call ${l.phone}` : "call the office";
       if (reason) return reason.reason === "unavailable" && reason.form_url ? `${name}: ${noFormLabel(reason.reason).toLowerCase()}. Use ${reason.form_url} or ${call}` : `${name}: ${noFormLabel(reason.reason).toLowerCase()}. You can ${call} instead`;
       if (listed.some((x) => x.bioguideId === id)) return `${name}: can't take messages through Democracy.io right now. You can ${call} instead`;
+      if (!l) return `${name}: they may have left Congress`;
+      if (p.address.houseUnknown && l.chamber === "house") return `${name}: we couldn't check which House district this address is in. You can reload this page to check again`;
       return `${name}: no longer one of this address's legislators${joined ? " for this campaign" : ""}`;
     });
   const kept = (id: string) => recipients.some((l) => l.bioguideId === id);
   return {
     recipients,
     forms: forms.filter((f) => kept(f.bioguideId)),
-    dropped,
+    dropped: [...new Set(dropped)],
     // Only the offices it goes to, so a dropped office's form (county options) can't shape the send.
     lookup: { ...lookup, forms: forms.filter((f) => kept(f.bioguideId)), failed: lookup.failed.filter(kept), cached: lookup.cached.filter(kept) },
   };
@@ -66,7 +68,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const token = new URL(request.url).searchParams.get("t");
   const state = await readPendingSend(env.DB, token);
   if (state.status !== "ready") return { state: state.status, token: null, review: null };
-  const p = state.payload;
+  const p = { ...state.payload, address: await currentAddress(state.payload.address) };
   const campaign = p.campaignSlug ? await loadCampaign(p.campaignSlug) : null;
   // The campaign closed (or was taken down) since the assistant prepared it: say so before they press Send.
   // The token stays so they can delete the prepared message (and their details) at once.
@@ -106,7 +108,7 @@ export async function action({ request }: Route.ActionArgs) {
   const prefix = String(form.get("prefix") ?? "").trim();
   const peek = await readPendingSend(env.DB, token);
   if (peek.status !== "ready") return data({ errors: ["This link was already used or has expired."] }, { status: 410 });
-  const pending = peek.payload;
+  const pending = { ...peek.payload, address: await currentAddress(peek.payload.address) };
   const joined = pending.campaignSlug ? await loadCampaign(pending.campaignSlug) : null;
   if (pending.campaignSlug && !joined) {
     return data({ errors: ["This campaign closed or was taken down after your assistant prepared the message, so it can't be sent."] }, { status: 410 });

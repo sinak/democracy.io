@@ -9,7 +9,7 @@ vi.mock("@dio/core", async (orig) => {
   };
 });
 import type { Legislator } from "@dio/core";
-import { faqFor, honorific, metaDescription, noFormNote, ordinal, roleLine, seatLabel } from "../app/lib/legislator-page";
+import { districtTitle, faqFor, honorific, metaDescription, noFormNote, ordinal, roleLine, seatLabel } from "../app/lib/legislator-page";
 
 const base: Legislator = {
   bioguideId: "X",
@@ -41,11 +41,20 @@ describe("legislator page copy", () => {
     ]);
   });
 
-  it("only mentions a phone number when one is known", () => {
-    expect(faqFor(base).some((f) => f.q.includes("phone"))).toBe(false);
-    const withPhone = faqFor({ ...base, phone: "202-225-4111", website: "https://youngkim.house.gov/" });
-    expect(withPhone.find((f) => f.q.includes("phone"))?.a).toContain("202-225-4111");
-    expect(withPhone[0].a).toContain("youngkim.house.gov");
+  it("puts the phone number in the search description when one is known", () => {
+    expect(metaDescription(base)).toMatch(/^Write to Representative Young Kim/);
+    expect(metaDescription({ ...base, phone: "202-225-4111" })).toMatch(/^Call 202-225-4111 or write to Representative Young Kim/);
+  });
+
+  it("asks about living in the seat, not 'at large'", () => {
+    expect(faqFor(base)[0].q).toBe("Do I have to live in California's 40th district?");
+    expect(faqFor({ ...base, state: "WY", district: 0 })[0].q).toBe("Do I have to live in Wyoming?");
+  });
+
+  it("names the district section", () => {
+    expect(districtTitle(base)).toBe("California's 40th district");
+    expect(districtTitle({ ...base, state: "WY", district: 0 })).toBe("Wyoming's only House seat");
+    expect(districtTitle({ ...base, state: "PR", district: 0 })).toBe("Puerto Rico");
   });
 });
 
@@ -69,10 +78,8 @@ describe("offices without a contact form", () => {
   it("explains why and points to the phone instead of the form", () => {
     expect(noFormNote(durbin)).toBe("Sen. Durbin is retiring when the term ends on January 3, 2027, and the office has taken down its web contact form.");
     expect(noFormNote(base)).toBeNull();
-    const email = faqFor(durbin)[0].a;
-    expect(email).toContain("202-224-2152");
-    expect(email).not.toContain("fills in");
     expect(metaDescription(durbin)).not.toMatch(/Write to/);
-    expect(faqFor(durbin).map((f) => f.q).join(" ")).not.toMatch(/Do I have to live|read my message/);
+    // Its questions are about writing through Democracy.io, which this office can't receive.
+    expect(faqFor(durbin)).toEqual([]);
   });
 });

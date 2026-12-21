@@ -5,7 +5,9 @@
 # Usage: prepare.sh OUT_DIR CONGRESS=PATH_OR_URL [CONGRESS=PATH_OR_URL ...]
 #   e.g. prepare.sh /tmp/district-data 119=https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_cd119_500k.zip
 # Each file is a shapefile (.zip) or GeoJSON with a GEOID field: state FIPS + district,
-# "00" at large, "98" delegates. Needs curl, npx and about 1 GB of free disk.
+# "00" at large, "98" delegates. A URL ending in "/" is a folder of per-state zips, which are merged:
+#   120=https://www2.census.gov/geo/tiger/TIGER2026/CD/
+# Needs curl, npx and about 1 GB of free disk.
 set -euo pipefail
 out=$1; shift
 mkdir -p "$out/raw"
@@ -21,15 +23,22 @@ get $tiger/GENZ2020/shp/cb_2020_us_county_500k.zip county.zip
 get https://www2.census.gov/geo/docs/reference/cenpop2020/blkgrp/CenPop2020_Mean_BG.txt bg.txt
 
 ms -i "$out/raw/state.zip" -filter-fields GEOID,STUSPS -o "$out/states.topo.json" format=topojson quantization=1000000 force
+ms -i "$out/raw/state.zip" -proj wgs84 -o "$out/raw/state.geojson" format=geojson force # -clip can't read a .zip
 
 joins=()
 for arg in "$@"; do
   congress=${arg%%=*}; src=${arg#*=}
   case $src in
+    http*/)
+      mkdir -p "$out/raw/cd$congress"
+      files=$(curl -fsSL --retry 3 "$src" | grep -oE "tl_[0-9]{4}_[0-9]{2}_cd$congress\.zip" | sort -u)
+      for f in $files; do get "$src$f" "cd$congress/$f"; done
+      ms -i "$out/raw/cd$congress/"tl_*.zip combine-files -merge-layers -o "$out/raw/cd$congress.zip" format=shapefile force
+      src=$out/raw/cd$congress.zip ;;
     http*) get "$src" "cd$congress.zip"; src=$out/raw/cd$congress.zip ;;
   esac
   # Clipped to the shoreline, so a coastal district looks like its land. The "ZZ" shapes are water.
-  ms -i "$src" -filter '/^\d{4}$/.test(GEOID)' -proj wgs84 -clip "$out/raw/state.zip" -filter-fields GEOID \
+  ms -i "$src" -filter '/^\d{4}$/.test(GEOID)' -proj wgs84 -clip "$out/raw/state.geojson" -filter-fields GEOID \
     -o "$out/cd$congress.topo.json" format=topojson quantization=1000000 force
   ms -i "$out/cd$congress.topo.json" -rename-fields CD$congress=GEOID -o "$out/raw/cd$congress.geojson" format=geojson force
   joins+=(-join "$out/raw/cd$congress.geojson" fields=CD$congress)

@@ -11,6 +11,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `RELAY_SECRET` | Shared HMAC secret with `apps/relay`. At least 32 characters. Must match the relay's `RELAY_SECRET`. |
 | `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN` | Smarty US Street API credentials, for address verification and the congressional district. |
 | `HERE_API_KEY` | Optional. HERE API key for street address suggestions as people type (Geocoding and Search v7 Autocomplete, called from `/api/address-suggest` so the key stays server-side). Base plan: 30,000 lookups a month free, then $0.83 per 1,000; `ADDRESS_SUGGEST_MONTHLY_LIMIT` caps the bill. Without it the street field is a plain text box. Not Mapbox Geocoding: its terms only allow results shown on a Mapbox map. |
+| `CONGRESS_API_KEY` | Optional. Free [Congress.gov API key](https://api.congress.gov/sign-up/) for "Recent bills" on the legislator pages. The hourly cron refreshes 60 members at a time into `member_bills`, each about once a day; pages only read that table. Without it no bills are shown. |
 | `OPENROUTER_API_KEY` | OpenRouter key for topic suggestions, the "Find your words" editor, issue tagging and moderation. Without it these fall back (keywords) or switch off. |
 | `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. At least 32 random characters. Rotating it signs everyone out and voids in-flight tokens. |
 | `IP_SALT` | Salt for hashing IP addresses before they're used for rate limits. IPs are never stored raw. |
@@ -38,7 +39,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `SENTRY_DEV` | unset | `npm run dev` never reports to Sentry unless this is `1` (then as `development`). |
 | `EMAIL_MODE` | unset | `log` prints emails to the console instead of sending (local dev). |
 | `CENSUS_GEOCODER_URL` | `https://geocoding.geo.census.gov` | Where congressional districts come from (no key needed). Smarty's district follows the old maps, so it's used only when the geocoder fails (and in the first 90 days of a new Congress, not even then: the page lists just the senators and offers to check again). `off` skips the geocoder and keeps Smarty's. Each Congress's vintage and layer are in `app/lib/districts.server.ts`: add the next one before January 3 of each odd year. New maps take over together with the new members, once congress-legislators lists them (about a day after January 3); until then the site keeps the old Congress's members and maps. |
-| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE`, `CENSUS_GEOCODER_URL` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
+| `OPENROUTER_BASE_URL`, `SMARTY_BASE_URL`, `HERE_BASE_URL`, `LEGISLATOR_DATA_BASE`, `CENSUS_GEOCODER_URL`, `CONGRESS_API_BASE` | unset | Point at `dev-fixtures/mock-services.mjs` locally. |
 
 ## Bindings
 
@@ -46,7 +47,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 - `DELIVERY_QUEUE`: Cloudflare Queue `democracy-io-delivery` with a dead-letter queue. Holds deliveries while the relay is down.
 - `EMAIL`: Cloudflare Email Sending, for sign-in links, message copies, MCP confirmations and the digest.
 - `AI`: Workers AI. Voice notes on the write page send each spoken phrase (a 16 kHz WAV, under 30 seconds) to `/api/transcribe`, which checks the write page's address token, rate-limits per IP (30 a minute, 300 an hour), accepts only that exact WAV format, and runs `@cf/openai/whisper-large-v3-turbo` with voice-activity filtering. Nothing is stored. The binding is remote-only, so local dev and tests leave remote bindings off (`REMOTE_BINDINGS=1 npm run dev` to try the real one after `wrangler login`).
-- Crons: hourly (cleanup, moderating public letters, tagging messages with specific issues) and Mondays 14:00 UTC (weekly digest; production only).
+- Crons: hourly (cleanup, recent bills for the legislator pages, moderating public letters, tagging messages with specific issues) and Mondays 14:00 UTC (weekly digest; production only).
 
 ## Public endpoints worth knowing
 

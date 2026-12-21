@@ -6,6 +6,11 @@ import type { Route } from "./+types/legislator";
 import { Breadcrumbs, JsonLd, SITE_URL, SiteFooter, SiteHeader, buttonOutline, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { ChamberBackdrop } from "~/components/chamber-backdrop";
 import { AddressRow, StreetAddressField, ZipField } from "~/components/street-address-field";
+import { DistrictSection } from "~/components/district-section";
+import { LegislatorWork } from "~/components/legislator-work";
+import { areaSlugs, billsFor } from "~/lib/bills.server";
+import { committeesFor } from "~/lib/committees.server";
+import { districtFor } from "~/lib/district-map.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { activeCampaignsInState, topTopicsFor } from "~/lib/seo-queries.server";
 import { legislatorDays } from "~/lib/send-counts.server";
@@ -13,6 +18,7 @@ import { buildTrends, type Trends } from "~/lib/trend";
 import { TrendChart } from "~/components/trend-chart";
 import {
   displayName,
+  districtTitle,
   faqFor,
   legislatorCardText,
   honorific,
@@ -39,12 +45,15 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (requested !== canonicalPath) throw redirect(canonicalPath, 301);
 
   const noTrend: Trends = { year: null, all: null };
-  const [topics, campaigns, trends] = await Promise.all([
+  const [topics, campaigns, trends, committees, bills, areas] = await Promise.all([
     topTopicsFor(env.DB, legislator.bioguideId).catch(() => []),
     activeCampaignsInState(env.DB, legislator.state).catch(() => []),
     legislatorDays(env.DB, legislator.bioguideId)
       .then((rows) => buildTrends(rows))
       .catch(() => noTrend),
+    committeesFor(legislator.bioguideId).catch(() => []),
+    billsFor(env.DB, legislator.bioguideId).catch(() => null),
+    areaSlugs(env.DB).catch(() => ({})),
   ]);
   const st = stateByCode(legislator.state);
   return data(
@@ -54,6 +63,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       topics,
       campaigns,
       trends,
+      committees,
+      bills,
+      areas,
+      // On the map of the Congress these members sit in, so it changes when they do.
+      district: districtFor(index.congress, legislator.state, legislator.district),
       state: st ? { name: st.name, slug: st.slug } : null,
     },
     { headers: { "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400" } },
@@ -89,7 +103,7 @@ export function meta({ loaderData: data, matches }: Route.MetaArgs) {
 }
 
 export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
-  const { legislator: l, offices, topics, campaigns, trends, state } = loaderData;
+  const { legislator: l, offices, topics, campaigns, trends, committees, bills, areas, district, state } = loaderData;
   const name = displayName(l);
   const faq = faqFor(l);
   const pronoun = `${shortTitle(l)}'s`;
@@ -97,17 +111,13 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
   // The office took down its contact form (or we can't use the new one): say so, and point to the phone.
   const noForm = noFormNote(l);
   const listed = noFormOffice(l.bioguideId);
+  const localOffices = offices.some((o) => o.city !== "Washington, DC" && o.phone);
   const tel = l.phone ? `tel:${l.phone.replace(/[^0-9+]/g, "")}` : null;
 
   return (
     <div className="min-h-screen font-sans text-ink">
       <JsonLd
         data={[
-          {
-            "@context": "https://schema.org",
-            "@type": "FAQPage",
-            mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
-          },
           {
             "@context": "https://schema.org",
             "@type": "BreadcrumbList",
@@ -164,6 +174,47 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               <p className="mt-1.5 text-[15px] leading-snug text-body sm:text-[17px]">{roleLine(l)}</p>
             </div>
           </div>
+          <dl className="mt-4 grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 text-[15.5px] sm:mt-5 sm:text-[16.5px]">
+            {l.phone && (
+              <>
+                <dt className="font-semibold text-ink">Phone</dt>
+                <dd className="text-body">
+                  <a href={tel!} className="inline-flex min-h-[32px] items-center font-semibold whitespace-nowrap underline tabular-nums">
+                    {l.phone}
+                  </a>{" "}
+                  in Washington
+                  {localOffices && (
+                    <>
+                      {" · "}
+                      <a href="#offices-h" className="whitespace-nowrap underline">
+                        Local offices
+                      </a>
+                    </>
+                  )}
+                </dd>
+              </>
+            )}
+            <dt className="font-semibold text-ink">Email</dt>
+            <dd className="text-body">
+              {!noForm ? (
+                <>
+                  No public address.{" "}
+                  <a href="#write-h" className="underline">
+                    Write through the official form
+                  </a>
+                </>
+              ) : listed?.reason === "unavailable" && listed.form_url ? (
+                <>
+                  No public address.{" "}
+                  <a href={listed.form_url} rel="noopener" className="underline">
+                    Use the office's own form
+                  </a>
+                </>
+              ) : (
+                "No public address, and no web contact form right now"
+              )}
+            </dd>
+          </dl>
         </div>
       </section>
 
@@ -198,13 +249,13 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               ) : (
                 " one of the offices below"
               )}
-              {offices.some((o) => o.city !== "Washington, DC" && o.phone) ? " or a local office listed below" : ""}.
+              {localOffices ? " or a local office listed below" : ""}.
             </p>
           ) : (
             <>
               <p className="text-[17px] leading-relaxed text-body sm:text-[18px]">
-                The fastest way to email {shortTitle(l)} is through the official contact form. Democracy.io fills it in for you and
-                delivers your message to the office's inbox
+                Members of Congress don't publish an email address, so the way to email {shortTitle(l)} is the official contact form.
+                Democracy.io fills it in for you and delivers your message to the office
                 {l.chamber === "senate"
                   ? `, along with your House representative and ${stateName(l)}'s other senator if you like.`
                   : ", along with your two senators if you like."}
@@ -214,6 +265,8 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
               </a>
             </>
           )}
+
+          <LegislatorWork who={shortTitle(l)} committees={committees} bills={bills} topics={areas} />
 
           {topics.length > 0 && (
             <section className="flex flex-col gap-3.5 border-t border-line pt-7" aria-labelledby="topics-h">
@@ -249,9 +302,11 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </div>
           )}
 
+          {district && <DistrictSection title={districtTitle(l)} who={shortTitle(l)} district={district} onlySeat={!l.district} countyWord={l.state === "LA" ? "Parishes" : "Counties"} />}
+
           {offices.length > 0 && (
             <section className="flex flex-col gap-3.5 border-t border-line pt-7" aria-labelledby="offices-h">
-              <h2 id="offices-h" className="font-display text-[25px] leading-snug font-semibold text-ink sm:text-[27px]">
+              <h2 id="offices-h" className="scroll-mt-6 font-display text-[25px] leading-snug font-semibold text-ink sm:text-[27px]">
                 Offices and phone numbers
               </h2>
               <ul className="grid grid-cols-[repeat(auto-fit,minmax(230px,1fr))] gap-3.5">
@@ -281,29 +336,31 @@ export default function LegislatorPage({ loaderData }: Route.ComponentProps) {
             </section>
           )}
 
-          <section className="flex flex-col border-t border-line pt-7" aria-labelledby="faq-h">
-            <h2 id="faq-h" className="mb-3 font-display text-[25px] leading-snug font-semibold text-ink sm:text-[27px]">
-              Questions
-            </h2>
-            <div className="divide-y divide-line border-y border-line">
-              {faq.map((f) => (
-                <details key={f.q} className="capitol-faq group py-1">
-                  <summary className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 py-2.5 text-[16.5px] font-semibold text-ink">
-                    <span>{f.q}</span>
-                    <span
-                      aria-hidden="true"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-sand text-ink transition-transform group-open:rotate-45"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                        <path d="M7 2.5v9M2.5 7h9" />
-                      </svg>
-                    </span>
-                  </summary>
-                  <p className="pb-4 text-[16px] leading-relaxed text-body">{f.a}</p>
-                </details>
-              ))}
-            </div>
-          </section>
+          {faq.length > 0 && (
+            <section className="flex flex-col border-t border-line pt-7" aria-labelledby="faq-h">
+              <h2 id="faq-h" className="mb-3 font-display text-[25px] leading-snug font-semibold text-ink sm:text-[27px]">
+                Questions
+              </h2>
+              <div className="divide-y divide-line border-y border-line">
+                {faq.map((f) => (
+                  <details key={f.q} className="capitol-faq group py-1">
+                    <summary className="flex min-h-[52px] cursor-pointer items-center justify-between gap-4 py-2.5 text-[16.5px] font-semibold text-ink">
+                      <span>{f.q}</span>
+                      <span
+                        aria-hidden="true"
+                        className="flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-sand text-ink transition-transform group-open:rotate-45"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                          <path d="M7 2.5v9M2.5 7h9" />
+                        </svg>
+                      </span>
+                    </summary>
+                    <p className="pb-4 text-[16px] leading-relaxed text-body">{f.a}</p>
+                  </details>
+                ))}
+              </div>
+            </section>
+          )}
           {campaigns.length > 0 && (
             <section className="flex flex-col gap-2 border-t border-line pt-7" aria-labelledby="campaigns-h">
               <h2 id="campaigns-h" className="mb-1 font-display text-[25px] leading-snug font-semibold text-ink sm:text-[27px]">

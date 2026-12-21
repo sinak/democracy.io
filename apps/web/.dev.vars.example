@@ -6,6 +6,9 @@ SMARTY_AUTH_ID=dev
 SMARTY_AUTH_TOKEN=dev
 # Congressional districts (the real geocoder needs no key; the mock keeps tests offline).
 CENSUS_GEOCODER_URL=http://localhost:8799
+# Recent bills on the legislator pages. Unset: no bills shown.
+CONGRESS_API_BASE=http://localhost:8799/v3
+CONGRESS_API_KEY=dev
 # Street address suggestions as you type. Unset: the field is a plain text box.
 HERE_BASE_URL=http://localhost:8799
 HERE_API_KEY=dev

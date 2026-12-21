@@ -53,6 +53,11 @@ function dataUrl(upstream: string): string {
   return base ? `${base.replace(/\/$/, "")}/${upstream.split("/").pop()}` : upstream;
 }
 
+/** Another file of the same dataset, e.g. "committees-current.json". */
+export function fetchDataset<T>(file: string): Promise<T> {
+  return fetchJson<T>(dataUrl(new URL(file, LEGISLATORS_JSON_URL).href));
+}
+
 async function load(): Promise<Loaded> {
   const [members, offices] = await Promise.all([
     fetchJson<Parameters<typeof LegislatorIndex.fromRaw>[0]>(dataUrl(LEGISLATORS_JSON_URL)),

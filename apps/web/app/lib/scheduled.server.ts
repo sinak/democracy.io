@@ -8,6 +8,7 @@ import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageF
 import { recordError } from "./feedback.server";
 import { surveyDigestLine, surveySummary } from "./site-survey.server";
 import { getLegislatorData } from "./legislators.server";
+import { refreshMemberBills } from "./bills.server";
 import { refreshTopicBriefs } from "./news.server";
 import { checkAlerts } from "./alerts.server";
 import { updateSendCounts } from "./send-counts.server";
@@ -20,6 +21,12 @@ import { publicText } from "./letter";
 async function runHeld() {
   const deps = heldDeps();
   if (deps) await runHeldLetters(deps);
+}
+
+async function refreshBills(env: CronEnv) {
+  if (!env.CONGRESS_API_KEY) return;
+  const { index } = await getLegislatorData();
+  await refreshMemberBills(env.DB, index.all.map((l) => l.bioguideId), { apiKey: env.CONGRESS_API_KEY, baseUrl: env.CONGRESS_API_BASE });
 }
 
 interface CronEnv {
@@ -35,6 +42,8 @@ interface CronEnv {
   TRIAGE_REPO?: string;
   SITE_URL?: string;
   IP_SALT?: string;
+  CONGRESS_API_KEY?: string;
+  CONGRESS_API_BASE?: string;
   OPENROUTER_RESEARCH_MODEL?: string;
 }
 
@@ -61,6 +70,11 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   });
   // After tagging, so this hour's new topics count. Feeds the trend charts.
   await updateSendCounts(env.DB).catch((e) => console.error("updateSendCounts failed", (e as Error).message));
+  // Recent bills on the legislator pages: each member about once a day.
+  await refreshBills(env).catch((e) => {
+    captureException(e, { tags: { source: "cron", step: "memberBills" } });
+    return recordError(env.DB, { source: "cron", name: (e as Error).name, message: `memberBills: ${(e as Error).message}`, stack: (e as Error).stack });
+  });
   await runTriage(env);
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));

@@ -1,12 +1,15 @@
 // Congressional districts from the Census Bureau's geocoder.
 //
-// Smarty's metadata.congressional_district still follows the maps drawn after the
-// 2010 census: in Allendale, Michigan it says MI-2, the district's number before
-// 2022, where every current map says MI-3 (triage #116). So Smarty only checks and
-// tidies the address, and the district comes from the Census geocoder, which has a
-// layer for each Congress's maps. We ask for the layer of the Congress sitting now,
-// so the switch to new maps happens on January 3 of each odd year, the same day the
-// legislator data (congress-legislators term dates) switches to the new members.
+// Smarty's metadata.congressional_district is mostly right but not always: some
+// ZIP+4s still carry the district from the maps drawn after the 2010 census (in
+// Allendale, Michigan it says MI-2, where the current map says MI-3; triage #116),
+// and some ZIP+4s that cross a district line get one district for all of it. In a
+// check of 208 addresses across every multi-seat state it was wrong for 6. So Smarty
+// only checks and tidies the address, and the district comes from the Census
+// geocoder, which has a layer for each Congress's maps. We ask for the layer of the
+// Congress sitting now, so the switch to new maps happens on January 3 of each odd
+// year, the same day the legislator data (congress-legislators term dates) switches
+// to the new members.
 
 /** The Congress sitting at `now`. Each starts on January 3 of an odd year (the 119th in 2025). */
 export function congressAt(now: Date): number {

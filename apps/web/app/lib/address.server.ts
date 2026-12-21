@@ -1,6 +1,6 @@
 // Address verification through Smarty, with the congressional district from the
 // Census geocoder (districts.server.ts). Smarty's own metadata.congressional_district
-// follows the old maps, so it's only a fallback for when the geocoder is down.
+// is sometimes on the old maps, so it's only a fallback for when the geocoder is down.
 import type { CanonicalAddress } from "@dio/core";
 import { stateByCode, unitLine } from "@dio/core";
 import { censusDistrict, type CensusConfig } from "./districts.server";

@@ -1,6 +1,6 @@
 # contact@democracy.io inbox: instructions for the scheduled triage run
 
-The footer's "Contact us" link opens `mailto:contact@democracy.io`. That address is forwarded (forwardemail, the democracy.io MX) to Sina's Gmail, alongside older addresses that some people still write to. A scheduled run reads that mail twice a day (about 9:30 AM and 3:30 PM Pacific). Since 2026-12-15 it is done by Codex on Sina's Mac with read-only Gmail tools (see docs/codex-runs.md); it files what matters into the private triage repo (`sinak/democracy-io-triage`, the same place the site's Feedback button reports go, see docs/feedback-loop.md), and tells Sina about anything that needs a person. The AI fixer (docs/ai-fixer.md) then picks up the filed bugs and ideas like any other report.
+The footer's "Contact us" link opens `mailto:contact@democracy.io`. That address is forwarded (forwardemail, the democracy.io MX) to Sina's Gmail, alongside older addresses that some people still write to. A scheduled run reads that mail twice a day (about 9:30 AM and 3:30 PM Pacific). Claude does it with the Gmail connector (Codex did from 2026-12-15 to 2026-12-21; that is paused, see docs/codex-runs.md). It files what matters into the private triage repo (`sinak/democracy-io-triage`, the same place the site's Feedback button reports go, see docs/feedback-loop.md), and tells Sina about anything that needs a person. The AI fixer (docs/ai-fixer.md) then picks up the filed bugs and ideas like any other report.
 
 ## Ground rules
 

@@ -153,12 +153,24 @@ export interface FormElement {
   optionsHash: string[] | Record<string, string> | null;
 }
 
+/** Only text fields use max_length as metadata. It can also be a choice label. */
+export function hasLengthOption(field: string | undefined, options: unknown): options is { max_length: unknown } {
+  return (field === '$MESSAGE' || field === '$SUBJECT') && typeof options === 'object' && options !== null && Object.hasOwn(options, 'max_length');
+}
+
 /** Converts POTC's /retrieve-form-elements entry for one legislator. */
 export function parseFormElements(potcEntry: unknown): FormElement[] {
   const actions = (potcEntry as { required_actions?: unknown[] } | null)?.required_actions;
   if (!Array.isArray(actions)) return [];
   return actions.map((a) => {
-    const action = a as { value: string; maxlength?: number | null; options_hash?: FormElement['optionsHash'] };
-    return { value: action.value, maxLength: action.maxlength ?? null, optionsHash: action.options_hash ?? null };
+    const { value, maxlength, options_hash } = a as { value: string; maxlength?: number | null; options_hash?: unknown };
+    if (hasLengthOption(value, options_hash) && typeof options_hash.max_length === 'number') {
+      // Phantom silently cuts the field at 95% of the configured length.
+      const cutoff = Math.floor(0.95 * options_hash.max_length);
+      return { value, maxLength: Math.min(maxlength ?? cutoff, cutoff), optionsHash: null };
+    }
+    // A named set like US_STATES has no inline choices. The address supplies the state.
+    const optionsHash = typeof options_hash === 'object' ? options_hash as FormElement['optionsHash'] : null;
+    return { value, maxLength: maxlength ?? null, optionsHash };
   });
 }

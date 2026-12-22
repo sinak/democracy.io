@@ -140,7 +140,7 @@ export async function loader({ request }: Route.LoaderArgs) {
         topics: topicOptions(form),
         // The office's own limit on the whole letter, or null when it has none.
         maxLength: messageMaxLength([form]) ?? null,
-        subjectLimit: Math.min(MAX_SUBJECT, form.elements.find((e) => e.value === "$SUBJECT")?.maxLength || MAX_SUBJECT),
+        subjectLimit: Math.min(MAX_SUBJECT, form.elements.find((e) => e.value === "$SUBJECT")?.maxLength ?? MAX_SUBJECT),
         greeting: greetingFor(l),
         fields: joined ? officeFields(l) : undefined,
       };

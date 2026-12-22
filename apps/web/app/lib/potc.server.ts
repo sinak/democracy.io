@@ -1,6 +1,6 @@
 // Calls to Action Network's Phantom of the Capitol (POTC), always through the
 // fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
-import { RECAPTCHA_OFFICES, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { RECAPTCHA_OFFICES, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
@@ -91,10 +91,14 @@ export function validFormsEnvelope(data: unknown): data is Record<string, unknow
   return Boolean(data) && typeof data === "object" && !Array.isArray(data) && Object.keys(data as object).every((k) => BIOGUIDE_ID.test(k));
 }
 
-/** Options are a list of strings or a map of labels to string values. */
-function validOptions(o: unknown): boolean {
+/** Raw forms can include metadata or a named option set. Cached options are always choices. */
+function validOptions(o: unknown, field?: string): boolean {
   if (o == null) return true;
+  if (field === "$ADDRESS_STATE_POSTAL_ABBREV" && o === "US_STATES") return true;
   if (Array.isArray(o)) return o.every((x) => typeof x === "string");
+  if (hasLengthOption(field, o)) {
+    return Object.keys(o).length === 1 && typeof o.max_length === "number" && Number.isSafeInteger(o.max_length) && o.max_length > 0;
+  }
   return typeof o === "object" && Object.values(o as object).every((x) => typeof x === "string");
 }
 
@@ -111,7 +115,7 @@ export function validFormEntry(v: unknown): boolean {
       return (
         Boolean(x) &&
         typeof x!.value === "string" &&
-        validOptions(x!.options_hash) &&
+        validOptions(x!.options_hash, x!.value) &&
         (x!.maxlength == null || (typeof x!.maxlength === "number" && x!.maxlength > 0))
       );
     })
@@ -317,14 +321,14 @@ export function officeErrors(
     const filled = fillFields(message, o.fields).trim();
     if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
-    const limit = Math.min(MAX_SUBJECT, subjectLimit || MAX_SUBJECT);
+    const limit = Math.min(MAX_SUBJECT, subjectLimit ?? MAX_SUBJECT);
     if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.
       const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
-      if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${room.toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
+      if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${Math.max(0, room).toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
     }
     const prefixes = officePrefixes(form);
     if (checkPrefix && prefixes && (!sender.namePrefix || !prefixes.includes(sender.namePrefix))) {
@@ -354,7 +358,7 @@ export function messageMaxLength(forms: LegislatorForm[]): number | null {
   let max: number | null = null;
   for (const f of forms) {
     const el = f.elements.find((e) => e.value === "$MESSAGE");
-    if (el?.maxLength) max = max === null ? el.maxLength : Math.min(max, el.maxLength);
+    if (el?.maxLength != null) max = max === null ? el.maxLength : Math.min(max, el.maxLength);
   }
   return max;
 }

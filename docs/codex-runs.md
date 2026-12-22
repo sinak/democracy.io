@@ -1,8 +1,6 @@
 # Scheduled jobs run by Codex
 
-**Paused since 2026-12-21.** Claude runs both jobs again until Sina says otherwise, so don't start `scripts/codex-run.sh` from a scheduled run. To switch back, turn the two "via Codex" scheduled tasks in the Claude project on again and turn Claude's two off. The rest of this page describes how it works when it's on.
-
-From 2026-12-15 to 2026-12-21 the two twice-daily jobs, the AI fixer (docs/ai-fixer.md) and the contact@ inbox triage (docs/contact-inbox.md), were done by the Codex CLI (`gpt-6.3-astra`, high reasoning effort) on Sina's Mac instead of by Claude. Results landed in Sina's Claude project:
+Since 2026-12-15 the two twice-daily jobs, the AI fixer (docs/ai-fixer.md) and the contact@ inbox triage (docs/contact-inbox.md), are done by the Codex CLI (`gpt-6.3-astra`, high reasoning effort) on Sina's Mac instead of by Claude. Results still land in Sina's Claude project:
 
 1. A scheduled task in the Claude project starts a thread (around 9:30 AM and 3:30 PM Pacific).
 2. That thread starts Remote Control on Sina's Mac in `~/Git/democracy.io`, which runs the newest `scripts/codex-run.sh` from `origin/revamp` (`git fetch -q origin revamp && bash <(git show origin/revamp:scripts/codex-run.sh) ai-fixer`, or `inbox-triage`).

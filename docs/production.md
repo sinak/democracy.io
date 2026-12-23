@@ -61,9 +61,8 @@ Update the relay later by running step 3 again. Logs: `docker compose -f /opt/di
 
 ## Own sender
 
-**Not deployed yet.** The office list is empty. `apps/sender` will run on its own
-new droplet (about $24 a month). It hasn't been created yet. Deploy the sender
-before adding offices to the list.
+`apps/sender` runs on its own droplet, `democracy-io-sender` ($24 a month), at
+`https://sender.democracy.io`. Deploy the sender before adding offices to the list.
 Staging gets neither sender setting. A listed office never falls back to Phantom.
 See [Own sender](own-sender.md) for testing, deployment, journal storage and rollback.
 

@@ -10,7 +10,12 @@ it('lists Senate reCAPTCHA bioguides once, in order, excluding House forms', () 
 
 it('enables Kennedy after batch successes and excludes unverified YAML candidates', () => {
   expect(noFormOffice('K000393')).toBeUndefined();
-  for (const id of ['B000944', 'B001267', 'A000360']) expect(RECAPTCHA_OFFICES).not.toContain(id);
+  for (const id of ['B001267', 'A000360']) expect(RECAPTCHA_OFFICES).not.toContain(id);
+});
+
+it('hands Brown\'s reCAPTCHA failures to Action Network', () => {
+  expect(noFormOffice('B000944')).toBeUndefined();
+  expect(phantomHandsOff('B000944')).toBe(true);
 });
 
 it('allows sends to H001082 and hands its reCAPTCHA failures to Action Network', () => {

@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 22, 2026">
+    <ProsePage title="Privacy policy" updated="December 23, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -38,6 +38,11 @@ export default function Privacy() {
           To avoid sending a letter twice, our sender records only a random message ID, the office, the time and whether the
           letter was submitted. It keeps no name, contact details or message text. Each time the sender starts, it deletes
           records older than 90 days.
+        </li>
+        <li>
+          So that pressing Send again doesn't deliver the same letter twice, we make a one-way fingerprint of each letter from
+          the office, your name, email, street address, subject and message. It can't be turned back into those details. We keep
+          only the fingerprint and a random message ID, use them for an hour and delete the fingerprint within about two hours.
         </li>
         <li>
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their

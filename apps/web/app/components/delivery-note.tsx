@@ -1,4 +1,4 @@
-import { NOT_SENT, notSentStatus, unconfirmedCall } from "~/lib/message-copy";
+import { NOT_SENT, awaitingCall, notSentStatus, unconfirmedCall } from "~/lib/message-copy";
 
 interface Office {
   phone?: string | null;
@@ -6,8 +6,8 @@ interface Office {
 }
 
 export function DeliveryNote({ status, office }: { status: string; office?: Office }) {
-  if (status === "submitted_unconfirmed") {
-    const { text, number } = unconfirmedCall(office?.phone);
+  if (status === "submitted_unconfirmed" || status === "awaiting_result") {
+    const { text, number } = (status === "awaiting_result" ? awaitingCall : unconfirmedCall)(office?.phone);
     return <p className="w-full text-sm text-body">{text} <a href={`tel:${office?.phone || "202-224-3121"}`}>{number}</a>.</p>;
   }
   if (!notSentStatus(status)) return null;

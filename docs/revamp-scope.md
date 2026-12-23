@@ -60,6 +60,7 @@ The idea of "the server just forwards requests" works. Recommendation:
 - `saved_details`: private; row-level security
 - `about_facts`
 - `message_submissions` (existing): add nullable `user_id`, `campaign_id`, `letter_version_id`, `is_public`, `issue_id`
+- `send_claims` keeps a keyed fingerprint of the office, sender, street without unit, ZIP, subject and signed letter alongside the submission ID and expiry. Repeat sends share the result for an hour. Hourly cleanup deletes expired claims.
 - `campaigns`: page text, topic, recipients setting, goal, status
 - `campaign_letter_versions`: campaign id, version number, letter text, `cwc_campaign_uuid`, created at, minor/major
 - `issues`, linked to Congress policy areas

@@ -20,7 +20,7 @@ import { guestSentCookie as guest } from "../app/lib/receipts.server";
 import { createPendingSend, readPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
-vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
+vi.mock("cloudflare:workers", () => ({ waitUntil: () => {}, env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
 
 let dispose: () => Promise<void>;
 const email = [crypto.randomUUID(), "example.test"].join("@");
@@ -64,7 +64,9 @@ beforeAll(async () => {
     return Response.json({ status: deliveryStatus });
   });
 });
-beforeEach(() => {
+beforeEach(async () => {
+  // Each case sends the same fixture letter as a fresh send.
+  await env.DB.prepare("DELETE FROM send_claims").run();
   outbox.messages = [];
   deliveryStatus = "success";
   fills = 0;

@@ -93,11 +93,11 @@ export async function loader({ request }: Route.LoaderArgs) {
  */
 async function currentOutcomes(outcomes: Outcome[]) {
   const ids = outcomes.map((o) => o.id).slice(0, 10);
-  if (!ids.length) return { outcomes, hasUnowned: false };
+  if (!ids.length) return { outcomes: [], hasUnowned: false };
   // With its hold, in one read: 'held' while we keep a letter its office's form rejected, 'cancelled' if the sender stopped it.
-  const rows = await env.DB.prepare(`SELECT m.id, m.user_id IS NULL AS unowned, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
+  const rows = await env.DB.prepare(`SELECT m.id, m.delivery_url, m.user_id IS NULL AS unowned, ${heldStatusSql("m.")} AS delivery_status FROM message_submissions m WHERE m.id IN (${ids.map(() => "?").join(",")})`)
     .bind(...ids)
-    .all<{ id: string; delivery_status: string; unowned: number }>()
+    .all<{ id: string; delivery_status: string; delivery_url: string | null; unowned: number }>()
     .then((r) => r.results)
     .catch(() => []);
   const now = new Map(rows.map((r) => [r.id, r.delivery_status]));
@@ -112,8 +112,13 @@ async function currentOutcomes(outcomes: Outcome[]) {
       .catch(() => {});
     for (const id of dead) now.set(id, "error");
   }
-  const current = outcomes.map((o): Outcome => {
+  const current = outcomes.map((o): Outcome & { awaitingResult?: true } => {
     const status = now.get(o.id);
+    // A repeat send can time out waiting for the first attempt, even before its CAPTCHA arrives.
+    if (o.status === "submitted_unconfirmed") {
+      if (!status) return { ...o, awaitingResult: true };
+      if (status === "captcha_needed") return { ...o, status, captchaUrl: rows.find(row => row.id === o.id)?.delivery_url ?? undefined };
+    }
     if (status === "queued_an" || status === "submitted_unconfirmed" || notSentStatus(status)) return { ...o, status, captchaUrl: undefined };
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
@@ -141,7 +146,8 @@ export async function action({ request }: Route.ActionArgs) {
     // Delivered, or already cancelled or given up: the reloaded receipt shows which.
     throw redirect(receiptHref(url, embed, r));
   }
-  const outcome = result.outcomes.find((o) => o.id === id && o.status === "captcha_needed");
+  // A late CAPTCHA can be on an unconfirmed receipt. solveCaptcha checks the live status and UID.
+  const outcome = result.outcomes.find((o) => o.id === id && (o.status === "captcha_needed" || o.status === "submitted_unconfirmed"));
   if (!outcome) return data({ error: "There is no CAPTCHA to solve for that message.", id }, { status: 400 });
   const answer = String(form.get("answer") ?? "").trim();
   if (!answer) return data({ error: "Type the characters you see in the image.", id }, { status: 400 });
@@ -157,7 +163,7 @@ export async function action({ request }: Route.ActionArgs) {
       o.id !== id
         ? o
         : res.status === "captcha_needed"
-          ? { ...o, captchaUrl: res.captchaUrl ?? o.captchaUrl }
+          ? { ...o, status: res.status, captchaUrl: res.captchaUrl ?? o.captchaUrl }
           : { ...o, status: res.status, captchaUrl: undefined },
     ),
   });
@@ -205,7 +211,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
     return clearPageProblem;
   }, [failedKey]);
   // Offices we're still retrying in the background: check again every 20 seconds for a few minutes.
-  const queued = result.outcomes.some((o) => o.status === "queued");
+  const queued = result.outcomes.some((o) => o.status === "queued" || o.awaitingResult);
   // A hidden tab doesn't check; it checks again as soon as it's shown.
   const { revalidate, state: revalidation } = useRevalidator();
   const idle = useRef(true);
@@ -280,7 +286,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <span className="font-semibold">{o.name}</span>
                 <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
               </div>
-              <DeliveryNote status={o.status} office={loaderData.offices[o.bioguideId]} />
+              <DeliveryNote status={o.awaitingResult ? "awaiting_result" : o.status} office={loaderData.offices[o.bioguideId]} />
               {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">

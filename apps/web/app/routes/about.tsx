@@ -45,7 +45,7 @@ export default function About() {
           </p>
           <p>
             If an office asks for a CAPTCHA, we'll show it to you when we can so you can finish sending.
-            If we can't show it or the form is broken, we'll point you to the office's own form.
+            If your message can't be delivered, we'll tell you and help you reach the office yourself.
           </p>
 
           <h2>What it isn't</h2>

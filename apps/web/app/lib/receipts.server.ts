@@ -101,7 +101,7 @@ export async function rememberGuestSend(request: Request, outcomes: SendOutcome[
   const sends = await guestSends(request, now);
   sends.push({
     ref: randomToken(16),
-    ids: outcomes.map((o) => o.submissionId),
+    ids: outcomes.filter((o) => !o.unsaved).map((o) => o.submissionId),
     exp: Math.floor(now / 1000) + RECEIPT_TTL,
   });
   return serializeSends(sends.slice(-MAX_GUEST_SENDS), now);

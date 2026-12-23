@@ -16,13 +16,16 @@ async function waitForHealth() {
 function expectBlocked(host, port) {
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host, port, timeout: 2000 });
+    // The rules drop packets, so only silence counts. A refusal means something answered.
     socket.once('connect', () => {
       socket.destroy();
       reject(new Error(`Firewall check failed. Connected to ${host}:${port}.`));
     });
-    socket.once('timeout', () => socket.destroy());
-    socket.once('error', () => socket.destroy());
-    socket.once('close', resolve);
+    socket.once('timeout', () => {
+      socket.destroy();
+      resolve();
+    });
+    socket.once('error', (error) => reject(new Error(`Firewall check failed. ${host}:${port} answered (${error.code}).`)));
   });
 }
 

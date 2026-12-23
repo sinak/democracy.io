@@ -254,14 +254,19 @@ export interface DeliveryResult {
 }
 
 function toResult(raw: { status?: string; url?: string; uid?: string; message?: string; error?: string }): DeliveryResult {
-  const status = (raw.status ?? "").toLowerCase();
+  const status = String(raw.status ?? "").toLowerCase();
   if (status === "success") return { status: "success" };
   if (status === "captcha_needed" || (raw.url && raw.uid)) return { status: "captcha_needed", captchaUrl: raw.url, uid: raw.uid };
-  return { status: "error", error: (raw.message ?? raw.error ?? status) || "unknown" };
+  return { status: "error", error: errorText(raw) ?? (status || "unknown") };
+}
+
+/** Phantom's answer isn't checked anywhere else, and the receipt treats this as text. */
+function errorText(raw: { message?: unknown; error?: unknown } | null) {
+  return [raw?.message, raw?.error].find((x): x is string => typeof x === "string" && x !== "");
 }
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
-  const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
+  const raw = ((await res.json().catch(() => null)) ?? {}) as Parameters<typeof toResult>[0];
   if (ownSenderOffice(bioguideId, ownOffices)) {
     if (raw?.status === "success") return { status: "success" };
     const message = raw?.message;
@@ -272,7 +277,7 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
     )) return { status: "error", error: message };
     throw new RelayUnavailableError("Sender unreachable: Invalid response");
   }
-  const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: raw.message ?? `HTTP ${res.status}` };
+  const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: errorText(raw) ?? `HTTP ${res.status}` };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {

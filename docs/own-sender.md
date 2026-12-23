@@ -139,12 +139,17 @@ reach each other and the public internet, including the public DNS servers.
 The firewall blocks new connections from that bridge to the droplet on any
 address, to private and link-local networks, and to the metadata service.
 
-`push.sh` loads the rules on every deploy. At boot, Docker requires
-`dio-sender-firewall.service` to load them first. Check with
-`systemctl is-enabled dio-sender-firewall.service` and
-`nft list table inet dio_sender`. The deploy also checks the sender's
-`/health`, public DNS and HTTPS, and fails if the sender can connect to
-metadata on port 80 or to the bridge gateway on port 22.
+`push.sh` loads the rules on every deploy. A systemd drop-in loads them each
+time Docker starts, and Docker won't start if they fail to load. Another puts
+them back when `nftables.service` starts, reloads or stops, because Ubuntu's
+default config flushes every rule. If you run `nft flush ruleset` yourself,
+restart Docker straight after. Check with `nft list table inet dio_sender`.
+
+The deploy starts the sender alone and checks its `/health`, public DNS and
+HTTPS, and that metadata on port 80 and the bridge gateway on port 22 don't
+answer. Only then does it start the tunnel. If a check fails, it stops both
+containers and keeps the journal. Last, it checks `/health` through the
+public address.
 
 ## Logs and privacy
 

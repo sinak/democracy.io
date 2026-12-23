@@ -377,3 +377,45 @@ it("keeps reCAPTCHA handoffs on the way for embeds and assistant confirmations",
   const data = await sentLoader({ request: new Request(receipt) } as never);
   expect(data.result.outcomes[0].status).toBe("queued_an");
 });
+
+it("doesn't claim nothing was sent when a second tab cancels after sending", async () => {
+  const { token, request } = await pendingRequest("");
+  await confirm({ request } as never).catch((e) => e);
+  expect(fills).toBe(1);
+  const cancel = () => confirm({ request: new Request("https://democracy.io/confirm", {
+    method: "POST", body: new URLSearchParams({ t: token, intent: "cancel" }),
+  }) } as never);
+  expect(await cancel()).toMatchObject({ init: { status: 409 }, data: { errors: [expect.stringContaining("may have been sent")] } });
+});
+
+it("says the link may be used up when it can't be reopened", async () => {
+  const { request } = await pendingRequest(cookie);
+  await env.DB.prepare("ALTER TABLE sessions RENAME TO unavailable_sessions").run();
+  await env.DB.prepare("CREATE TRIGGER reject_release BEFORE UPDATE ON pending_sends WHEN NEW.confirmed_at IS NULL BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const response = await confirm({ request } as never);
+    expect(response).toMatchObject({ init: { status: 500 }, data: { errors: [expect.stringContaining("may not work again")] } });
+    expect(fills).toBe(0);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_release").run();
+    await env.DB.prepare("ALTER TABLE unavailable_sessions RENAME TO sessions").run();
+  }
+});
+
+it("offers a guest no copy or saving for a delivered letter we couldn't record", async () => {
+  await env.DB.prepare("CREATE TRIGGER reject_write BEFORE INSERT ON message_submissions BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const body = new URLSearchParams({ a: address, firstName: "First", lastName: "Last", email, subject, message: letter, to: "Z000001", copy: "on" });
+    const request = new Request("https://democracy.io/write", { method: "POST", body });
+    const response = await write({ request } as never).catch((e) => e);
+    expect(fills).toBe(1);
+    expect(outbox.messages).toEqual([]);
+    const receipt = new URL(response.headers.get("Location"), request.url);
+    const browser = response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+    const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: browser } }) } as never);
+    expect(data.result.outcomes).toMatchObject([{ status: "success" }]);
+    expect(data.saveHref).toBeNull();
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_write").run();
+  }
+});

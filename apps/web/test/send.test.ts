@@ -10,6 +10,8 @@ import { processQueuedDelivery, sendMessages, solveCaptcha, validateSend, format
 import { freshDb } from "./helpers/d1";
 
 const SECRET = "x".repeat(40);
+// Phantom hands this office's letters to Action Network's batches.
+const HANDOFF = "B001243";
 let db: D1Database;
 let dispose: () => Promise<void>;
 beforeAll(async () => ({ db, dispose } = await freshDb()));
@@ -216,6 +218,8 @@ describe("failures during a send", () => {
         db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({ status: "success" }) }, seen),
       });
       expect(seen).toHaveLength(1);
+      expect(out.status).toBe("success");
+      expect(out.unsaved).toBeUndefined();
       expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(out.submissionId).first())
         .toEqual({ delivery_status: "success" });
     } finally {
@@ -248,7 +252,8 @@ describe("failures during a send", () => {
 
   it.each([
     ["success", () => json({ status: "success" }), "success"],
-    ["queued", () => json({}, 503), "queued"],
+    ["queued_an", () => json({ status: "error", message: "An error has occurred while filling out the remote form" }), "queued_an"],
+    ["queued", () => json({}, 503), "error"],
     ["held", () => json({ status: "error", message: "An error has occurred while filling out the remote form" }), "error"],
     ["captcha_needed", () => json({ status: "captcha_needed", url: "https://captcha/image", uid: "abc" }), "error"],
   ] as const)("returns the usable outcome when the %s write fails", async (status, reply, expected) => {
@@ -258,23 +263,90 @@ describe("failures during a send", () => {
     const queued: QueuedDelivery[] = [];
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+      const bioguideId = status === "queued_an" ? HANDOFF : "S001150";
+      const [out] = await sendMessages({ ...base, recipients: [{ ...base.recipients[0], bioguideId }] }, {
         db, relay, defaultCampaignTag: "d", hold: { secret: SECRET },
         queue: { send: async (job) => void queued.push(job) },
-        fetchImpl: fakeRelay({ S001150: reply }, seen),
+        fetchImpl: fakeRelay({ [bioguideId]: reply }, seen),
       });
       expect(seen).toHaveLength(1);
       expect(out.status).toBe(expected);
       expect(out.captchaUrl).toBeUndefined();
-      expect(queued.map((job) => job.submissionId)).toEqual(status === "queued" ? [out.submissionId] : []);
+      expect(out.unsaved).toBe(true);
+      // An untracked job could send twice, or fail without anyone hearing about it.
+      expect(queued).toEqual([]);
       expect(await db.prepare("SELECT id FROM message_submissions WHERE id = ?").bind(out.submissionId).first()).toBeNull();
       expect(await db.prepare("SELECT submission_id FROM held_letters WHERE submission_id = ?").bind(out.submissionId).first()).toBeNull();
-      expect(log.mock.calls).toEqual([[expect.any(String), "S001150", "Error"]]);
+      expect(log.mock.calls).toEqual([[expect.any(String), bioguideId, "Error"]]);
       expect(JSON.stringify(log.mock.calls)).not.toContain("private SQL detail");
     } finally {
       log.mockRestore();
       await db.prepare("DROP TRIGGER reject_submission").run();
     }
+  });
+
+  it("saves a letter before queueing it, so a repeated job can't send it twice", async () => {
+    let saved: unknown;
+    const jobs: QueuedDelivery[] = [];
+    const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({}, 503) }),
+      queue: { send: async (job) => {
+        saved = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first("delivery_status");
+        jobs.push(job);
+      } },
+    });
+    expect(out.status).toBe("queued");
+    expect(saved).toBe("queued");
+    const seen: Array<{ path: string; body: unknown }> = [];
+    const deps = { db, relay, fetchImpl: fakeRelay({ S001150: () => json({ status: "success" }) }, seen) };
+    await processQueuedDelivery(deps, jobs[0], 1);
+    await processQueuedDelivery(deps, jobs[0], 2);
+    expect(seen).toHaveLength(1);
+    // A job whose record is missing can't be told apart from one that already went.
+    await processQueuedDelivery(deps, { ...jobs[0], submissionId: crypto.randomUUID() }, 1);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("shows the CAPTCHA answer's result when it can't be saved", async () => {
+    const send = async () => (await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({ status: "captcha_needed", url: "https://captcha/1", uid: "one" }) }),
+    }))[0].submissionId;
+    const fetchImpl = fakeRelay({
+      "captcha:right": () => json({ status: "success" }),
+      "captcha:wrong": () => json({ status: "captcha_needed", url: "https://captcha/2", uid: "two" }),
+    });
+    const [first, second] = [await send(), await send()];
+    await db.prepare("CREATE TRIGGER reject_update BEFORE UPDATE ON message_submissions BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+    try {
+      expect((await solveCaptcha({ db, relay, fetchImpl }, first, "right")).status).toBe("success");
+      // The new image can't be answered without its saved ID.
+      expect((await solveCaptcha({ db, relay, fetchImpl }, second, "wrong")).status).toBe("error");
+    } finally {
+      await db.prepare("DROP TRIGGER reject_update").run();
+    }
+  });
+
+  it("doesn't let a second CAPTCHA press overwrite a delivery", async () => {
+    const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({ status: "captcha_needed", url: "https://captcha/1", uid: "one" }) }),
+    });
+    const fetchImpl = fakeRelay({
+      "captcha:first": () => json({ status: "success" }),
+      // Phantom has dropped the session by the time the second press reaches it.
+      "captcha:second": async () => {
+        await solveCaptcha({ db, relay, fetchImpl }, out.submissionId, "first");
+        return json({ status: "error", message: "Unable to find the session" });
+      },
+    });
+    await solveCaptcha({ db, relay, fetchImpl }, out.submissionId, "second");
+    expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(out.submissionId).first("delivery_status")).toBe("success");
+  });
+
+  it("reads an office's malformed answer as an error with text", async () => {
+    const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({ status: "error", message: { reason: "invalid" } }) }),
+    });
+    expect(out).toMatchObject({ status: "error", error: "error" });
   });
 
   it("keeps all three outcomes when only one office's write fails", async () => {

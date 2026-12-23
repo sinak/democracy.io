@@ -7,7 +7,7 @@ import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { holdable, holdStatement } from "./held-letters.server";
 import { letterBody, placeLine, storedBody, substantive } from "./letter";
-import { NOT_SENT } from "./message-copy";
+import { NOT_SENT, senderOutcome } from "./message-copy";
 
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT } from "./constants";
@@ -60,6 +60,8 @@ export interface SendOutcome {
   status: DeliveryResult["status"] | "queued" | "held";
   captchaUrl?: string;
   error?: string;
+  /** The office may have it, but we couldn't record it: there's nothing to copy, claim or list in history. */
+  unsaved?: true;
 }
 
 export interface SendDeps {
@@ -115,14 +117,17 @@ export function logSendError(message: string, office: string, err: unknown) {
   console.error(message, office, err instanceof Error ? err.name : "Unknown");
 }
 
-async function saveSubmission(office: string, write: () => Promise<void>) {
+const NOT_SAVED = "Could not save submission";
+
+/** Tries a write three times. False (and a log line with no personal details) if it never worked. */
+export async function saveWithRetry(failure: string, office: string, write: () => Promise<unknown>) {
   for (let attempt = 0; ; attempt++) {
     try {
       await write();
       return true;
     } catch (err) {
       if (attempt === 2) {
-        logSendError("Could not save submission", office, err);
+        logSendError(failure, office, err);
         return false;
       }
       await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
@@ -165,20 +170,16 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         );
       let potc = build();
       const via = ownSenderOffice(r.bioguideId, deps.relay.ownOffices) ? "sender" : undefined;
-      // A failed enqueue is this office's error only: the others' outcomes must still be recorded and shown.
-      const enqueue = async (): Promise<{ status: "queued" } | DeliveryResult> => {
-        try {
-          await deps.queue!.send({ kind: "deliver", submissionId, potc, via }, { delaySeconds: 60 });
-          return { status: "queued" };
-        } catch (err) {
-          return { status: "error", error: `queue_failed: ${(err as Error).message}`.slice(0, 300) };
-        }
-      };
+      // What the row says if this letter can't be queued after all.
+      let unavailable = "";
       const attempt = async (): Promise<DeliveryResult | { status: "queued" }> => {
         try {
           return await fillOutForm(deps.relay, potc, submissionId, deps.fetchImpl);
         } catch (err) {
-          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) return enqueue();
+          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
+            unavailable = err.message;
+            return { status: "queued" };
+          }
           return { status: "error", error: (err as Error).message };
         }
       };
@@ -190,7 +191,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`, deps.relay, deps.fetchImpl);
         } catch (err) {
           // The office's form can't be read right now: let the queue pick the topic later.
-          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = await enqueue();
+          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = { status: "queued" };
           // Otherwise record why we couldn't pick one, so triage doesn't blame the office's form.
           else if (err instanceof RelayUnavailableError) result = { status: "error", error: err.message.startsWith("Form lookup") ? err.message : `Form lookup failed: ${err.message}` };
         }
@@ -201,7 +202,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       }
       const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
       // Retry only the write. The signed receipt can carry the outcome without a row.
-      const saved = await saveSubmission(r.bioguideId, async () => {
+      const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
         const insert = deps.db
           .prepare(
             `INSERT INTO message_submissions (
@@ -248,7 +249,27 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
         else await insert.run();
       });
-      if (!saved && (held || result.status === "captcha_needed")) return;
+      if (!saved) {
+        outcome.unsaved = true;
+        if (held || result.status === "captcha_needed") return;
+      }
+      if (result.status === "queued") {
+        // Only queue a letter we have a row for. Without one the queue can't tell it was already sent,
+        // and nobody would ever learn how it went.
+        // A failed enqueue is this office's error only: the others' outcomes must still be recorded and shown.
+        try {
+          if (!saved) throw new Error("not saved");
+          await deps.queue!.send({ kind: "deliver", submissionId, potc, via }, { delaySeconds: 60 });
+        } catch (err) {
+          // Our sender may have submitted it before we lost its answer: keep that, so the person isn't told it failed.
+          const error = via && senderOutcome(unavailable) ? unavailable : `queue_failed: ${(err as Error).message}`.slice(0, 300);
+          result = { status: "error", error };
+          if (saved) {
+            await saveWithRetry(NOT_SAVED, r.bioguideId, () =>
+              deps.db.prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ?").bind(error, submissionId).run());
+          }
+        }
+      }
       outcome.status = held ? "held" : result.status;
       if (result.status === "captcha_needed") outcome.captchaUrl = result.captchaUrl;
       if (result.status === "error") outcome.error = result.error;
@@ -289,23 +310,27 @@ export async function solveCaptcha(
     // The relay is unreachable: the office's session may still be alive, so let them retry.
     return { status: "error", error: (err as Error).message, transient: true };
   }
+  // The office has answered: a failed write must not turn that into an error page. The new receipt carries the outcome.
   if (result.status === "success" || result.status === "queued_an") {
-    await deps.db
+    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
       .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ?")
       .bind(result.status, result.error ?? null, submissionId)
-      .run();
+      .run());
   } else if (result.status === "captcha_needed") {
     // A wrong answer gets a fresh CAPTCHA image.
-    await deps.db
+    const saved = await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
       .prepare("UPDATE message_submissions SET delivery_url = ?, delivery_uid = ? WHERE id = ?")
       .bind(result.captchaUrl ?? null, result.uid ?? row.delivery_uid, submissionId)
-      .run();
+      .run());
+    // Without the new ID, an answer to the new image would go to the old one.
+    if (!saved) return { status: "error", error: "captcha_failed" };
   } else {
     // The office's form rejected it (for example, its CAPTCHA session expired). Stop counting it as delivered.
-    await deps.db
-      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ?")
+    // A second press can lose its session because the first one worked: never overwrite that.
+    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
+      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
       .bind(result.error ?? "captcha_failed", submissionId)
-      .run();
+      .run());
   }
   if (result.error === "captcha_required") return { status: "error", error: NOT_SENT.captcha_required.note };
   return result;
@@ -325,7 +350,8 @@ export async function processQueuedDelivery(
     .prepare("SELECT delivery_status, delivery_error, topic FROM message_submissions WHERE id = ?")
     .bind(job.submissionId)
     .first<{ delivery_status: string; delivery_error: string | null; topic: string | null }>();
-  if (current && current.delivery_status !== "queued") return "done";
+  // No row: the person wasn't told it's on its way, and we couldn't tell whether it had already gone.
+  if (current?.delivery_status !== "queued") return "done";
   // The office lost its contact form while this waited: don't hand it to Phantom.
   if (noFormOffice(job.potc.bio_id)) {
     await deps.db

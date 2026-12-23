@@ -58,10 +58,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   const r = url.searchParams.get("r");
   const result = await readReceipt(r);
   if (!result) throw redirect(embed ? embedStartHref(embed, startOf(url)) : "/");
-  const { index } = await getLegislatorData();
+  // Phone numbers and links are extras: a letter that went must still show its receipt.
+  const index = await getLegislatorData().then((d) => d.index).catch(() => null);
   const offices = Object.fromEntries(
     result.outcomes.map((o) => {
-      const l = index.byBioguideId(o.bioguideId);
+      const l = index?.byBioguideId(o.bioguideId);
       // An office with no contact form gets only its phone (or, if Phantom can't fill its form, a link to that form).
       const listed = noFormOffice(o.bioguideId);
       const contactUrl = listed ? (listed.reason === "unavailable" ? (listed.form_url ?? null) : null) : (l?.contactUrl ?? l?.website ?? null);
@@ -75,7 +76,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const link = campaign?.status === "published" && campaign.moderation_status !== "blocked" && campaign.next_step_url
     ? campaignUrl(campaign.next_step_url, true) : null;
   const nextStep = link ? { href: link.href, domain: link.hostname, label: campaign?.next_step_label || "Learn more" } : null;
-  const user = !result.signedIn && !embed ? await getUser(env.DB, request) : null;
+  const user = !result.signedIn && !embed ? await getUser(env.DB, request).catch(() => null) : null;
   const signedIn = result.signedIn || Boolean(user);
   const { allDone, onItsWay } = deliverySummary(outcomes);
   const canSave = !embed && !result.signedIn && allDone && (onItsWay > 0 || outcomes.some((o) => o.status === "submitted_unconfirmed"));

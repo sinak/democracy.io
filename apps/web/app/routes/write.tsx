@@ -297,7 +297,9 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   // People may need their text to use the office's own form.
-  const kept = outcomes.map((o) => ({ ...o, status: senderOutcome(o.error) ?? o.status })).filter((o) => o.status !== "error");
+  const kept = outcomes.map((o) => ({ ...o, status: senderOutcome(o.error) ?? o.status }))
+    // A guest's copy is a link to the saved letter, so it needs one.
+    .filter((o) => o.status !== "error" && (user || !o.unsaved));
   if (form.get("copy") === "on" && kept.length) {
     const offices = kept.map((o) => picked.find((l) => l.bioguideId === o.bioguideId)!);
     await sendCopy({
@@ -367,7 +369,8 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   }, [actionData]);
   const nav = useNavigation();
   const recheck = useRevalidator();
-  const sending = nav.state === "submitting";
+  // Until the receipt is on screen: a second press while it loads would send again.
+  const sending = nav.state !== "idle" && nav.formMethod === "POST";
   const [mode, setMode] = useState<"as-written" | "own">(d.campaign ? (d.mode as "as-written" | "own") : "own");
   // The campaign closed while they wrote: what's on screen becomes their own message.
   // Latched: a later error (a missing phone) mustn't hand the letter back to the closed campaign.

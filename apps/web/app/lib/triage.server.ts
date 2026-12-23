@@ -3,7 +3,7 @@
 // them up (docs/feedback-loop.md). Nothing personal reaches GitHub: feedback is
 // scrubbed before the AI sees it, rewritten by AI without personal details,
 // and scrubbed again; reply emails never leave D1.
-import { NO_FORM_OFFICES, noFormOffice } from "@dio/core";
+import { NO_FORM_OFFICES, noFormOffice, ownSenderOffice } from "@dio/core";
 import { chatJson, LlmUnavailableError, nullable, obj, str, type LlmConfig } from "./openrouter.server";
 
 const TRIAGE_SCHEMA = {
@@ -415,7 +415,8 @@ export async function checkFormHealth(
     let issue = prev?.github_issue ?? null;
     if (filing && prev?.status !== "failing") {
       const marker = s.bioguide_id === "_ALL" ? "<!-- dio-outage -->" : `<!-- dio-form:${s.bioguide_id} -->`;
-      const statsText = `${s.failures} of ${s.attempts} messages failed in the last ${FORM_RULES.days} days.\n\nErrors from Phantom:\n${sample.map((e) => `- ${e}`).join("\n") || "- (none recorded)"}`;
+      const own = ownSenderOffice(s.bioguide_id);
+      const statsText = `${s.failures} of ${s.attempts} messages failed in the last ${FORM_RULES.days} days.\n\nErrors from ${own ? "our sender" : "Phantom"}:\n${sample.map((e) => `- ${e}`).join("\n") || "- (none recorded)"}`;
       issue = findOpen(marker);
       if (issue) {
         await commentOnIssue(gh, issue, `Real deliveries are failing too. ${statsText}`);
@@ -431,7 +432,9 @@ export async function checkFormHealth(
           body: [
             statsText,
             "",
-            `The office's contact form probably changed. Fix \`members/${s.bioguide_id}.yaml\` in unitedstates/contact-congress and verify it with the Form check workflow. See docs/feedback-loop.md.`,
+            own
+              ? `Check \`apps/sender/members/${s.bioguide_id}.yaml\`. Follow docs/own-sender.md to test the fix and deploy the sender.`
+              : `The office's contact form probably changed. Fix \`members/${s.bioguide_id}.yaml\` in unitedstates/contact-congress and verify it with the Form check workflow. See docs/feedback-loop.md.`,
             "",
             marker,
           ].join("\n"),

@@ -7,7 +7,7 @@ import { StartupError } from './startup.ts';
 
 export type Letter = POTCMessage & { submission_id: string };
 type Control = Required<Pick<FillOptions, 'signal' | 'beforeSubmit' | 'deadline' | 'onStep'>>;
-export type RunLetter = (member: Member, fields: Letter['fields'], control: Control) => Promise<{ outcome: Outcome; field?: string }>;
+export type RunLetter = (member: Member, fields: Letter['fields'], control: Control) => Promise<{ outcome: Outcome | 'busy'; field?: string }>;
 
 export interface QueueConfig {
   members: Map<string, Member>;
@@ -74,10 +74,12 @@ export function createQueue(config: QueueConfig) {
         // Neither Playwright cleanup nor a stalled disk can hold the HTTP response.
         resolve(final!);
       }
-      async function beforeSubmit() {
+      async function beforeSubmit(canSubmit?: () => boolean) {
         if (controller.signal.aborted || Date.now() >= deadline || final) throw new Error('Expired.');
         await journal.record(id, office, 'submitting');
         if (controller.signal.aborted || Date.now() >= deadline || final) throw new Error('Expired.');
+        // A page handler may have tried to post while the journal was flushing.
+        if (canSubmit && !canSubmit()) throw new Error('Navigation stopped.');
         submitted = true;
         deadline = job.endBy;
         clearTimeout(timer);
@@ -89,6 +91,7 @@ export function createQueue(config: QueueConfig) {
         });
         if (Date.now() >= deadline) return expire();
         if (submitted) return finish(outcome === 'success' ? success : unconfirmed);
+        if (outcome === 'busy') return finish(busy);
         if (outcome === 'captcha_required' || outcome === 'bot_wall') return finish(error(outcome));
         if (outcome === 'over_limit' && field) return finish(error(`over_limit (${field})`, 'over_limit'));
         finish(error(failure, 'not_submitted'));

@@ -114,6 +114,15 @@ export function allowedUrl(url: string, allowHosts: string[] = [], senateOnly = 
 /** A javascript step that clicks or submits is treated like click_on: the check stops before it. */
 export const SUBMITS = /\.click\s*\(|\bsubmit\s*\(|requestSubmit|dispatchEvent|\$\([^)]*\)\.trigger\s*\(|\.trigger\s*\(\s*["']click/i;
 
+export function submitCount(member: Member) {
+  let count = 0;
+  for (const step of member.steps) {
+    if (step.kind === "click_on") count++;
+    if (step.kind === "javascript") count += step.items.filter((item) => SUBMITS.test(String(item.value))).length;
+  }
+  return count;
+}
+
 /** The first page this form starts on. */
 export function startUrl(member: Member) {
   return member.steps.find((s) => s.kind === "visit")?.url ?? null;

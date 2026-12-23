@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { LegislatorIndex, OWN_SENDER_OFFICES, verifyRelayRequest } from "@dio/core";
 import { freshDb, insertSubmission, statements } from "./helpers/d1";
+import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
+import { messageHistory } from "../app/lib/account.server";
 import { heldDeps } from "../app/lib/held-letters-env.server";
 import { pickTopicFromForm } from "../app/lib/deliver.server";
 import { action as write } from "../app/routes/write";
@@ -21,7 +23,7 @@ import Sent, { loader as sentLoader } from "../app/routes/sent";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 import { loader as health } from "../app/routes/health";
 
-vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40), RELAY_URL: "https://relay.test", SENDER_URL: "https://sender.test", SENDER_SECRET: "y".repeat(40) } }));
+vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40), RELAY_URL: "https://relay.test", RELAY_SECRET: "r".repeat(40), SENDER_URL: "https://sender.test", SENDER_SECRET: "y".repeat(40) } }));
 
 const ours = "M001153";
 const theirs = "S001195";
@@ -30,6 +32,7 @@ const relay = { url: "https://relay.test", secret: "r".repeat(40), sender, ownOf
 const secret = "s".repeat(40);
 const fillError = "An error has occurred while filling out the remote form";
 const unconfirmed = "submitted_unconfirmed";
+const captchaNote = "This office's form asks you to prove you're a person, which we can't do for you.";
 const failure = (message: string) => Response.json({ status: "error", message });
 const busy = () => Response.json({ error: "busy" }, { status: 503 });
 const ok = () => Response.json({ status: "success" });
@@ -40,14 +43,21 @@ let dispose: () => Promise<void>;
 beforeAll(async () => {
   ({ db, dispose } = await freshDb());
   env.DB = db;
+  await db.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.test')").run();
   setLegislatorDataForTest(LegislatorIndex.fromRaw([{
     id: { bioguide: ours }, name: { first: "A", last: "Member" },
-    terms: [{ type: "sen", state: "WA", start: "2020-01-01", end: "2099-01-01", phone: "202-555-0100" }],
+    terms: [{ type: "sen", state: "WA", start: "2020-01-01", end: "2099-01-01", phone: "202-555-0100", contact_form: "https://office.test/contact" }],
+  }, {
+    id: { bioguide: theirs }, name: { first: "B", last: "Other" },
+    terms: [{ type: "sen", state: "WA", start: "2020-01-01", end: "2099-01-01" }],
+  }, {
+    id: { bioguide: "X000001" }, name: { first: "C", last: "First" },
+    terms: [{ type: "rep", state: "WA", district: 1, start: "2020-01-01", end: "2099-01-01" }],
   }]));
 });
 afterAll(() => dispose());
 beforeEach(async () => {
-  await db.batch(["held_letters", "message_submissions", "office_forms"].map((table) => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(["held_letters", "message_submissions", "office_forms", "rate_limits"].map((table) => db.prepare(`DELETE FROM ${table}`)));
 });
 
 function request(...ids: string[]): SendRequest {
@@ -116,10 +126,10 @@ it("stops a pending CAPTCHA when an office switches to our sender", async () => 
   const { deps, calls } = services(ok);
   const result = await solveCaptcha(deps, id, "answer");
   expect(calls).toEqual([]);
-  expect(result.error).toContain("can't solve");
+  expect(result.error).toBe(captchaNote);
   expect(await outcome(id)).toEqual({ delivery_status: "error", delivery_error: "captcha_required" });
   const token = await newReceipt([{ submissionId: id, bioguideId: ours, recipientName: "Sen. Member", status: "captcha_needed" }], null, false);
-  expect(await receiptPage(token)).toContain("can't solve");
+  expect(await receiptPage(token)).toContain(captchaNote);
 });
 
 it.each(["sender.test", "relay.test"])("keeps the other service's results when %s is malformed", async (broken) => {
@@ -226,6 +236,62 @@ it.each([["sender.test", ours], ["relay.test", theirs]])("stays with %s on netwo
   }
 });
 
+it("keeps a queued sender letter and its hold with the sender after rollback", async () => {
+  const office = "B001243";
+  const answers = [busy, () => failure("Missing parameters ($TOPIC)."), () => failure(fillError), ok];
+  const { deps, jobs, calls } = services((_, path) => path === "/retrieve-form-elements"
+    ? Response.json({ [office]: entry }) : answers.shift()!(), { ...relay, ownOffices: new Set([office]) });
+  const [result] = await sendMessages(request(office), deps);
+  const rolledBack = { ...deps, relay: { ...relay, ownOffices: new Set<string>() } };
+  expect(await processQueuedDelivery({ ...rolledBack, topicFor: pickTopicFromForm }, jobs[0], 1)).toBe("done");
+  expect(await outcome(result.submissionId)).toEqual({ delivery_status: "error", delivery_error: fillError });
+  const queue: QueuedResend[] = [];
+  const held = { ...rolledBack, secret, queue: { send: async (job: QueuedResend) => void queue.push(job) } };
+  await runHeldLetters(held);
+  expect(await retryOfficeNow(held, office)).toBe("queued");
+  await processResend(held, queue[0]);
+  expect(await outcome(result.submissionId)).toEqual({ delivery_status: "success", delivery_error: null });
+  expect(calls.map((c) => c.host)).toEqual(Array(5).fill("sender.test"));
+  expect(JSON.parse(calls[4].body)).toMatchObject({ submission_id: result.submissionId, fields: { $TOPIC: "Education" } });
+});
+
+it.each(["queued", "held"])("moves a Phantom %s letter to the sender and stays there after a lost reply", async (kind) => {
+  const answers = [kind === "queued" ? busy : () => failure(fillError), () => { throw new TypeError(); }, ok];
+  const { deps, jobs, calls } = services(() => answers.shift()!(), { ...relay, ownOffices: new Set() });
+  const [result] = await sendMessages(request(ours), deps);
+  if (kind === "queued") {
+    expect(await processQueuedDelivery({ ...deps, relay }, jobs[0], 1)).toBe("retry");
+    expect(await processQueuedDelivery(deps, jobs[0], 2)).toBe("done");
+  } else {
+    const queue: QueuedResend[] = [];
+    const held = { ...deps, secret, queue: { send: async (job: QueuedResend) => void queue.push(job) } };
+    for (const config of [relay, deps.relay]) {
+      expect(await retryOfficeNow({ ...held, relay: config }, ours)).toBe("queued");
+      await processResend({ ...held, relay: config }, queue.shift()!);
+    }
+  }
+  expect(calls.map((c) => c.host)).toEqual(["relay.test", "sender.test", "sender.test"]);
+  expect(JSON.parse(calls[2].body).submission_id).toBe(result.submissionId);
+});
+
+it.each(['{"status":', 'null', '{}', '{"status":"error"}', '{"status":"error","message":"unknown"}', '{"status":"captcha_needed"}', '{"status":5}'])(
+  "retries invalid sender answer %s with the same id", async (body) => {
+    const answers = [new Response(body), ok()];
+    const { deps, jobs, calls } = services(() => answers.shift()!);
+    const [result] = await sendMessages(request(ours), deps);
+    expect(result.status).toBe("queued");
+    await processQueuedDelivery(deps, jobs[0], 1);
+    expect(calls.map((c) => JSON.parse(c.body).submission_id)).toEqual([result.submissionId, result.submissionId]);
+    expect(await outcome(result.submissionId)).toEqual({ delivery_status: "success", delivery_error: null });
+  },
+);
+
+it("leaves a truncated Phantom answer final", async () => {
+  const { deps, jobs } = services(() => new Response('{"status":'));
+  expect(await sendMessages(request(theirs), deps)).toMatchObject([{ status: "error", error: "unknown" }]);
+  expect(jobs).toHaveLength(0);
+});
+
 it("uses one submission id through a topic correction and a queue retry, then stops on an unconfirmed submit", async () => {
   const answers = [() => failure("Missing parameters ($TOPIC)."), busy, () => failure(unconfirmed)];
   const { deps, jobs, calls } = services((_, path) => path === "/retrieve-form-elements" ? Response.json({ [ours]: entry }) : answers.shift()!());
@@ -255,6 +321,7 @@ it.each([unconfirmed, "captcha_required"])("ends a held resend on %s without rel
     office: async () => ({ name: "Sen. Member", phone: "202-555-0123", website: null, contactUrl: null }),
     queue: { send: async (job: QueuedResend) => void queue.push(job) },
   };
+  held.relay = { ...relay, ownOffices: new Set() };
   await runHeldLetters(held);
   expect(await retryOfficeNow(held, office)).toBe("queued");
   reply = error;
@@ -271,7 +338,10 @@ it.each([unconfirmed, "captcha_required"])("ends a held resend on %s without rel
   expect(mail).toHaveLength(1);
   expect(mail[0].text).toContain("202-555-0123");
   if (error === unconfirmed) {
-    expect(mail[0].text).toContain("We sent it, but the office's website didn't confirm it arrived");
+    expect(mail[0].text).toContain("the office's form wasn't working");
+    expect(mail[0].text).toContain("We saved your message and tried again.");
+    expect(mail[0].text).toContain("We tried to send it, but the office's website didn't confirm it arrived");
+    expect(mail[0].text).toContain("We've deleted the contact details we kept to send it.");
     expect(mail[0].subject + mail[0].text).not.toMatch(/delivered|couldn't deliver|form yourself/i);
   } else expect(mail[0].text).toContain("prove they're a person");
 });
@@ -297,12 +367,23 @@ it("keeps existing holds and extends the previous notify CHECK", async () => {
     const sql = readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), "utf8");
     await db.batch(statements(sql).map((s) => db.prepare(s)));
   };
-  await migrate("0014_held_letters_queued_an");
-  await db.prepare("INSERT INTO held_letters (submission_id, bioguide_id, payload, state, notify, next_try_at, created_at, expires_at) VALUES ('old', ?, 'sealed', 'notifying', 'queued_an', 'a', 'b', 'c')").bind(theirs).run();
+  // Recreate the previous schema in this isolated database.
+  const previous = readFileSync(new URL("../migrations/0014_held_letters_queued_an.sql", import.meta.url), "utf8");
+  await db.batch([db.prepare("DROP TABLE held_letters"), db.prepare(statements(previous)[0].replace("held_letters_new", "held_letters"))]);
+  const columns = "submission_id, bioguide_id, payload, state, claim, attempts, next_try_at, queued_at, started_at, last_tried_at, notify, outcome_at, created_at, expires_at";
+  await db.prepare(`INSERT INTO held_letters (${columns}) VALUES ('old', ?, 'sealed', 'notifying', 'claim', 4, 'a', 'b', 'c', 'd', 'queued_an', 'e', 'f', 'g')`).bind(theirs).run();
   const change = () => db.prepare("UPDATE held_letters SET notify = 'submitted_unconfirmed' WHERE submission_id = 'old'").run();
   await expect(change()).rejects.toThrow(/CHECK/);
   await migrate("0016_held_letters_unconfirmed");
-  expect(await db.prepare("SELECT payload, state, notify FROM held_letters WHERE submission_id = 'old'").first()).toEqual({ payload: "sealed", state: "notifying", notify: "queued_an" });
+  expect(await db.prepare(`SELECT ${columns}, via FROM held_letters WHERE submission_id = 'old'`).first()).toEqual({
+    submission_id: "old", bioguide_id: theirs, payload: "sealed", state: "notifying", claim: "claim", attempts: 4,
+    next_try_at: "a", queued_at: "b", started_at: "c", last_tried_at: "d", notify: "queued_an", outcome_at: "e",
+    created_at: "f", expires_at: "g", via: null,
+  });
+  await db.prepare(`INSERT INTO held_letters (submission_id, bioguide_id, payload, state, attempts, next_try_at, created_at, expires_at)
+    SELECT 'previous-worker', ?, 'sealed', 'waiting', 0, 'a', 'b', 'c'`).bind(theirs).run();
+  expect(await db.prepare("SELECT state, via FROM held_letters WHERE submission_id = 'previous-worker'").first()).toEqual({ state: "waiting", via: null });
+  await expect(db.prepare("UPDATE held_letters SET via = 'other'").run()).rejects.toThrow(/CHECK/);
   expect((await change()).meta.changes).toBe(1);
 });
 
@@ -316,12 +397,90 @@ async function receiptPage(token: string) {
   return render(<Sent {...({ loaderData } as ComponentProps<typeof Sent>)} />);
 }
 
+async function copyPage(ids: string[]) {
+  const token = await signValue(secret, { kind: "copy", ids });
+  const loaderData = await copyLoader({ request: new Request("https://site.test/copy?t=" + token) } as never);
+  return render(<Copy {...({ loaderData } as ComponentProps<typeof Copy>)} />);
+}
+
+it.each([
+  ["Sender unreachable: TypeError", true], ["Sender returned 500", true], ["Sender returned 502", true],
+  ["Sender returned 503", false], ["Sender returned 401", false], ["Sender is not configured.", false],
+])("shows the final outcome for %s without losing the admin error", async (error, uncertain) => {
+  const { deps, jobs } = services(busy);
+  const results = await sendMessages({ ...request(ours), userId: "u1" }, deps);
+  const receipt = await newReceipt(results, null, true);
+  const last = services(() => {
+    if (error.includes("unreachable")) throw new TypeError();
+    return new Response(null, { status: Number(error.slice(-3)) });
+  }, error.includes("configured") ? { ...relay, sender: undefined } : relay);
+  await processQueuedDelivery(last.deps, jobs[0], 8);
+  expect(await outcome(results[0].submissionId)).toEqual({ delivery_status: "error", delivery_error: error });
+  const history = (await messageHistory(db, "u1")).results[0].recipients;
+  expect(history).toBe(uncertain ? "Sen. Member (the office didn't confirm it arrived)" : "Sen. Member (didn't go through)");
+  expect(await receiptPage(receipt)).toContain(uncertain ? "Delivery is unconfirmed." : "Your message didn't go through.");
+});
+
+it("links the switchboard for an unconfirmed office without a phone", async () => {
+  const { deps } = services(() => failure(unconfirmed), { ...relay, ownOffices: new Set([theirs]) });
+  const results = await sendMessages(request(theirs), deps);
+  for (const html of [await receiptPage(await newReceipt(results, null, false)), await copyPage([results[0].submissionId])]) {
+    expect(html).toContain("call the Capitol switchboard at");
+    expect(html).toMatch(/href="tel:[^"]*224-?3121">\(202\) 224-3121<\/a>/);
+  }
+});
+
+it.each([unconfirmed, "bot_wall"])("points to each status when one office is held and another reports %s", async (error) => {
+  const { deps } = services((host) => failure(host === "sender.test" ? error : fillError));
+  const results = await sendMessages(request(theirs, ours), deps);
+  const html = await receiptPage(await newReceipt(results, null, false));
+  expect(html).toMatch(/we've saved your message\.[^<]* See each office's status below\.<\/p>/);
+});
+
+it.each([
+  ["bot_wall", "The office's website blocks automated visits, so we couldn't send your message.", "blocks automated visits"],
+  ["over_limit ($MESSAGE)", "Your message is too long for this office's form. Shorten it and send it again", "message is too long"],
+  ["over_limit ($SUBJECT)", "Your subject is too long for this office's form. Shorten it and send it again", "subject is too long"],
+  ["captcha_required", captchaNote, captchaNote],
+])("explains %s in receipts, copies and history", async (error, reason, history) => {
+  const { deps } = services(() => failure(error));
+  const results = await sendMessages({ ...request(ours), userId: "u1" }, deps);
+  const token = await newReceipt(results, null, true);
+  expect((await readReceipt(token))?.outcomes[0].status).not.toBe("error");
+  const first = await insertSubmission(db, { recipient_name: "Sen. First" });
+  const copy = await copyPage([first, results[0].submissionId]);
+  expect(copy).not.toContain("gets the same letter");
+  expect(copy).toMatch(/Not sent<\/span><p class="[^"]*\bw-full\b/);
+  for (const html of [await receiptPage(token), copy]) {
+    expect(html).toContain("Not sent");
+    expect(html).toContain(reason);
+    expect(html).toContain('href="https://office.test/contact"');
+    expect(html).toContain('href="tel:202-555-0100"');
+    expect(html).not.toMatch(/temporarily broken|didn't accept it|See each office/);
+  }
+  expect((await messageHistory(db, "u1")).results[0].recipients).toContain(history);
+});
+
+it("lists only the other delivered or pending offices in a mixed copy", async () => {
+  const ids: string[] = [];
+  for (const [name, status, error] of [
+    ["First", "success", null], ["Second", "error", "captcha_required"], ["Third", "error", unconfirmed],
+    ["Fourth", "queued", null], ["Fifth", "success", null], ["Sixth", "error", "no_form_definition"], ["Seventh", "error", "Sender returned 503"],
+  ] as const) ids.push(await insertSubmission(db, { recipient_name: name, delivery_status: status, delivery_error: error }));
+  expect(await copyPage(ids)).toContain("Fourth and Fifth get the same letter");
+});
+
+it("keeps the original other-office note for a Phantom-only copy", async () => {
+  const first = await insertSubmission(db, { recipient_name: "First" });
+  const second = await insertSubmission(db, { recipient_name: "Second", delivery_status: "error", delivery_error: "Relay returned 503" });
+  expect(await copyPage([first, second])).toContain("Second gets the same letter");
+});
+
 it.each([false, true])("shows an unconfirmed submit on the receipt and copy (queued = %s)", async (queued) => {
   let waiting = queued;
   const { deps, jobs } = services(() => waiting ? busy() : failure(unconfirmed));
   const results = await sendMessages(request(ours), deps);
   const token = await newReceipt(results, null, false);
-  const copy = await signValue(secret, { kind: "copy", ids: [results[0].submissionId] });
   if (queued) {
     expect(await receiptPage(token)).toContain("we'll keep trying");
     waiting = false;
@@ -329,17 +488,74 @@ it.each([false, true])("shows an unconfirmed submit on the receipt and copy (que
   } else {
     expect((await readReceipt(token))?.outcomes[0].status).toBe(unconfirmed);
   }
-  const loaderData = await copyLoader({ request: new Request("https://site.test/copy?t=" + copy) } as never);
-  const copyHtml = render(<Copy {...({ loaderData } as ComponentProps<typeof Copy>)} />);
+  const copyHtml = await copyPage([results[0].submissionId]);
+  expect(copyHtml).toMatch(/Delivery unconfirmed<\/span><p class="[^"]*\bw-full\b/);
   for (const html of [await receiptPage(token), copyHtml]) {
-    expect(html).toContain("We sent it, but the office's website didn't confirm it arrived.");
-    expect(html).toContain("202-555-0100");
+    expect(html).toContain("We tried to send it, but the office's website didn't confirm it arrived.");
+    expect(html).toContain("We won't try again, so you don't write twice. To check, call the office at");
+    expect(html).toContain('href="tel:202-555-0100"');
+    expect(html).not.toContain("See each office's status below.");
     expect(html).not.toMatch(/didn't accept|didn't go through|Delivered|we'll keep trying|own contact form|won't send your message/i);
   }
 });
 
-it("routes a write through the default list and keeps the requested copy when confirmation is missing", async () => {
-  const { deps, calls } = services((_, path) => path === "/retrieve-form-elements" ? Response.json({ [ours]: entry }) : failure(unconfirmed));
+async function signedInCopy(ids: string[], answer: (host: string) => Response) {
+  const { address, sender, subject, message } = request(...ids);
+  const session = (await consumeSignInToken(db, await createSignInToken(db, sender.email, null)))!;
+  const cookie = (await sessionCookie.serialize(session.sessionToken)).split(";")[0];
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ a: await signValue(secret, address), ...sender, subject, message, copy: "on" })) form.set(key, value);
+  for (const id of ids) form.append("to", id);
+  const req = new Request("https://site.test/write", { method: "POST", body: form, headers: { cookie } });
+  OWN_SENDER_OFFICES.push(ours);
+  outbox.messages = [];
+  vi.stubGlobal("fetch", services((host, path) => path === "/retrieve-form-elements"
+    ? Response.json({ [ours]: entry, [theirs]: entry, X000001: entry }) : answer(host)).deps.fetchImpl);
+  try {
+    const response = await write({ request: req } as never).catch((e) => e);
+    expect(response.status).toBe(302);
+    return outbox.messages;
+  } finally {
+    vi.unstubAllGlobals();
+    outbox.messages = null;
+    OWN_SENDER_OFFICES.pop();
+  }
+}
+
+it.each([unconfirmed, "bot_wall", "over_limit ($SUBJECT)", "captcha_required"])("keeps only the right offices in a signed-in copy after %s", async (error) => {
+  const [mail] = await signedInCopy(["X000001", ours, theirs], (host) => host === "sender.test" ? failure(error) : ok());
+  expect(mail.text).toContain("Dear Representative First,");
+  expect(mail.text).toContain("Senator Other gets the same letter");
+  if (error === unconfirmed) {
+    expect(mail.text).toContain("Sen. A Member — We tried to send it");
+    expect(mail.html).not.toContain("tel:");
+  } else {
+    expect(mail.text).toContain("Sen. A Member — Not sent.");
+    expect(mail.text).toContain("https://office.test/contact");
+    expect(mail.text).toContain("202-555-0100");
+    expect(mail.html).not.toMatch(/href=|tel:/);
+  }
+});
+
+it("gives a signed-in sender their text when no office got it", async () => {
+  const [mail] = await signedInCopy([ours], () => failure("captcha_required"));
+  expect(mail.text).toContain("Please support our public schools.");
+  expect(mail.text).toContain(`Sen. A Member — Not sent. ${captchaNote}`);
+  expect(mail.text).not.toMatch(/gets the same letter|delivered|on its way|we sent/i);
+});
+
+it("sends no copy for a plain Phantom error", async () => {
+  expect(await signedInCopy([theirs], () => failure("error"))).toHaveLength(0);
+});
+
+it.each([
+  [unconfirmed, unconfirmed, "didn't confirm it arrived"],
+  ["captcha_required", "captcha_required", captchaNote],
+  ["bot_wall", "bot_wall", "The office's website blocks automated visits"],
+  ["over_limit ($MESSAGE)", "over_limit", "Your message is too long"],
+  ["over_limit ($SUBJECT)", "subject_over_limit", "Your subject is too long"],
+])("keeps a guest's copy when the only result is %s", async (error, status, note) => {
+  const { deps, calls } = services((_, path) => path === "/retrieve-form-elements" ? Response.json({ [ours]: entry }) : failure(error));
   const { address, sender, subject, message } = request(ours);
   const form = new FormData();
   for (const [key, value] of Object.entries({ a: await signValue(secret, address), to: ours, ...sender, subject, message, copy: "on" })) form.set(key, value);
@@ -352,13 +568,17 @@ it("routes a write through the default list and keeps the requested copy when co
     expect(response.status).toBe(302);
     expect(calls.map((c) => [c.host, c.path])).toEqual([["sender.test", "/retrieve-form-elements"], ["sender.test", "/fill-out-form"]]);
     expect(outbox.messages).toHaveLength(1);
-    const text = outbox.messages[0].text;
-    expect(text).toContain("didn't confirm it arrived");
+    const { text, html, subject: title } = outbox.messages[0];
+    expect(text).toContain(note);
+    if (error !== unconfirmed) expect(text).toContain("Sen. A Member — Not sent.");
     expect(text).toContain("202-555-0100");
-    expect(text).not.toContain(message);
-    const url = new URL(text.match(/https:\/\/\S+/)![0]);
+    expect(text).not.toMatch(/gets the same letter|delivered|on its way/i);
+    expect(text.match(/https:\/\//g)).toHaveLength(1);
+    for (const typed of [message, subject, sender.lastName]) expect(text + html + title).not.toContain(typed);
+    const url = new URL(text.match(/https:\/\/[^/]+\/copy\?t=\S+/)![0]);
     const { copy } = await copyLoader({ request: new Request(url) } as never);
-    expect(copy?.offices).toMatchObject([{ status: "submitted_unconfirmed" }]);
+    expect(copy?.offices).toMatchObject([{ status }]);
+    expect(copy?.body).toContain(message);
   } finally {
     vi.unstubAllGlobals();
     outbox.messages = null;

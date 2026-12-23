@@ -41,6 +41,7 @@ let status: number;
 let delay: number;
 let redirect: boolean;
 let hang: boolean;
+let closeConnection: boolean;
 let received: ReturnType<typeof gate>;
 let dir: string;
 let path: string;
@@ -82,10 +83,17 @@ beforeAll(async () => {
       for await (const chunk of req) body += chunk;
       posts.push(new URLSearchParams(body));
       received.release();
+      if (req.url === '/drop') {
+        await sleep(400);
+        return res.destroy();
+      }
       if (hang) return;
       res.writeHead(status, { 'content-type': 'text/html' }).end(response);
       return;
     }
+    // Chromium can retry a POST on a reused socket if it closes before the reply.
+    if (closeConnection) res.setHeader('connection', 'close');
+    if (req.url === '/stall') return;
     if (req.url === '/poll') return res.writeHead(204).end();
     if (req.url === '/wall') return res.writeHead(429).end('Stop');
     if (req.url !== '/form') return res.writeHead(404).end();
@@ -104,7 +112,7 @@ beforeEach(() => {
   path = join(dir, 'journal');
   posts = [];
   visits = offsiteVisits = delay = 0;
-  redirect = hang = false;
+  redirect = hang = closeConnection = false;
   received = gate();
   page = form;
   status = 200;
@@ -183,13 +191,12 @@ it('submits through JavaScript and confirms the new document', async () => {
   expect(posts[0].get('message')).toBe('My private message');
 });
 
-it('confirms delivery even when the success page keeps polling', async () => {
-  response += `<script>setInterval(() => fetch('/poll'), 100)</script>`;
-  // Leave time for the network idle wait to expire before the letter deadline.
-  const url = await start(yaml(), { totalMs: 25_000 });
+it('confirms delivery while an image stalls and the success page keeps polling', async () => {
+  response += `<img src="/stall"><script>setInterval(() => fetch('/poll'), 100)</script>`;
+  const url = await start(yaml(), { totalMs: 6000 });
   expect((await post(url, letter())).body).toEqual(ok);
   expect(posts).toHaveLength(1);
-}, 30_000);
+}, 9000);
 
 it.each([200, 500])('checks a delayed fetch confirmation after click_on (HTTP %i)', async (code) => {
   status = code;
@@ -269,10 +276,69 @@ it.each(['title', 'second document'])('checks for bot walls by %s', async (reaso
 it.each(['redirect', 'link'])('stops off-list navigation by %s', async (reason) => {
   redirect = reason === 'redirect';
   if (!redirect) page += `<a href="${offsite}" id="link">More</a>`;
-  const url = await start(redirect ? yaml() : yaml('click_on: {selector: "#link"}\n    - ' + click));
+  const url = await start(redirect ? yaml() : yaml('click_on: {selector: "#link"}'));
   expect((await post(url, letter())).body).toEqual(redirect ? failed : uncertain);
   if (!redirect) expect(offsiteVisits).toBe(0);
   expect(posts).toHaveLength(0);
+});
+
+it.each([click, js])('rejects a second submit after %s before visiting', async (action) => {
+  const url = await start(yaml(action + '\n    - ' + js));
+  expect((await post(url, letter())).body).toEqual(failed);
+  expect(visits).toBe(0);
+  expect(posts).toHaveLength(0);
+});
+
+it.each(['_self', 'child', '_blank'])('blocks a field handler posting to %s before submit', async (target) => {
+  page = form.replace('<form', `<form target="${target}"`).replace('<textarea', '<textarea oninput="this.form.submit()"') +
+    '<iframe name="child"></iframe>';
+  const url = await start(yaml('wait: 0.5\n    - ' + click));
+  const msg = letter();
+  expect((await post(url, msg)).body).toEqual(failed);
+  expect(posts).toHaveLength(0);
+  page = form;
+  expect((await post(url, msg)).body).toEqual(ok);
+  expect(posts).toHaveLength(1);
+}, 12_000);
+
+it('allows a validation POST before submit', async () => {
+  page += `<script>document.querySelector('textarea').oninput = () => fetch('/validate', {method: 'POST'})</script>`;
+  const url = await start(yaml('wait: 0.5\n    - ' + click));
+  expect((await post(url, letter())).body).toEqual(ok);
+  expect(posts).toHaveLength(2);
+});
+
+it.each([
+  "fetch('/drop', { method: 'POST' }).catch(() => {})",
+  "const xhr = new XMLHttpRequest(); xhr.open('POST', '/drop'); xhr.send()",
+  "event.target.target = 'child'; event.target.action = '/drop'; event.target.submit()",
+])('rejects success text when the submit loses its connection (case %#)', async (submit) => {
+  closeConnection = true;
+  page += `<iframe name="child"></iframe><script>
+    document.querySelector('form').onsubmit = (event) => {
+      event.preventDefault();
+      document.body.append('Thank you');
+      ${submit};
+    };
+  </script>`;
+  const url = await start();
+  expect((await post(url, letter())).body).toEqual(uncertain);
+  expect(posts).toHaveLength(1);
+});
+
+it('ignores a background fetch cancelled by the confirmation page', async () => {
+  page += `<script>
+    document.querySelector('form').onsubmit = (event) => {
+      event.preventDefault();
+      const controller = new AbortController();
+      fetch('/submit', {method: 'POST', signal: controller.signal}).catch(() => {});
+      setTimeout(() => { controller.abort(); document.body.append('Thank you'); }, 300);
+    };
+  </script>`;
+  hang = true;
+  const url = await start();
+  expect((await post(url, letter())).body).toEqual(ok);
+  expect(posts).toHaveLength(1);
 });
 
 it('allows an off-list subframe', async () => {
@@ -335,20 +401,22 @@ it('does not click if the journal becomes unwritable', async () => {
 
 it('saves only screenshots, only with the flag and a TEST subject', async () => {
   const msg = letter();
-  msg.fields.$SUBJECT = '  Test delivery';
+  msg.fields.$SUBJECT = 'TEST - please ignore this message';
   const disabled = await start();
   expect((await post(disabled, msg)).body).toEqual(ok);
   expect(existsSync(artifacts)).toBe(false);
   await sender!.shutdown();
   sender!.server.close();
   const url = await start(yaml(), { screenshots: true });
-  const real = letter();
-  real.fields.$SUBJECT = 'Testing services';
-  expect((await post(url, real)).body).toEqual(ok);
-  expect(existsSync(artifacts)).toBe(false);
+  for (const subject of ['Test scores in Alaska', 'test - please ignore', ' TEST - please ignore']) {
+    const real = letter();
+    real.fields.$SUBJECT = subject;
+    expect((await post(url, real)).body).toEqual(ok);
+    expect(existsSync(artifacts)).toBe(false);
+  }
   expect((await post(url, { ...msg, submission_id: crypto.randomUUID() })).body).toEqual(ok);
   expect(readdirSync(join(artifacts, 'X000001')).sort()).toEqual(['after-submit.jpg', 'filled.jpg']);
-  expect(posts).toHaveLength(3);
+  expect(posts).toHaveLength(5);
 }, 20_000);
 
 it('recovers after SIGKILL between the POST and the reply without a second POST', async () => {

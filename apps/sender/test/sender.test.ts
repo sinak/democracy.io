@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { signRelayRequest } from '@dio/core';
+import { noFormOffice, OWN_SENDER_OFFICES, parseFormElements, signRelayRequest } from '@dio/core';
 import { parseMember } from '@dio/form-filler/steps';
+import { browserRunner } from '../src/browser.ts';
 import { openJournal } from '../src/journal.ts';
 import { formEntry, loadMembers } from '../src/members.ts';
 import { createQueue, type QueueConfig, type RunLetter } from '../src/queue.ts';
@@ -89,6 +90,14 @@ it('rejects malformed signed requests before looking up a form', async () => {
   expect(runs).toEqual([]);
 });
 
+it('has a usable form for every office routed to the sender', () => {
+  const loaded = loadMembers('members');
+  for (const id of OWN_SENDER_OFFICES) {
+    expect(loaded.has(id), id).toBe(true);
+    expect(noFormOffice(id), id).toBeUndefined();
+  }
+});
+
 it('serves the real member, including only required variables once, and omits absent offices', async () => {
   const url = await start({ members: loadMembers('members') });
   const response = await post(url, { bio_ids: ['M001153', 'X000003'] }, retrieve);
@@ -108,16 +117,42 @@ it('serves the real member, including only required variables once, and omits ab
 });
 
 it('preserves limits and state sets, and sends numeric option values as strings', () => {
-  const member = parseMember(yaml.replace('value: $PHONE', 'value: $ADDRESS_STATE_POSTAL_ABBREV, options: US_STATES'));
-  expect(formEntry(member).required_actions).toEqual([
+  const member = parseMember(yaml.replace('    - select:', `    - select:
+        - {selector: "#state", value: $ADDRESS_STATE_POSTAL_ABBREV, options: US_STATES, required: true}`));
+  const entry = formEntry(member);
+  expect(parseFormElements(entry).find((e) => e.value === '$MESSAGE')?.maxLength).toBe(25);
+  expect(entry.required_actions).toEqual([
     { value: '$SUBJECT', maxlength: null, options_hash: null },
-    { value: '$MESSAGE', maxlength: null, options_hash: { max_length: 25 } },
-    { value: '$TOPIC', maxlength: null, options_hash: { Science: '42' } },
+    { value: '$MESSAGE', maxlength: 25, options_hash: null },
     { value: '$ADDRESS_STATE_POSTAL_ABBREV', maxlength: null, options_hash: 'US_STATES' },
+    { value: '$TOPIC', maxlength: null, options_hash: { Science: '42' } },
+    { value: '$PHONE', maxlength: null, options_hash: null },
   ]);
 });
 
+it('keeps fill_in limits out of choices and preserves a select choice named max_length', () => {
+  const member = parseMember(yaml.replace('$PHONE', '$ADDRESS_COUNTY, options: {max_length: 30}')
+    .replace('Science: 42', 'max_length: 7'));
+  expect(formEntry(member).required_actions.slice(2)).toEqual([
+    { value: '$TOPIC', maxlength: null, options_hash: { max_length: '7' } },
+    { value: '$ADDRESS_COUNTY', maxlength: null, options_hash: null },
+  ]);
+});
+
+it('requires a topic unless explicitly optional', async () => {
+  const implicit = parseMember(yaml.replace('$TOPIC, required: true', '$TOPIC'));
+  const optional = parseMember(yaml.replace('$TOPIC, required: true', '$TOPIC, required: false'));
+  expect(formEntry(optional).required_actions.map((a) => a.value)).not.toContain('$TOPIC');
+  const url = await start({ members: new Map([['X000001', implicit]]) });
+  expect((await post(url, { ...letter(), fields: { $SUBJECT: 'Hello', $MESSAGE: 'Hello', $PHONE: '555' } })).body)
+    .toEqual({ status: 'error', message: 'Missing parameters ($TOPIC).' });
+});
+
 it.each([
+  ['click_on: {selector: "#send"}', 'click_on: [{selector: "#first"}, {selector: "#send"}]'],
+  ['    - click_on:', '    - click_on: {selector: "#first"}\n    - click_on:'],
+  ['    - click_on:', '    - javascript: "document.forms[0].submit()"\n    - click_on:'],
+  ['click_on: {selector: "#send"}', 'javascript: ["a.click()", "b.requestSubmit()"]'],
   ['X000001', 'X000002'], ['https://example.senate.gov', 'http://example.senate.gov'],
   ['https://example.senate.gov', 'https://senate.gov.evil.com'], ['example.senate.gov', 'example.house.gov'],
   ['visit:', 'wait:'], ['click_on', 'find'], ['    - select:', '    - recaptcha: true\n    - select:'], ['Thanks', '""'],
@@ -336,6 +371,22 @@ it('finishes a letter when the client disconnects and joins a repeated id', asyn
   expect(journal().map((e) => e.state)).toEqual(['submitting', 'success']);
 });
 
+it('builds from the repo root when push.sh is started elsewhere', () => {
+  const deploy = join(dir, 'apps/sender/deploy');
+  mkdirSync(join(deploy, 'cloudflared'), { recursive: true });
+  for (const file of ['seccomp_profile.json', 'sender.env', 'cloudflared/config.yml', 'cloudflared/credentials.json']) {
+    writeFileSync(join(deploy, file), 'fixture');
+  }
+  const script = join(deploy, 'push.sh');
+  writeFileSync(script, readFileSync('deploy/push.sh'));
+  // Stop at the build. No remote commands are on PATH.
+  symlinkSync('/usr/bin/dirname', join(dir, 'dirname'));
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\npwd\nexit 42\n', { mode: 0o755 });
+  const result = spawnSync('/bin/bash', [script, 'example.test'], { cwd: deploy, env: { PATH: dir }, encoding: 'utf8' });
+  expect(result.status).toBe(42);
+  expect(result.stdout.trim()).toBe(dir);
+});
+
 it('accepts a JavaScript submit, refuses a short secret and checks concurrency at startup', () => {
   const folder = join(dir, 'members');
   mkdirSync(folder);
@@ -343,6 +394,12 @@ it('accepts a JavaScript submit, refuses a short secret and checks concurrency a
   expect([...loadMembers(folder).keys()]).toEqual(['X000001']);
   expect(() => createSender({ members, journalPath, secret: 'x'.repeat(31), run: deliver })).toThrow();
   expect(() => createSender({ members, journalPath, secret, run: deliver, concurrency: 0 })).toThrow();
+});
+
+it('reports busy when the Chromium executable is missing', async () => {
+  const runner = browserRunner({ executablePath: join(dir, 'missing') });
+  const url = await start({ run: runner.run });
+  expect(await post(url, letter())).toEqual({ status: 503, body: { error: 'busy' } });
 });
 
 it('reports the failed startup check without printing the secret or member contents', async () => {
@@ -364,6 +421,7 @@ it('reports the failed startup check without printing the secret or member conte
   expect(startupError({ SENDER_SECRET: 'too-short' })).toBe('Invalid sender secret.');
   expect(startupError({ SENDER_JOURNAL: '' })).toBe('Missing journal path.');
   expect(startupError({ SENDER_JOURNAL: dir })).toBe('Could not open the sender journal.');
+  expect(startupError({ PLAYWRIGHT_BROWSERS_PATH: dir })).toBe('Could not start Chromium and open a blank page.');
   writeFileSync(join(folder, 'X000001.yaml'), 'contact_form: [broken');
   expect(startupError({})).toBe('Invalid member file X000001.yaml.');
 });

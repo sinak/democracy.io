@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the repo root after make-tunnel.sh and creating sender.env.
+# Run after make-tunnel.sh and creating sender.env.
 set -euo pipefail
 target="${1:?usage: push.sh user@droplet}"
 dir=/opt/dio-sender
@@ -12,6 +12,7 @@ test -s "$here/cloudflared/credentials.json" && test -s "$here/cloudflared/confi
   echo "Run make-tunnel.sh first."
   exit 1
 }
+cd "$here/../../.."
 npm run build --workspace apps/sender
 ssh "$target" 'bash -s' <<'REMOTE'
 set -euo pipefail

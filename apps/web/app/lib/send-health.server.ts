@@ -8,6 +8,7 @@
 // hold field names or our own wording, or that we can't place, and then only
 // after scrub() and a length cap.
 import { noFormLabel, noFormOffice } from "@dio/core";
+import { NOT_SENT } from "./message-copy";
 import { CAPTCHA_GIVE_UP_HOURS, SEND_RANGES, STUCK_AFTER_MINUTES, type SendRange } from "./send-health";
 
 export { SEND_RANGES, type SendRange };
@@ -37,13 +38,16 @@ const CATEGORY = `CASE
   WHEN delivery_error = 'no_contact_form' THEN 'no_form'
   WHEN delivery_error = 'captcha_after_retry' THEN 'captcha_retry'
   WHEN delivery_error = 'captcha_required' THEN 'captcha_required'
+  WHEN delivery_error = 'bot_wall' THEN 'bot_wall'
+  WHEN delivery_error GLOB 'over_limit ($*)' THEN 'over_limit'
+  WHEN delivery_error = 'no_form_definition' THEN 'no_form_definition'
   WHEN delivery_error = 'submitted_unconfirmed' THEN 'submitted_unconfirmed'
   WHEN lower(delivery_error) LIKE 'sender %' THEN 'relay'
   WHEN instr(lower(delivery_error), 'captcha') > 0 THEN 'captcha_failed'
   WHEN instr(lower(delivery_error), 'error has occurred while filling out the remote form') > 0 THEN 'form_fill'
   WHEN lower(delivery_error) LIKE 'missing parameter%' AND instr(lower(delivery_error), 'topic') > 0 THEN 'missing_topic'
   WHEN lower(delivery_error) LIKE 'missing parameter%' THEN 'missing_fields'
-  WHEN lower(delivery_error) LIKE 'relay %' OR lower(delivery_error) LIKE 'form lookup %'
+  WHEN lower(delivery_error) LIKE 'relay %' OR lower(delivery_error) LIKE 'form lookup returned%'
     OR lower(delivery_error) LIKE 'delivery relay%' OR lower(delivery_error) LIKE 'http 5%' THEN 'relay'
   WHEN lower(trim(delivery_error)) IN ('error', 'unknown', 'failed', 'failure') THEN 'bare'
   ELSE 'other' END`;
@@ -54,7 +58,10 @@ export const REASONS: Record<string, string> = {
   missing_fields: "The office's form needs a field we didn't send",
   relay: "Couldn't reach the sending service",
   captcha_retry: "Retried later, and the office asked for a CAPTCHA with nobody there to solve it",
-  captcha_required: "The office asked for a CAPTCHA we can't solve",
+  captcha_required: NOT_SENT.captcha_required.note,
+  bot_wall: "The office's website blocks automated visits",
+  over_limit: "A field was too long for the office's form",
+  no_form_definition: "Our sender has no form for this office",
   submitted_unconfirmed: "The office's website didn't confirm receipt",
   captcha_failed: "The CAPTCHA answer was rejected",
   no_form: "Office has no contact form we can use",

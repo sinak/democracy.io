@@ -85,6 +85,15 @@ describe("message copy emails", () => {
     expect(m.text).toContain("their own greeting");
     expect(m.subject).toBe("Your message to Congress: Fund the library");
   });
+  it("keeps delivered offices in a mixed copy and gives the unconfirmed office its own note", () => {
+    const mail = fullCopyEmail({
+      ...req, recipients: ["Senator A", "Senator C", "Representative B"], unconfirmed: [{ name: "Senator C" }],
+    });
+    expect(mail.text).toContain("Representative B gets the same letter");
+    expect(mail.text).toContain("Senator C — We tried to send it");
+    expect(mail.text).toContain("call the Capitol switchboard at (202) 224-3121.");
+    expect(mail.text).not.toContain("tel:");
+  });
   it("never puts a guest's words in the email, only a link", () => {
     const m = linkCopyEmail(req, "https://democracy.io/copy?t=tok");
     const all = [m.subject, m.text, ...m.paragraphs, m.footnote ?? ""].join("\n");

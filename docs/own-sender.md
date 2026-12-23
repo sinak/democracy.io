@@ -81,6 +81,11 @@ produce a duplicate.
 
 ## Add or update an office
 
+**Before listing the first office**, update `apps/web/app/routes/privacy.tsx`
+to explain which letters use our sender. It currently says every letter goes
+through Action Network. Update `apps/web/app/routes/about.tsx` too. It says
+we always show a CAPTCHA, but our sender stops when a form asks for one.
+
 1. Copy the current contact-congress YAML for that bioguide ID into
    `apps/sender/members/`. Review the office URL, field names, topic values,
    length limits, submit step and confirmation check.
@@ -143,8 +148,12 @@ after the outcome email goes out.
 
 ## Roll back an office
 
-Wait for the delivery queue to drain and check in-flight resends first.
-Remove the office from the list and redeploy the web app. A queued letter
-uses the route in effect when the job runs, so a job still waiting then
-goes to Phantom. Phantom cannot check the sender's journal. Preserve the
-volume and avoid replaying any letter that may already have been submitted.
+Remove the office from the list and redeploy the web app. New letters go
+through Phantom. Queued retries and held letters that used our sender stay
+with it, even for an office on Phantom's reCAPTCHA list. Only our sender
+can check its journal for an earlier attempt.
+
+Keep the sender running with its settings, the office's YAML and the journal
+volume until those letters finish. Never replay them through Phantom.
+Letters tried only through Phantom can still switch to our sender if you
+add the office again.

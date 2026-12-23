@@ -2,7 +2,8 @@ import { noFormOffice, ownSenderOffice } from "@dio/core";
 import { useEffect, useRef } from "react";
 import { data, Form, Link, redirect, useNavigation, useRevalidator } from "react-router";
 import { clearPageProblem, notePageProblem, openFeedback } from "~/lib/feedback-context";
-import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS, unconfirmedNote } from "~/lib/message-copy";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS, NOT_SENT, notSentStatus } from "~/lib/message-copy";
+import { DeliveryNote, OfficeFallback } from "~/components/delivery-note";
 import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
@@ -112,7 +113,7 @@ async function currentOutcomes(outcomes: Outcome[]) {
   }
   const current = outcomes.map((o): Outcome => {
     const status = now.get(o.id);
-    if (status === "queued_an" || status === "submitted_unconfirmed" || status === "captcha_required") return { ...o, status, captchaUrl: undefined };
+    if (status === "queued_an" || status === "submitted_unconfirmed" || notSentStatus(status)) return { ...o, status, captchaUrl: undefined };
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error" || status === "held" || status === "cancelled") return { ...o, status, captchaUrl: undefined };
@@ -164,7 +165,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 const STATUS: Record<Outcome["status"], { text: string; tone: string }> = {
-  captcha_required: { text: "Not sent", tone: "text-danger" },
+  ...NOT_SENT,
   submitted_unconfirmed: { text: "Delivery unconfirmed", tone: "text-body" },
   success: { text: "Delivered", tone: "text-success" },
   queued_an: { text: ACTION_NETWORK_STATUS, tone: "text-body" },
@@ -193,8 +194,8 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const { captchas, allDone, delivered, held, onItsWay } = deliverySummary(result.outcomes);
   useEmbedSent(Boolean(embed) && allDone && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
   const unconfirmed = result.outcomes.some((o) => o.status === "submitted_unconfirmed");
-  const captchaRequired = result.outcomes.some((o) => o.status === "captcha_required");
-  const failed = result.outcomes.filter((o) => o.status === "error" || o.status === "captcha_required").map((o) => o.bioguideId);
+  const notSent = result.outcomes.some((o) => notSentStatus(o.status));
+  const failed = result.outcomes.filter((o) => o.status === "error" || notSentStatus(o.status)).map((o) => o.bioguideId);
   // An office that didn't accept the message turns the Feedback button into "Report a problem", with those offices attached.
   const failedKey = failed.join(",");
   useEffect(() => {
@@ -248,10 +249,11 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           <p className="mt-3 text-lg text-body">
             {allDone && held.length > 0
               ? `${held.length === 1 ? `${held[0].name}'s contact form isn't` : `${held.length} offices' contact forms aren't`} working right now, so we've saved your message. We usually fix broken forms within a day or two, then we'll send it and email you when it's delivered. If it still can't go through after ${HOLD_DAYS} days, we'll email you other ways to reach the office.${
-                  failed.length > 0 ? ` ${failed.length === 1 ? "One more office" : `${failed.length} more offices`} didn't accept it: see below.` : ""
+                  unconfirmed || notSent ? " See each office's status below."
+                    : failed.length > 0 ? ` ${failed.length === 1 ? "One more office" : `${failed.length} more offices`} didn't accept it: see below.` : ""
                 }`
-              : allDone && (unconfirmed || captchaRequired)
-                ? "See each office's status below."
+              : allDone && (unconfirmed || notSent)
+                ? result.outcomes.length > 1 ? "See each office's status below." : null
                 : allDone
                   ? onItsWay === 0
                     ? failed.length === 0
@@ -277,13 +279,8 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <span className="font-semibold">{o.name}</span>
                 <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
               </div>
-              {o.status === "submitted_unconfirmed" && <p className="text-sm text-body">{unconfirmedNote(loaderData.offices[o.bioguideId]?.phone)}</p>}
+              <DeliveryNote status={o.status} office={loaderData.offices[o.bioguideId]} />
               {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
-              {o.status === "captcha_required" && (
-                <p className="text-sm text-body">
-                  We can't solve this office's CAPTCHA. <OfficeFallback office={loaderData.offices[o.bioguideId]} />
-                </p>
-              )}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">
                   <input type="hidden" name="r" value={r} />
@@ -437,20 +434,4 @@ function headline(delivered: number, held: number, failed: number, total: number
   if (delivered === 0) return held === total ? "We've saved your message, and we'll send it soon." : "Your message hasn't gone through yet.";
   if (delivered < total) return `Your message is on its way to ${delivered} of ${total} offices.`;
   return "Your message is on its way.";
-}
-
-function OfficeFallback({ office }: { office?: { contactUrl: string | null; phone: string | null } }) {
-  if (!office || (!office.contactUrl && !office.phone)) return null;
-  return (
-    <>
-      {office.contactUrl && (
-        <>
-          Use the office's <a href={office.contactUrl} target="_blank" rel="noopener noreferrer">own contact form</a>
-        </>
-      )}
-      {office.contactUrl && office.phone ? " or call " : office.phone ? "Call " : ""}
-      {office.phone && <a href={`tel:${office.phone}`}>{office.phone}</a>}
-      .
-    </>
-  );
 }

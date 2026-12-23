@@ -2,6 +2,7 @@ import { createCookie } from "react-router";
 import { randomToken, signValue, verifyValue } from "./crypto.server";
 import { sessionSecret } from "./flow.server";
 import { heldStatusSql } from "./held-letters.server";
+import { senderOutcome, type NOT_SENT } from "./message-copy";
 import type { SendOutcome } from "./send.server";
 
 const RECEIPT_TTL = 6 * 3600;
@@ -12,7 +13,7 @@ export const SAVE_PATH = /^\/account\?save=([0-9a-f]{32})$/;
 export interface Outcome {
   id: string;
   name: string;
-  status: SendOutcome["status"] | "cancelled" | "submitted_unconfirmed" | "captcha_required";
+  status: SendOutcome["status"] | "cancelled" | "submitted_unconfirmed" | keyof typeof NOT_SENT;
   captchaUrl?: string;
   bioguideId: string;
 }
@@ -37,7 +38,7 @@ export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"
     outcomes: outcomes.map((o) => ({
       id: o.submissionId,
       name: o.recipientName,
-      status: o.error === "submitted_unconfirmed" || o.error === "captcha_required" ? o.error : o.status,
+      status: senderOutcome(o.error) ?? o.status,
       captchaUrl: o.captchaUrl,
       bioguideId: o.bioguideId,
     })),
@@ -91,7 +92,7 @@ async function serializeSends(sends: GuestSend[], now: number) {
 }
 
 export async function guestSendHeaders(request: Request, outcomes: SendOutcome[]) {
-  if (!outcomes.some(({ status, error }) => status !== "error" || error === "submitted_unconfirmed")) return undefined;
+  if (!outcomes.some(({ status, error }) => status !== "error" || senderOutcome(error) === "submitted_unconfirmed")) return undefined;
   return { "Set-Cookie": await rememberGuestSend(request, outcomes) };
 }
 

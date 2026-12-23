@@ -1,5 +1,5 @@
 // Each office uses one signed service, either our sender or the fixed-IP relay to Phantom.
-import { ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
@@ -18,6 +18,11 @@ export function relayConfig(env: Pick<AppEnv, "RELAY_URL" | "RELAY_SECRET" | "SE
     secret: env.RELAY_SECRET,
     sender: { url: env.SENDER_URL, secret: env.SENDER_SECRET },
   };
+}
+
+/** Only our sender can check its journal for a previous attempt. */
+export function pinSender(cfg: RelayConfig, id: string): RelayConfig {
+  return { ...cfg, ownOffices: new Set(cfg.ownOffices ?? OWN_SENDER_OFFICES).add(id) };
 }
 
 export class RelayUnavailableError extends Error {
@@ -257,6 +262,16 @@ function toResult(raw: { status?: string; url?: string; uid?: string; message?: 
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
   const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
+  if (ownSenderOffice(bioguideId, ownOffices)) {
+    if (raw?.status === "success") return { status: "success" };
+    const message = raw?.message;
+    if (raw?.status === "error" && typeof message === "string" && (
+      ["An error has occurred while filling out the remote form", "submitted_unconfirmed", "captcha_required", "bot_wall", "no_form_definition"].includes(message) ||
+      /^Missing parameters \(\$[A-Z0-9_]+(?:, \$[A-Z0-9_]+)*\)\.$/.test(message) ||
+      /^over_limit \(\$[A-Z0-9_]+\)$/.test(message)
+    )) return { status: "error", error: message };
+    throw new RelayUnavailableError("Sender unreachable: Invalid response");
+  }
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: raw.message ?? `HTTP ${res.status}` };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.

@@ -14,10 +14,17 @@ CREATE TABLE held_letters_new (
   notify TEXT CHECK (notify IS NULL OR notify IN ('delivered', 'expired', 'no_form', 'captcha', 'queued_an', 'submitted_unconfirmed')),
   outcome_at TEXT,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  via TEXT CHECK (via IS NULL OR via = 'sender')
 );
 
-INSERT INTO held_letters_new SELECT * FROM held_letters;
+INSERT INTO held_letters_new (
+  submission_id, bioguide_id, payload, state, claim, attempts, next_try_at, queued_at,
+  started_at, last_tried_at, notify, outcome_at, created_at, expires_at
+)
+SELECT submission_id, bioguide_id, payload, state, claim, attempts, next_try_at, queued_at,
+       started_at, last_tried_at, notify, outcome_at, created_at, expires_at
+FROM held_letters;
 DROP TABLE held_letters;
 ALTER TABLE held_letters_new RENAME TO held_letters;
 

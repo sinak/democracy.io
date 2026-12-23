@@ -24,6 +24,7 @@ const sender = createSender({
   run: browser.run,
   log: console.log,
 });
+await browser.check();
 sender.server.listen(Number(env.PORT ?? 8788), env.HOST ?? '127.0.0.1', () => { starting = false; });
 
 process.once('SIGTERM', async () => {

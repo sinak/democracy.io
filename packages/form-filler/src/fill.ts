@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Locator, Request, Response } from "playwright";
-import { BIOGUIDE, SUBMITS, allowedUrl, expectedOptions, isStub, looksBlocked, option, type Item, type Member, type Step } from "./steps.ts";
+import { BIOGUIDE, SUBMITS, allowedUrl, expectedOptions, isStub, looksBlocked, option, submitCount, type Item, type Member, type Step } from "./steps.ts";
 
 const CAPTCHA = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile, img[src*="captcha" i]';
 
@@ -31,7 +31,7 @@ export interface FillOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   deadline?: () => number;
-  beforeSubmit?: () => Promise<void>;
+  beforeSubmit?: (canSubmit?: () => boolean) => Promise<void>;
   onStep?: (step: Step) => void;
 }
 
@@ -54,13 +54,15 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
   let submitted = false;
   let blocked = false;
   let offSite = false;
+  let earlyPost = false;
+  let requestFailed = false;
   let lastStatus: number | null = null;
   let context: BrowserContext | undefined;
   const close = () => context?.close().catch(() => undefined);
   const allowed = (url: string) => allowedUrl(url, allowHosts, strict);
   const timeout = (limit = timeoutMs) => {
     signal?.throwIfAborted();
-    if (offSite || blocked) throw new Error("Navigation stopped.");
+    if (offSite || blocked || earlyPost) throw new Error("Navigation stopped.");
     const ms = Math.min(limit, (options.deadline?.() ?? Infinity) - Date.now());
     if (ms <= 0) throw new Error("Time limit reached.");
     return ms;
@@ -68,7 +70,8 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
   // Only the CLI uses the detailed report. The sender consumes the outcome alone.
   function result(status: string, extra: { notes?: string[]; httpStatus?: number | null } = {}, field?: string) {
     const outcome: Outcome = submitted
-      ? status === "delivered" && !offSite ? "success" : "unconfirmed"
+      ? status === "delivered" && !offSite && !requestFailed ? "success" : "unconfirmed"
+      : earlyPost ? "not_submitted"
       : blocked || status === "blocked" ? "bot_wall"
       : status === "captcha" ? "captcha_required"
       : field ? "over_limit" : "not_submitted";
@@ -77,6 +80,7 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
       report: { bioguide: member.bioguide, status, sent: send && submitted, notes, ...extra, at: new Date().toISOString() },
     };
   }
+  if (strict && submitCount(member) > 1) return result("error");
   if (isStub(member)) return result("skipped", { notes: ["This office takes messages through CWC, not a web form."] });
 
   let shot = async (_name: string) => {};
@@ -99,18 +103,27 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
     }
     if (strict) {
       page.on("popup", (popup) => void popup.close().catch(() => undefined));
-      await page.route("**/*", async (route) => {
+      // A form can also target a new window's first navigation.
+      await context.route("**/*", async (route) => {
         const req = route.request();
         if (req.isNavigationRequest()) {
           const frame = navigationFrame(req);
-          if (!frame || (frame === page.mainFrame() && !allowed(req.url()))) {
-            offSite = true;
+          if (!submitted && req.method() !== "GET") earlyPost = true;
+          if (!frame || (frame === page.mainFrame() && !allowed(req.url()))) offSite = true;
+          if (earlyPost || offSite) {
             await route.abort().catch(() => undefined);
             void close();
             return;
           }
         }
         await route.continue().catch(() => undefined);
+      });
+      page.on("requestfailed", (req) => {
+        const type = req.resourceType();
+        if (!submitted || req.method() === "GET" || !["fetch", "xhr", "document"].includes(type) || !allowed(req.url())) return;
+        // Navigation often cancels background requests.
+        if (type !== "document" && req.failure()?.errorText === "net::ERR_ABORTED") return;
+        requestFailed = true;
       });
       // Redirect hops skip routing.
       page.on("framenavigated", (frame) => {
@@ -199,12 +212,15 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
           }
         }
         timeout();
-        await options.beforeSubmit?.();
+        await options.beforeSubmit?.(() => !earlyPost);
+        if (earlyPost) return result("error");
         submitted = true;
         if (strict) lastStatus = null;
       }
       timeout();
-      if (button) {
+      if (button && strict) {
+        await button.click({ timeout: timeout(), noWaitAfter: true });
+      } else if (button) {
         await Promise.all([
           page.waitForLoadState("load", { timeout: timeout(20_000) }).catch(() => undefined),
           button.click({ timeout: timeout() }),
@@ -213,11 +229,8 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
         javascriptSubmit = true;
         await frame.evaluate(String(item.value));
       }
-      // Polling can keep a confirmation page busy indefinitely.
-      await page.waitForLoadState("networkidle", { timeout: timeout(15_000) }).catch((error) => {
-        if (strict && error.name !== "TimeoutError") throw error;
-      });
-      if (strict) timeout();
+      // The sender waits for the confirmation below. Polling can keep the page busy indefinitely.
+      if (!strict) await page.waitForLoadState("networkidle", { timeout: timeout(15_000) }).catch(() => undefined);
     }
 
     for (const step of member.steps) {
@@ -324,12 +337,15 @@ export async function fillForm(browser: Browser, member: Member, vars: Record<st
       }
     }
     if ((javascriptSubmit || (strict && submitted)) && want && !alreadyVisible) {
-      // A submit can return before navigation or an AJAX confirmation.
+      // Allow for navigation or AJAX, reserving time to settle and check the result.
+      const wait = strict ? Math.max(1, Math.min(15_000 + timeoutMs, timeout(Infinity) - 2_000)) : timeout();
       await page.waitForFunction(
         (text) => document.body?.innerText.toLowerCase().includes(text),
-        String(want).toLowerCase(), { timeout: timeout() },
+        String(want).toLowerCase(), { timeout: wait },
       ).catch(() => undefined);
     }
+    // A form can show success just before its POST fails.
+    if (strict && submitted) await sleep(Math.min(1_000, Math.max(0, timeout(Infinity) - 500)), undefined, { signal });
     await shot("after-submit.jpg");
     if (!submitted) return result(send ? "error" : "dry_run_ok", { notes: [...notes, "The YAML has no click_on step."] });
     let found = await (strict && alreadyVisible ? confirmationVisible() : successVisible()).catch(() => false);

@@ -11,9 +11,10 @@ import { readEmbed } from "~/lib/embed";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
-import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
+import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
+import { logSendError } from "~/lib/send.server";
 import { hit } from "~/lib/rate-limit.server";
 
 export function meta() {
@@ -137,11 +138,13 @@ export async function action({ request }: Route.ActionArgs) {
 
   const claimed = await claimPendingSend(env.DB, token);
   if (!claimed) return data({ errors: ["This message was already sent from another tab."] }, { status: 409 });
-  // Only add it to an account's history if that account owns the email the link went to.
-  const user = await getUser(env.DB, request);
-  const owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
-  let outcomes;
+  let user, owner, outcomes;
   try {
+    // Make sure we can sign the receipt before contacting an office.
+    sessionSecret();
+    user = await getUser(env.DB, request);
+    // Only add it to an account's history if it owns the email the link went to.
+    owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
     outcomes = await deliver({
       address: pending.address,
       picked,
@@ -158,7 +161,11 @@ export async function action({ request }: Route.ActionArgs) {
     await releasePendingSend(env.DB, claimed.id);
     return data({ errors: ["Something went wrong before your message was sent. Nothing went out: please try again."] }, { status: 500 });
   }
-  await finishPendingSend(env.DB, claimed.id);
+  try {
+    await finishPendingSend(env.DB, claimed.id);
+  } catch (err) {
+    logSendError("Could not clear pending message", picked.map((l) => l.bioguideId).join(","), err);
+  }
   const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner));
   // A signed-in visitor with a different email is neither the owner nor a guest.
   const guest = !user && !readEmbed(new URL(request.url).searchParams);

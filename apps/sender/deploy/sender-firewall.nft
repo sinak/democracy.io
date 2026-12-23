@@ -1,0 +1,24 @@
+# Replace only our table, in one transaction.
+table inet dio_sender
+delete table inet dio_sender
+
+table inet dio_sender {
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        iifname "dio-sender0" ct state established,related accept
+        # br_netfilter can send the tunnel's connection to the sender through here.
+        iifname "dio-sender0" oifname "dio-sender0" accept
+        iifname "dio-sender0" ip daddr {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+            169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 192.0.0.0/24,
+            198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4
+        } drop
+        iifname "dio-sender0" ip6 daddr { ::1, fc00::/7, fe80::/10, ff00::/8, 64:ff9b::/96 } drop
+    }
+
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname "dio-sender0" ct state established,related accept
+        iifname "dio-sender0" drop
+    }
+}

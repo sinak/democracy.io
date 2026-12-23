@@ -4,6 +4,8 @@ services:
   sender:
     build: .
     env_file: sender.env
+    networks: [sender]
+    dns: [1.1.1.1, 1.0.0.1]
     init: true
     restart: unless-stopped
     security_opt:
@@ -18,6 +20,8 @@ services:
       options: { max-size: "10m", max-file: "5" }
   cloudflared:
     image: cloudflare/cloudflared:latest
+    networks: [sender]
+    dns: [1.1.1.1, 1.0.0.1]
     restart: unless-stopped
     command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
     volumes:
@@ -26,5 +30,12 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+networks:
+  sender:
+    name: dio-sender
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: dio-sender0
 volumes:
   journal:

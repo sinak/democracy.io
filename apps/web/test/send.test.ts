@@ -201,6 +201,121 @@ describe("sendMessages", () => {
   });
 });
 
+describe("failures during a send", () => {
+  const relay = { url: "http://relay.test", secret: SECRET };
+
+  it("retries two failed writes without contacting the office again", async () => {
+    // SQLite counts the trigger's insert in total_changes() even after ABORT rolls it back.
+    await db.prepare("CREATE TABLE attempts (id TEXT)").run();
+    const before = await db.prepare("SELECT total_changes() AS n").first<number>("n");
+    await db.prepare(`CREATE TRIGGER reject_twice BEFORE INSERT ON message_submissions WHEN total_changes() < ${before! + 2}
+      BEGIN INSERT INTO attempts VALUES (NEW.id); SELECT RAISE(ABORT, 'temporary failure'); END`).run();
+    const seen: Array<{ path: string; body: unknown }> = [];
+    try {
+      const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+        db, relay, defaultCampaignTag: "d", fetchImpl: fakeRelay({ S001150: () => json({ status: "success" }) }, seen),
+      });
+      expect(seen).toHaveLength(1);
+      expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(out.submissionId).first())
+        .toEqual({ delivery_status: "success" });
+    } finally {
+      await db.prepare("DROP TRIGGER reject_twice").run();
+      await db.prepare("DROP TABLE attempts").run();
+    }
+  });
+
+  it("keeps a CAPTCHA usable if the submission ID was already saved", async () => {
+    // Put the row in place just before the insert, as if the first write's reply was lost.
+    await db.prepare(`CREATE TRIGGER already_saved BEFORE INSERT ON message_submissions WHEN NEW.endpoint = '/write'
+      BEGIN
+        INSERT INTO message_submissions (id, batch_id, endpoint, bioguide_id, subject, message_body, subject_length,
+          message_length, delivery_status, delivery_uid)
+        VALUES (NEW.id, NEW.batch_id, 'prior', NEW.bioguide_id, NEW.subject, NEW.message_body, NEW.subject_length,
+          NEW.message_length, NEW.delivery_status, NEW.delivery_uid);
+      END`).run();
+    try {
+      const fetchImpl = fakeRelay({
+        S001150: () => json({ status: "captcha_needed", url: "https://captcha/image", uid: "abc" }),
+        "captcha:right": () => json({ status: "success" }),
+      });
+      const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, { db, relay, defaultCampaignTag: "d", fetchImpl });
+      expect(out.status).toBe("captcha_needed");
+      expect((await solveCaptcha({ db, relay, fetchImpl }, out.submissionId, "right")).status).toBe("success");
+    } finally {
+      await db.prepare("DROP TRIGGER already_saved").run();
+    }
+  });
+
+  it.each([
+    ["success", () => json({ status: "success" }), "success"],
+    ["queued", () => json({}, 503), "queued"],
+    ["held", () => json({ status: "error", message: "An error has occurred while filling out the remote form" }), "error"],
+    ["captcha_needed", () => json({ status: "captcha_needed", url: "https://captcha/image", uid: "abc" }), "error"],
+  ] as const)("returns the usable outcome when the %s write fails", async (status, reply, expected) => {
+    await db.prepare(`CREATE TRIGGER reject_submission BEFORE INSERT ON message_submissions
+      BEGIN SELECT RAISE(ABORT, 'private SQL detail'); END`).run();
+    const seen: Array<{ path: string; body: unknown }> = [];
+    const queued: QueuedDelivery[] = [];
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const [out] = await sendMessages({ ...base, recipients: [base.recipients[0]] }, {
+        db, relay, defaultCampaignTag: "d", hold: { secret: SECRET },
+        queue: { send: async (job) => void queued.push(job) },
+        fetchImpl: fakeRelay({ S001150: reply }, seen),
+      });
+      expect(seen).toHaveLength(1);
+      expect(out.status).toBe(expected);
+      expect(out.captchaUrl).toBeUndefined();
+      expect(queued.map((job) => job.submissionId)).toEqual(status === "queued" ? [out.submissionId] : []);
+      expect(await db.prepare("SELECT id FROM message_submissions WHERE id = ?").bind(out.submissionId).first()).toBeNull();
+      expect(await db.prepare("SELECT submission_id FROM held_letters WHERE submission_id = ?").bind(out.submissionId).first()).toBeNull();
+      expect(log.mock.calls).toEqual([[expect.any(String), "S001150", "Error"]]);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private SQL detail");
+    } finally {
+      log.mockRestore();
+      await db.prepare("DROP TRIGGER reject_submission").run();
+    }
+  });
+
+  it("keeps all three outcomes when only one office's write fails", async () => {
+    await db.prepare(`CREATE TRIGGER reject_one BEFORE INSERT ON message_submissions
+      WHEN NEW.bioguide_id = 'K000397' BEGIN SELECT RAISE(ABORT, 'write failed'); END`).run();
+    const seen: Array<{ path: string; body: any }> = [];
+    try {
+      const out = await sendMessages(base, {
+        db, relay, defaultCampaignTag: "d",
+        fetchImpl: fakeRelay({
+          S001150: () => json({ status: "success" }),
+          K000397: () => json({ status: "success" }),
+          P000145: () => json({ status: "captcha_needed", url: "https://captcha/image", uid: "abc" }),
+        }, seen),
+      });
+      expect(out.map((o) => [o.bioguideId, o.status])).toEqual([
+        ["S001150", "success"], ["K000397", "success"], ["P000145", "captcha_needed"],
+      ]);
+      expect(seen.map((s) => s.body.bio_id).sort()).toEqual(["K000397", "P000145", "S001150"]);
+      const rows = await db.prepare("SELECT bioguide_id FROM message_submissions WHERE id IN (?, ?, ?) ORDER BY bioguide_id")
+        .bind(...out.map((o) => o.submissionId)).all();
+      expect(rows.results).toEqual([{ bioguide_id: "P000145" }, { bioguide_id: "S001150" }]);
+    } finally {
+      await db.prepare("DROP TRIGGER reject_one").run();
+    }
+  });
+
+  it("keeps other deliveries when one office's letter cannot be prepared", async () => {
+    const broken = { ...base.recipients[1], get fields(): never { throw new Error("Missing office fields"); } };
+    const seen: Array<{ path: string; body: any }> = [];
+    const out = await sendMessages({ ...base, recipients: [base.recipients[0], broken, base.recipients[2]] }, {
+      db, relay, defaultCampaignTag: "d",
+      fetchImpl: fakeRelay({ S001150: () => json({ status: "success" }), P000145: () => json({ status: "success" }) }, seen),
+    });
+    expect(out.map((o) => [o.bioguideId, o.status])).toEqual([
+      ["S001150", "success"], ["K000397", "error"], ["P000145", "success"],
+    ]);
+    expect(seen.map((s) => s.body.bio_id).sort()).toEqual(["P000145", "S001150"]);
+  });
+});
+
 describe("validateSend", () => {
   it("explains what's missing in plain words", () => {
     expect(validateSend({ subject: "", message: "hi", recipients: [], sender: { firstName: "", lastName: "", email: "nope" } })).toEqual([

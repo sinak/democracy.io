@@ -81,11 +81,6 @@ produce a duplicate.
 
 ## Add or update an office
 
-**Before listing the first office**, update `apps/web/app/routes/privacy.tsx`
-to explain which letters use our sender. It currently says every letter goes
-through Action Network. Update `apps/web/app/routes/about.tsx` too. It says
-we always show a CAPTCHA, but our sender stops when a form asks for one.
-
 1. Copy the current contact-congress YAML for that bioguide ID into
    `apps/sender/members/`. Review the office URL, field names, topic values,
    length limits, submit step and confirmation check.
@@ -111,7 +106,7 @@ The sender needs its own new droplet (about $24 a month). It hasn't been
 created yet. Keep the relay on its existing droplet. The deployment files
 live in `apps/sender/deploy/`.
 
-1. Create the sender droplet and install Docker and Compose. Use the supplied seccomp
+1. Create the sender droplet and install Docker, Compose and nftables. Use the supplied seccomp
    profile for Chromium. On Ubuntu 24.04 the deployment requires
    `kernel.apparmor_restrict_unprivileged_userns=0`. This changes a host-wide
    restriction. Review it on the droplet before persisting it in
@@ -136,6 +131,20 @@ live in `apps/sender/deploy/`.
 5. Monitor the sender endpoint directly. The site's `/health` checks the
    sender alongside D1 and the relay, but sender downtime alone leaves
    the site's status and HTTP code unchanged.
+
+## Sender firewall
+
+The sender and cloudflared share the IPv4 bridge `dio-sender0`. They can
+reach each other and the public internet, including the public DNS servers.
+The firewall blocks new connections from that bridge to the droplet on any
+address, to private and link-local networks, and to the metadata service.
+
+`push.sh` loads the rules on every deploy. At boot, Docker requires
+`dio-sender-firewall.service` to load them first. Check with
+`systemctl is-enabled dio-sender-firewall.service` and
+`nft list table inet dio_sender`. The deploy also checks the sender's
+`/health`, public DNS and HTTPS, and fails if the sender can connect to
+metadata on port 80 or to the bridge gateway on port 22.
 
 ## Logs and privacy
 

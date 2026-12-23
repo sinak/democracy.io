@@ -18,7 +18,7 @@ import {
   recipientName,
 } from "~/lib/flow.server";
 import { messageMaxLength, officeErrors, phoneRequired, prefixOptions, topicOptions } from "~/lib/potc.server";
-import { formatPhone, validateSend } from "~/lib/send.server";
+import { formatPhone, logSendError, validateSend } from "~/lib/send.server";
 import { hasUnit, withUnit } from "~/lib/address.server";
 import { MAX_MESSAGE, MAX_NAME, MAX_SUBJECT, ORGANIZER_UPDATES } from "~/lib/constants";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
@@ -283,13 +283,17 @@ export async function action({ request }: Route.ActionArgs) {
   });
 
   if (user && form.get("saveDetails") === "on") {
-    await env.DB.prepare(
-      `INSERT INTO saved_details (user_id, name_prefix, first_name, last_name, phone, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (user_id) DO UPDATE SET name_prefix = excluded.name_prefix, first_name = excluded.first_name,
-         last_name = excluded.last_name, phone = excluded.phone, updated_at = excluded.updated_at`,
-    )
-      .bind(user.id, sender.namePrefix ?? null, sender.firstName, sender.lastName, sender.phone ?? null, new Date().toISOString())
-      .run();
+    try {
+      await env.DB.prepare(
+        `INSERT INTO saved_details (user_id, name_prefix, first_name, last_name, phone, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET name_prefix = excluded.name_prefix, first_name = excluded.first_name,
+           last_name = excluded.last_name, phone = excluded.phone, updated_at = excluded.updated_at`,
+      )
+        .bind(user.id, sender.namePrefix ?? null, sender.firstName, sender.lastName, sender.phone ?? null, new Date().toISOString())
+        .run();
+    } catch (err) {
+      logSendError("Could not save contact details", picked.map((l) => l.bioguideId).join(","), err);
+    }
   }
 
   // People may need their text to use the office's own form.

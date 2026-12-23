@@ -110,12 +110,36 @@ export function formatPhone(raw: string | undefined): { phone?: string; parenPho
   return { phone: `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`, parenPhone: `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` };
 }
 
+// A database error message can contain part of the letter.
+export function logSendError(message: string, office: string, err: unknown) {
+  console.error(message, office, err instanceof Error ? err.name : "Unknown");
+}
+
+async function saveSubmission(office: string, write: () => Promise<void>) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await write();
+      return true;
+    } catch (err) {
+      if (attempt === 2) {
+        logSendError("Could not save submission", office, err);
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
+
 export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<SendOutcome[]> {
   const batchId = crypto.randomUUID();
-  const outcomes: SendOutcome[] = [];
-
-  await Promise.all(
-    req.recipients.map(async (r) => {
+  const outcomes: SendOutcome[] = req.recipients.map(({ bioguideId, recipientName }) => ({
+    submissionId: crypto.randomUUID(), bioguideId, recipientName, status: "error",
+  }));
+  let started = false;
+  const results = await Promise.allSettled(
+    req.recipients.map(async (r, i) => {
+      const outcome = outcomes[i];
+      const { submissionId } = outcome;
       // The office gets the greeting, their text and a signed closing with their name and city;
       // we keep only the greeting and their text (lib/letter.ts), never the signature.
       const message = fillFields(req.message, r.fields);
@@ -140,7 +164,6 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           campaignTag,
         );
       let potc = build();
-      const submissionId = crypto.randomUUID();
       const via = ownSenderOffice(r.bioguideId, deps.relay.ownOffices) ? "sender" : undefined;
       // A failed enqueue is this office's error only: the others' outcomes must still be recorded and shown.
       const enqueue = async (): Promise<{ status: "queued" } | DeliveryResult> => {
@@ -159,6 +182,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           return { status: "error", error: (err as Error).message };
         }
       };
+      started = true;
       let result = await attempt();
       // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
       if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
@@ -176,62 +200,68 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         }
       }
       const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
-      const insert = deps.db
-        .prepare(
-          `INSERT INTO message_submissions (
-             id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
-             subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
-             campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
-             user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          submissionId,
-          batchId,
-          req.endpoint,
-          req.requestIpHash ?? null,
-          r.bioguideId,
-          r.recipientName,
-          topic ?? null,
-          subject,
-          body,
-          subject.length,
-          body.length,
-          req.address.state,
-          req.address.district,
-          req.sender.county ?? req.address.county ?? null,
-          potc.campaign_tag,
-          req.campaign?.cwcCampaignUuid ?? null,
-          req.campaign?.orgName ?? null,
-          req.campaign?.orgUrl ?? null,
-          result.status,
-          "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
-          "uid" in result ? (result.uid ?? null) : null,
-          "error" in result ? (result.error ?? null) : null,
-          req.userId ?? null,
-          req.campaign?.campaignId ?? null,
-          req.campaign?.letterVersionId ?? null,
-          req.issueId ?? null,
-          req.isPublic ? 1 : 0,
-          req.isPublic ? (req.publicSignature ?? null) : null,
-          req.isPublic ? "pending" : null,
-          req.campaign?.personalization ?? null,
-        );
-      // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
-      if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
-      else await insert.run();
-      outcomes.push({
-        submissionId,
-        bioguideId: r.bioguideId,
-        recipientName: r.recipientName,
-        status: held ? "held" : result.status,
-        captchaUrl: "captchaUrl" in result ? result.captchaUrl : undefined,
-        error: result.status === "error" ? result.error : undefined,
+      // Retry only the write. The signed receipt can carry the outcome without a row.
+      const saved = await saveSubmission(r.bioguideId, async () => {
+        const insert = deps.db
+          .prepare(
+            `INSERT INTO message_submissions (
+               id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
+               subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
+               campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
+               user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO NOTHING`,
+          )
+          .bind(
+            submissionId,
+            batchId,
+            req.endpoint,
+            req.requestIpHash ?? null,
+            r.bioguideId,
+            r.recipientName,
+            topic ?? null,
+            subject,
+            body,
+            subject.length,
+            body.length,
+            req.address.state,
+            req.address.district,
+            req.sender.county ?? req.address.county ?? null,
+            potc.campaign_tag,
+            req.campaign?.cwcCampaignUuid ?? null,
+            req.campaign?.orgName ?? null,
+            req.campaign?.orgUrl ?? null,
+            result.status,
+            "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
+            "uid" in result ? (result.uid ?? null) : null,
+            "error" in result ? (result.error ?? null) : null,
+            req.userId ?? null,
+            req.campaign?.campaignId ?? null,
+            req.campaign?.letterVersionId ?? null,
+            req.issueId ?? null,
+            req.isPublic ? 1 : 0,
+            req.isPublic ? (req.publicSignature ?? null) : null,
+            req.isPublic ? "pending" : null,
+            req.campaign?.personalization ?? null,
+          );
+        // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
+        if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
+        else await insert.run();
       });
+      if (!saved && (held || result.status === "captcha_needed")) return;
+      outcome.status = held ? "held" : result.status;
+      if (result.status === "captcha_needed") outcome.captchaUrl = result.captchaUrl;
+      if (result.status === "error") outcome.error = result.error;
     }),
   );
-  const order = new Map(req.recipients.map((r, i) => [r.bioguideId, i]));
-  return outcomes.sort((a, b) => order.get(a.bioguideId)! - order.get(b.bioguideId)!);
+  // A preparation failure can release a confirmation link only if no office was tried.
+  results.forEach((result, i) => {
+    if (result.status === "rejected") {
+      if (!started) throw result.reason;
+      logSendError("Could not send to office", outcomes[i].bioguideId, result.reason);
+    }
+  });
+  return outcomes;
 }
 
 /** Solves an office's CAPTCHA for a submission that belongs to this batch. */

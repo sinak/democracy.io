@@ -1,5 +1,6 @@
 import { createCookie } from "react-router";
-import { randomToken, signValue, verifyValue } from "./crypto.server";
+import { normalizeEmail } from "./auth.server";
+import { fingerprint, randomToken, signValue, verifyValue } from "./crypto.server";
 import { sessionSecret } from "./flow.server";
 import { heldStatusSql } from "./held-letters.server";
 import { senderOutcome, type NOT_SENT } from "./message-copy";
@@ -16,6 +17,8 @@ export interface Outcome {
   status: SendOutcome["status"] | "cancelled" | "submitted_unconfirmed" | keyof typeof NOT_SENT;
   captchaUrl?: string;
   bioguideId: string;
+  /** No record yet of how an earlier send of this letter ended. One can appear until this time (ms). */
+  pendingUntil?: number;
 }
 
 interface Receipt {
@@ -33,9 +36,14 @@ export function signReceipt({ outcomes, campaign, signedIn }: Receipt) {
   }, RECEIPT_TTL);
 }
 
+/** The record of an earlier send can still arrive. */
+export function mayStillSave({ pendingUntil }: Pick<SendOutcome, "pendingUntil">) {
+  return pendingUntil !== undefined && pendingUntil > Date.now();
+}
+
 /** A signed-in person's letter that an earlier guest send started: the receipt offers to add it to their account. */
 export function startedAsGuest(outcomes: SendOutcome[]) {
-  return outcomes.some((o) => o.unowned || o.pending);
+  return outcomes.some((o) => o.reused === "unowned" || mayStillSave(o));
 }
 
 export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"], signedIn: boolean) {
@@ -46,6 +54,7 @@ export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"
       status: senderOutcome(o.error) ?? o.status,
       captchaUrl: o.captchaUrl,
       bioguideId: o.bioguideId,
+      pendingUntil: o.pendingUntil,
     })),
     campaign,
     signedIn,
@@ -71,6 +80,15 @@ interface GuestSend {
   ids: string[];
   exp: number; // Offer deadline in Unix seconds, fixed when this batch was sent
   claimedBy?: string;
+  /** The IDs an earlier send started, maybe in another browser: only an account with the letter's own email can save them. */
+  repeats?: { ids: string[]; email: string };
+}
+
+const emailKey = (email: string) => fingerprint(sessionSecret(), "guest-email", normalizeEmail(email));
+
+async function savableIds({ ids, repeats }: GuestSend, email: string) {
+  if (!repeats || repeats.email === await emailKey(email)) return ids;
+  return ids.filter((id) => !repeats.ids.includes(id));
 }
 
 export async function guestSends(request: Request, now = Date.now()): Promise<GuestSend[]> {
@@ -96,44 +114,56 @@ async function serializeSends(sends: GuestSend[], now: number) {
   return guestSentCookie.serialize(token, { maxAge });
 }
 
-export async function guestSendHeaders(request: Request, outcomes: SendOutcome[]) {
+export async function guestSendHeaders(request: Request, outcomes: SendOutcome[], email: string) {
   if (!outcomes.some(({ status, error }) => status !== "error" || senderOutcome(error) === "submitted_unconfirmed")) return undefined;
-  return { "Set-Cookie": await rememberGuestSend(request, outcomes) };
+  return { "Set-Cookie": await rememberGuestSend(request, outcomes, email) };
 }
 
-export async function rememberGuestSend(request: Request, outcomes: SendOutcome[]) {
+export async function rememberGuestSend(request: Request, outcomes: SendOutcome[], email: string) {
   const now = Date.now();
   const sends = await guestSends(request, now);
+  const kept = outcomes.filter((o) => (!o.unsaved || mayStillSave(o)) && o.reused !== "owned");
+  const repeats = kept.filter((o) => o.reused || o.pendingUntil).map((o) => o.submissionId);
   sends.push({
     ref: randomToken(16),
-    ids: outcomes.filter((o) => !o.unsaved || o.pending).map((o) => o.submissionId),
+    ids: kept.map((o) => o.submissionId),
     exp: Math.floor(now / 1000) + RECEIPT_TTL,
+    ...(repeats.length ? { repeats: { ids: repeats, email: await emailKey(email) } } : {}),
   });
   return serializeSends(sends.slice(-MAX_GUEST_SENDS), now);
 }
 
-export async function saveLettersRef(request: Request, outcomes: Outcome[]) {
+/** With an account's email, only a send that account can save. */
+export async function saveLettersRef(request: Request, outcomes: Outcome[], email?: string) {
   if (!outcomes.length) return null;
   const now = Date.now();
   const sends = await guestSends(request, now);
-  const send = sends.find(({ ids, exp }) => exp > now / 1000 && outcomes.every((o) => ids.includes(o.id)));
-  return send?.ref ?? null;
+  // Sends can share a letter: match exactly these, newest first, so saving one doesn't add another's offices.
+  const send = sends.reverse().find(({ ids, exp }) =>
+    exp > now / 1000 && ids.length === outcomes.length && outcomes.every((o) => ids.includes(o.id)));
+  if (!send || (email !== undefined && (await savableIds(send, email)).length !== send.ids.length)) return null;
+  return send.ref;
+}
+
+/** Whether saving these to an account takes the email address on the letter. */
+export async function saveNeedsEmail(request: Request, ref: string) {
+  return (await guestSends(request)).some((send) => send.ref === ref && send.repeats);
 }
 
 /** Only a random reference travels through sign-in. The submission IDs stay in this browser. */
-export async function saveLettersHref(request: Request, outcomes: Outcome[]) {
-  const ref = await saveLettersRef(request, outcomes);
-  return ref ? "/sign-in?next=" + encodeURIComponent(`/account?save=${ref}`) : null;
+export function saveLettersHref(ref: string) {
+  return "/sign-in?next=" + encodeURIComponent(`/account?save=${ref}`);
 }
 
-export async function claimGuestLetters(db: D1Database, request: Request, userId: string, ref: string) {
+export async function claimGuestLetters(db: D1Database, request: Request, user: { id: string; email: string }, ref: string) {
   const now = Date.now();
+  const userId = user.id;
   const sends = await guestSends(request, now);
   const send = sends.find((s) => s.ref === ref);
   if (send?.claimedBy === userId) return { saved: null, cookie: null };
-  if (!send?.ids.length) return { saved: false, cookie: null };
+  const ids = send ? await savableIds(send, user.email) : [];
+  if (!send || !ids.length) return { saved: false, cookie: null };
 
-  const { ids } = send;
   const placeholders = ids.map(() => "?").join(",");
   const cutoff = new Date(now - 7 * 3600_000).toISOString();
   const result = await db.prepare(

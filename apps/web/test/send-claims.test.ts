@@ -14,8 +14,9 @@ import { freshDb } from "./helpers/d1";
 
 vi.mock("cloudflare:workers", () => ({
   env: { SESSION_SECRET: "s".repeat(40), RELAY_URL: "https://relay.test", RELAY_SECRET: "r".repeat(40) },
-  waitUntil: () => {},
+  waitUntil: (promise: Promise<unknown>) => void kept.push(promise),
 }));
+const kept = vi.hoisted((): Promise<unknown>[] => []);
 
 const index = LegislatorIndex.fromRaw([{
   id: { bioguide: "Z000003" }, name: { first: "A", last: "Three" },
@@ -74,7 +75,7 @@ it("returns the original delivery after a lost reply", async () => {
   expect(first[0].status).toBe("success");
   const second = await sendMessages(req, deps);
   expect(calls).toEqual(["/fill-out-form/Z000001"]);
-  expect(second).toEqual(first);
+  expect(second).toMatchObject(first);
 });
 
 // Hold the relay's reply until the second request sees the in-flight claim.
@@ -100,7 +101,7 @@ it("shares in-flight sends to both offices, even after the reply was delayed", a
   const { first, second, calls } = await overlapping(req, success);
   expect(calls.sort()).toEqual(["/fill-out-form/Z000001", "/fill-out-form/Z000002"]);
   expect(first.map(o => o.status)).toEqual(["success", "success"]);
-  expect(second).toEqual(first);
+  expect(second).toMatchObject(first);
   const rows = await db.prepare("SELECT bioguide_id FROM message_submissions WHERE instr(message_body, ?) ORDER BY bioguide_id").bind(req.message).all();
   expect(rows.results).toEqual([{ bioguide_id: "Z000001" }, { bioguide_id: "Z000002" }]);
 });
@@ -109,7 +110,7 @@ it("shares a failure with its waiter, then allows exactly one of two fresh retri
   const req = letter("Please fund after-school activities.");
   const failed = await overlapping(req, failure);
   expect(failed.first[0]).toMatchObject({ status: "error", error: "rejected" });
-  expect(failed.second).toEqual(failed.first);
+  expect(failed.second).toMatchObject(failed.first);
   expect(failed.calls).toHaveLength(1);
   expect(await claimFor(failed.first[0].submissionId)).toBeNull();
 
@@ -117,7 +118,7 @@ it("shares a failure with its waiter, then allows exactly one of two fresh retri
   expect(retry.calls).toHaveLength(1);
   expect(retry.first[0].status).toBe("success");
   expect(retry.first[0].submissionId).not.toBe(failed.first[0].submissionId);
-  expect(retry.second).toEqual(retry.first);
+  expect(retry.second).toMatchObject(retry.first);
   expect(await claimFor(retry.first[0].submissionId)).not.toBeNull();
 });
 
@@ -133,7 +134,7 @@ it("matches the signed letter, office, sender and street independently of option
     { sender: { ...req.sender, namePrefix: "Dr." } },
     { sender: { ...req.sender, email: " Jo@EXAMPLE.test ", firstName: " Jo ", lastName: " Smith ", phone: "312-555-0101" } },
     { endpoint: "/confirm", message: "Dear Senator,\n\n" + req.message },
-  ]) expect(await sendMessages({ ...req, ...change }, deps)).toEqual(first);
+  ]) expect(await sendMessages({ ...req, ...change }, deps)).toMatchObject(first);
   expect(calls).toHaveLength(1);
 
   const ids = new Set([first[0].submissionId]);
@@ -160,7 +161,7 @@ it("matches the subject the House receives after lengthening it", async () => {
   const req = { ...letter("Please review the new legislation."), recipients: [offices[1]], subject: "HR 1" };
   const { deps, calls } = service();
   const first = await sendMessages(req, deps);
-  expect(await sendMessages({ ...req, subject: "Regarding HR 1" }, deps)).toEqual(first);
+  expect(await sendMessages({ ...req, subject: "Regarding HR 1" }, deps)).toMatchObject(first);
   expect(calls).toHaveLength(1);
 });
 
@@ -174,7 +175,7 @@ it("resends only to the office that failed", async () => {
   expect(retry.calls).toEqual(["/fill-out-form/Z000001"]);
   expect(again.status).toBe("success");
   expect(again.submissionId).not.toBe(failed.submissionId);
-  expect(reused).toEqual(delivered);
+  expect(reused).toMatchObject(delivered);
 });
 
 function claimFor(id: string) {
@@ -190,13 +191,13 @@ it("replaces an expired claim atomically at the hour, without extending it on a 
   deps.guard = { secret, now };
   const first = await sendMessages(req, deps);
   time += 3_599_999;
-  expect(await sendMessages(req, deps)).toEqual(first);
+  expect(await sendMessages(req, deps)).toMatchObject(first);
   expect(calls).toHaveLength(1);
   time++;
   const retry = await overlapping(req, success, now);
   expect(retry.calls).toHaveLength(1);
   expect(retry.first[0].submissionId).not.toBe(first[0].submissionId);
-  expect(retry.second).toEqual(retry.first);
+  expect(retry.second).toMatchObject(retry.first);
   expect(await claimFor(first[0].submissionId)).toBeNull();
   expect((await claimFor(retry.first[0].submissionId))?.expires_at).toBe("2026-12-23T14:00:00.000Z");
 });
@@ -218,11 +219,12 @@ it("says a guest's letter is in nobody's account, and never changes whose letter
   const { deps, calls } = service();
   const req = letter("Please increase school library budgets.");
   const [guest] = await sendMessages(req, deps);
-  expect(await sendMessages({ ...req, userId: "one" }, deps)).toEqual([{ ...guest, unowned: true }]);
+  expect(await sendMessages({ ...req, userId: "one" }, deps)).toEqual([{ ...guest, reused: "unowned" }]);
   expect((await messageHistory(db, "one")).results).toEqual([]);
   const owned = { ...letter("Please increase school art budgets."), userId: "one" };
   const first = await sendMessages(owned, deps);
-  for (const userId of ["one", "two", null]) expect(await sendMessages({ ...owned, userId }, deps)).toEqual(first);
+  expect(await sendMessages(owned, deps)).toEqual(first);
+  for (const userId of ["two", null]) expect(await sendMessages({ ...owned, userId }, deps)).toEqual([{ ...first[0], reused: "owned" }]);
   expect(calls).toHaveLength(2);
   expect((await messageHistory(db, "one")).results).toHaveLength(1);
   expect((await messageHistory(db, "two")).results).toEqual([]);
@@ -242,6 +244,77 @@ it("still retries a failed letter when its claim can't be taken over", async () 
   } finally {
     await db.prepare("DROP TRIGGER reject_takeover").run();
   }
+});
+
+async function receiptFor(outcomes: Awaited<ReturnType<typeof sendMessages>>) {
+  const r = await newReceipt(outcomes, null, false);
+  return (await sentLoader({ request: new Request("https://democracy.io/sent?r=" + encodeURIComponent(r)) } as never)).result.outcomes;
+}
+
+it("never tells a repeat its letter is queued when the queue then refuses it", async () => {
+  const req = letter("Please fund the school orchestra.");
+  const { deps, calls } = service(busy);
+  const saved = Promise.withResolvers<void>();
+  const refuse = Promise.withResolvers<void>();
+  deps.queue = { send: async () => { saved.resolve(); await refuse.promise; throw new Error("queue offline"); } };
+  const first = sendMessages(req, deps);
+  await saved.promise;
+  const second = sendMessages(req, { ...deps, guard: { secret, sleep: async () => { refuse.resolve(); await first; } } });
+  expect(await second).toMatchObject([{ status: "error", error: "queue_failed: queue offline" }]);
+  expect(await second).toMatchObject(await first);
+  expect(calls).toHaveLength(1);
+});
+
+it.each(["url", "uid", "office"])("starts again when a CAPTCHA can't be answered (%s)", async (gone) => {
+  const req = letter("Please fund the chess club. " + gone);
+  const { deps } = service(() => Response.json({
+    status: "captcha_needed", url: gone === "url" ? undefined : "https://captcha.test/image", uid: gone === "uid" ? undefined : "challenge",
+  }));
+  const [stuck] = await sendMessages(req, deps);
+  expect(stuck.status).toBe("captcha_needed");
+  const retry = service();
+  // The office has since moved to our own sender, which can't take Phantom's CAPTCHA.
+  if (gone === "office") retry.deps.relay = { ownOffices: new Set(["Z000001"]), sender: { url: "https://sender.test", secret } };
+  const [sent] = await sendMessages(req, retry.deps);
+  expect(sent.status).toBe("success");
+  expect(sent.submissionId).not.toBe(stuck.submissionId);
+  expect(retry.calls).toHaveLength(1);
+});
+
+/** A database whose nth matching call fails once. */
+function flaky(method: "prepare" | "batch", fails: (arg: unknown) => boolean) {
+  let failed = false;
+  return new Proxy(db, {
+    get(target, name) {
+      const value = Reflect.get(target, name);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (name === method && !failed && fails(args[0])) { failed = true; throw new Error("D1 hiccup"); }
+        return value.apply(target, args);
+      };
+    },
+  });
+}
+
+it("retries a letter that failed earlier, even if the first look at it fails", async () => {
+  const req = letter("Please extend the swim season.");
+  const { deps } = service(broken);
+  deps.hold = { secret };
+  const [held] = await sendMessages(req, deps);
+  await cancelHeld(db, held.submissionId);
+  const retry = service();
+  retry.deps.db = flaky("prepare", (sql) => String(sql).includes("c.submission_id AS owner"));
+  retry.deps.guard = { secret, sleep: async () => {} };
+  expect((await sendMessages(req, retry.deps))[0].status).toBe("success");
+  expect(retry.calls).toHaveLength(1);
+});
+
+it("still finds the first send when one write to the claims table fails", async () => {
+  const req = letter("Please repair the gym roof.");
+  const { deps, calls } = service();
+  const first = await sendMessages(req, deps);
+  expect(await sendMessages(req, { ...deps, db: flaky("batch", () => true) })).toMatchObject(first);
+  expect(calls).toHaveLength(1);
 });
 
 it("shows the newest CAPTCHA image on every receipt for the letter", async () => {
@@ -267,7 +340,7 @@ it("keeps a hold until cancelled, then lets a fresh send take it over", async ()
   expect(retry.calls).toHaveLength(1);
   expect(retry.first[0].status).toBe("success");
   expect(retry.first[0].submissionId).not.toBe(held.submissionId);
-  expect(retry.second).toEqual(retry.first);
+  expect(retry.second).toMatchObject(retry.first);
 });
 
 it("reuses the queued job until the consumer records a definite failure", async () => {
@@ -277,7 +350,7 @@ it("reuses the queued job until the consumer records a definite failure", async 
   deps.queue = { send: async job => { jobs.push(job); } };
   const queued = await sendMessages(req, deps);
   expect(queued[0].status).toBe("queued");
-  expect(await sendMessages(req, deps)).toEqual(queued);
+  expect(await sendMessages(req, deps)).toMatchObject(queued);
   expect(calls).toHaveLength(1);
   expect(jobs).toHaveLength(1);
   expect(await processQueuedDelivery(service(() => failure()).deps, jobs[0], 1)).toBe("done");
@@ -285,7 +358,8 @@ it("reuses the queued job until the consumer records a definite failure", async 
   const [[delivered], [other]] = await Promise.all([sendMessages(req, retry.deps), sendMessages(req, retry.deps)]);
   expect(delivered.status).toBe("success");
   expect(delivered.submissionId).not.toBe(queued[0].submissionId);
-  expect(other).toEqual(delivered);
+  // Either one can win; the other gets its result.
+  expect(other).toMatchObject({ status: "success", submissionId: delivered.submissionId });
   expect(retry.calls).toHaveLength(1);
 });
 
@@ -295,7 +369,7 @@ it("keeps Action Network handoffs even without a delivery confirmation", async (
   const { deps, calls } = service(broken);
   const handoff = await sendMessages(req, deps);
   expect(handoff[0].status).toBe("queued_an");
-  expect(await sendMessages(req, deps)).toEqual(handoff);
+  expect(await sendMessages(req, deps)).toMatchObject(handoff);
   expect(calls).toHaveLength(1);
 });
 
@@ -324,7 +398,7 @@ it.each(["submitted_unconfirmed", "Sender returned 502"])("doesn't repeat an unc
   const first = await sendMessages(req, deps);
   expect(first[0]).toMatchObject({ status: "error", error });
   const retry = await sendMessages(req, deps);
-  expect(retry).toEqual(first);
+  expect(retry).toMatchObject(first);
   expect(calls).toHaveLength(1);
   const receipt = await readReceipt(await newReceipt(retry, null, false));
   expect(receipt?.outcomes[0].status).toBe("submitted_unconfirmed");
@@ -339,7 +413,7 @@ it("waits for a vanished attempt only up to the earlier deadline and never repea
   deps.guard = { secret, now: () => time, sleep: async ms => { time += ms; delays.push(ms); } };
   const [first] = await sendMessages(req, deps);
   await db.prepare("DELETE FROM message_submissions WHERE id = ?").bind(first.submissionId).run();
-  const expected = [{ submissionId: first.submissionId, status: "error", error: "submitted_unconfirmed", unsaved: true }];
+  const expected = [{ submissionId: first.submissionId, status: "error", error: "submitted_unconfirmed", unsaved: true, pendingUntil: start + 220_000 }];
   expect(await sendMessages(req, deps)).toMatchObject(expected);
   expect(delays.slice(0, 4)).toEqual([500, 1000, 2000, 2000]);
   expect(time - start).toBe(95_000);
@@ -367,7 +441,7 @@ it("rechecks the claim when a missing attempt is replaced during polling", async
         .bind(replacement.submissionId, first.submissionId).run();
     },
   };
-  expect(await sendMessages(req, deps)).toEqual([replacement]);
+  expect(await sendMessages(req, deps)).toMatchObject([replacement]);
   expect(calls).toHaveLength(2);
 });
 
@@ -385,7 +459,7 @@ it("a failed read after acquiring someone else's claim never triggers a send", a
         await db.prepare("ALTER TABLE unavailable_submissions RENAME TO message_submissions").run();
       },
     };
-    expect(await sendMessages(req, deps)).toEqual(first);
+    expect(await sendMessages(req, deps)).toMatchObject(first);
     expect(calls).toHaveLength(1);
   } finally {
     if (await db.prepare("SELECT 1 FROM sqlite_master WHERE name='unavailable_submissions'").first()) {
@@ -442,6 +516,7 @@ it("allows a retry if enqueueing and the write to correct the queued row both fa
     const [failed] = await sendMessages(req, deps);
     expect(failed).toMatchObject({ status: "error", error: "queue_failed: queue offline" });
     expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(failed.submissionId).first("delivery_status")).toBe("queued");
+    expect((await receiptFor([failed]))[0].status).toBe("error");
   });
   const retry = service();
   expect((await sendMessages(req, retry.deps))[0].status).toBe("success");
@@ -491,9 +566,15 @@ it("deliver uses SESSION_SECRET so repeating a send changes neither submissions 
     return success();
   });
   try {
-    const first = await deliver(input);
+    // A disconnected browser's send has to outlive its request, until its result is saved.
+    kept.length = 0;
+    const sending = deliver(input);
+    await vi.waitUntil(() => kept.length > 0);
+    await kept[0];
+    expect(await db.prepare("SELECT delivery_status FROM message_submissions WHERE bioguide_id = 'Z000003'").first("delivery_status")).toBe("success");
+    const first = await sending;
     expect(first).toMatchObject([{ status: "success", bioguideId: "Z000003" }]);
-    expect(await deliver(input)).toEqual(first);
+    expect(await deliver(input)).toMatchObject(first);
     expect(fills).toEqual(["Z000003"]);
     expect(await db.prepare("SELECT count(*) AS n FROM message_submissions WHERE bioguide_id = 'Z000003'").first("n")).toBe(1);
     await refreshRecentCounts(db);
@@ -560,7 +641,7 @@ it("contacts another office while waiting and counts a reused result as started"
   const invalid = { ...offices[0], get greeting(): string { throw new Error("cannot prepare"); } };
   const outcomes = await sendMessages({ ...req, recipients: [invalid, offices[1]] }, deps);
   expect(outcomes[0].status).toBe("error");
-  expect(outcomes[1]).toEqual(other);
+  expect(outcomes[1]).toMatchObject(other);
   expect(calls).toHaveLength(1);
   await expect(sendMessages({ ...req, recipients: [invalid] }, deps)).rejects.toThrow("cannot prepare");
 });

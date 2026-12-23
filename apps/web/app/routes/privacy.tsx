@@ -93,7 +93,8 @@ export default function Privacy() {
         <li>
           We don't link guest messages to an account unless you choose to save them from the receipt in the same browser.
           A cookie keeps a random reference and the message IDs for each send. After saving, your account ID replaces the
-          message IDs in the cookie. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
+          message IDs in the cookie. If you send the same letter again within an hour, the cookie also keeps a keyed
+          fingerprint of the email address on it, so only an account with that address can save it. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
           plus an hour to finish signing in. When you save a message this way, the sign-in email and our sign-in records
           carry only that random reference, not the message IDs.
         </li>

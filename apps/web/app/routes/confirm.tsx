@@ -170,7 +170,7 @@ export async function action({ request }: Route.ActionArgs) {
   const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner) && !addable);
   // A signed-in visitor with a different email is neither the owner nor a guest.
   const guest = (!user || addable) && !readEmbed(new URL(request.url).searchParams);
-  const headers = guest ? await guestSendHeaders(request, outcomes) : undefined;
+  const headers = guest ? await guestSendHeaders(request, outcomes, pending.sender.email) : undefined;
   throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
 }
 

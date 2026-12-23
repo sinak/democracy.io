@@ -8,7 +8,7 @@ import type { Route } from "./+types/sent";
 import { ErrorList, Page, SiteHeader, Steps, buttonDark, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
 import { env, siteUrl } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
-import { readReceipt, saveLettersHref, saveLettersRef, signReceipt, type Outcome } from "~/lib/receipts.server";
+import { readReceipt, saveLettersHref, saveLettersRef, saveNeedsEmail, signReceipt, type Outcome } from "~/lib/receipts.server";
 import { clientIp } from "~/lib/flow.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { hashIp } from "~/lib/crypto.server";
@@ -81,10 +81,11 @@ export async function loader({ request }: Route.LoaderArgs) {
   const { allDone, onItsWay } = deliverySummary(outcomes);
   // Nothing to save until every letter has a record.
   const canSave = !embed && !result.signedIn && allDone && !outcomes.some((o) => o.awaitingResult) && (onItsWay > 0 || outcomes.some((o) => o.status === "submitted_unconfirmed"));
-  const saveHref = canSave && !user ? await saveLettersHref(request, outcomes) : null;
-  const ref = canSave && user && hasUnowned ? await saveLettersRef(request, outcomes) : null;
+  const ref = canSave && (!user || hasUnowned) ? await saveLettersRef(request, outcomes, user?.email) : null;
+  const saveHref = ref && !user ? saveLettersHref(ref) : null;
   const saveAccount = user && ref ? { email: user.email, id: user.id, ref } : null;
-  return { nextStep, saveHref, saveAccount, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
+  const saveWithEmail = Boolean(ref && saveHref && await saveNeedsEmail(request, ref));
+  return { nextStep, saveHref, saveWithEmail, saveAccount, r: r!, result: { campaign: result.campaign, signedIn, outcomes }, offices, retry, site: siteUrl(), start: startOf(url) };
 }
 
 /**
@@ -115,18 +116,19 @@ async function currentOutcomes(outcomes: Outcome[]) {
   }
   // Another tab (or a repeat send's receipt) can have replaced the image since this receipt was signed.
   const latestImage = (o: Outcome) => rows.find((row) => row.id === o.id)?.delivery_url ?? o.captchaUrl;
-  const current = outcomes.map((o): Outcome & { awaitingResult?: true } => {
+  const current = outcomes.map((o): Outcome & { awaitingResult?: true; noRecord?: true } => {
     const status = now.get(o.id);
     // A repeat send can time out waiting for the first attempt, even before its CAPTCHA arrives.
     if (o.status === "submitted_unconfirmed") {
-      if (!status) return { ...o, awaitingResult: true };
+      if (!status && o.pendingUntil !== undefined) return { ...o, ...(Date.now() < o.pendingUntil ? { awaitingResult: true } : { noRecord: true }) };
       if (status === "captcha_needed") return { ...o, status, captchaUrl: latestImage(o) };
     }
     if (status === "queued_an" || status === "submitted_unconfirmed" || notSentStatus(status)) return { ...o, status, captchaUrl: undefined };
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
     if (o.status === "captcha_needed" && noFormOffice(o.bioguideId) && status !== "success") return { ...o, status: "error", captchaUrl: undefined };
     if (status === "success" || status === "error" || status === "held" || status === "cancelled") return { ...o, status, captchaUrl: undefined };
-    if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
+    // A receipt that says it failed knows better: the queue refused the letter and we couldn't correct the row.
+    if (status === "queued" && o.status !== "queued" && o.status !== "error") return { ...o, status: "queued", captchaUrl: undefined };
     if (o.status === "captcha_needed" && ownSenderOffice(o.bioguideId)) return { ...o, status: "captcha_required", captchaUrl: undefined };
     if (o.status === "captcha_needed" && status === "captcha_needed") return { ...o, captchaUrl: latestImage(o) };
     return o;
@@ -292,7 +294,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 <span className="font-semibold">{o.name}</span>
                 <span className={`text-sm font-medium ${STATUS[o.status].tone}`}>{STATUS[o.status].text}</span>
               </div>
-              <DeliveryNote status={o.awaitingResult ? "awaiting_result" : o.status} office={loaderData.offices[o.bioguideId]} />
+              <DeliveryNote status={o.awaitingResult ? "awaiting_result" : o.noRecord ? "no_record" : o.status} office={loaderData.offices[o.bioguideId]} />
               {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">
@@ -399,7 +401,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
             ) : (
               <>
                 <p className="text-[15px] text-body">Sign in or create a free account and we'll add this message to your history. No password: we email you a link.</p>
-                <p className="text-sm text-muted">This works in this browser for 6 hours after sending.</p>
+                <p className="text-sm text-muted">This works in this browser for 6 hours after sending.{loaderData.saveWithEmail && " Use the email address you put on the message."}</p>
                 {loaderData.saveHref && <Link to={loaderData.saveHref} className={buttonOutline + " self-start"}>Sign in or create an account</Link>}
               </>
             )}
@@ -417,7 +419,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           </section>
         )}
 
-        {!result.signedIn && allDone && !embed && !loaderData.saveHref && (
+        {!result.signedIn && allDone && !awaiting && !embed && !loaderData.saveHref && (
           <section className="flex flex-col gap-2 rounded-xl border border-line p-6">
             <h2 className="font-display text-xl font-semibold">Save time next time</h2>
             <p className="text-[15px] text-body">A free account remembers your details and keeps a history of messages you send while signed in. No password: we email you a sign-in link.</p>

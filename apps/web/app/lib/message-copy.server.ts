@@ -40,8 +40,8 @@ export interface MessageCopy {
   sentAt: string;
 }
 
-/** The message behind a copy link, or null when the link is bad, expired, or the record is gone. */
-export async function readCopy(token: string | null): Promise<MessageCopy | null> {
+/** The message behind a copy link: null when the link is bad or expired, "missing" when we have no record of the message (yet). */
+export async function readCopy(token: string | null): Promise<MessageCopy | "missing" | null> {
   const v = await verifyValue<{ kind?: unknown; ids?: unknown }>(sessionSecret(), token);
   // Other signed values (an address, a receipt) share the secret: only a copy link opens this page.
   if (v?.kind !== "copy") return null;
@@ -59,7 +59,7 @@ export async function readCopy(token: string | null): Promise<MessageCopy | null
   // Parallel inserts may finish out of order. The token preserves the sender's recipient order.
   rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const first = rows.find((r) => r.message_body);
-  if (!first) return null;
+  if (!first) return "missing";
   for (const r of rows) {
     if (r.delivery_status !== "captcha_needed") continue;
     if (noFormOffice(r.bioguide_id)) r.delivery_status = "error";

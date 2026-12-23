@@ -63,10 +63,10 @@ export interface SendOutcome {
   error?: string;
   /** The office may have it, but we couldn't record it: there's nothing to copy, claim or list in history. */
   unsaved?: true;
-  /** The same letter was already being sent and hasn't finished: its record may still appear under this ID. */
-  pending?: true;
-  /** Signed in, but this letter was first sent as a guest: it's in nobody's history until they add it. */
-  unowned?: true;
+  /** An earlier send has the letter but left no record. One can still appear under this ID until this time (ms). */
+  pendingUntil?: number;
+  /** An earlier send's letter: in nobody's history, or in the history of an account other than this request's. */
+  reused?: "unowned" | "owned";
 }
 
 export interface SendDeps {
@@ -190,7 +190,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           return { status: "error", error: (err as Error).message };
         }
       };
-      const claim = deps.guard && await claimSend(deps.db, deps.guard, req, outcome, sentSubject, signedBody);
+      const claim = deps.guard && await claimSend(deps.db, deps.guard, req, outcome, sentSubject, signedBody, via === "sender");
       started = true;
       if (claim?.previous) {
         outcomes[i] = claim.previous;

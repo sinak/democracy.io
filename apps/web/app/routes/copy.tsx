@@ -31,7 +31,12 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
   return (
     <Page>
       <main className="mx-auto max-w-[720px] px-6 pt-12 pb-20">
-        {copy ? (
+        {copy === "missing" ? (
+          <>
+            <h1 className="font-display text-4xl font-bold">We can't find this message</h1>
+            <p className="mt-4 text-lg text-body">If you sent it in the last few minutes, reload this page shortly. Otherwise, we don't have a copy to show you.</p>
+          </>
+        ) : copy ? (
           <>
             <h1 className="font-display text-4xl font-bold">Your message</h1>
             <p className="mt-2 text-[15px] text-muted">

@@ -35,11 +35,14 @@ export function unconfirmedCall(phone?: string | null) {
   };
 }
 
-/** No record of how the send ended: it may still be running (a repeat send stopped waiting), or its record couldn't be saved. */
-export function awaitingCall(phone?: string | null) {
+/** No record of how an earlier send ended. It may still be running, or we'll never know. */
+export function awaitingCall(phone?: string | null, running = true) {
   const { number } = unconfirmedCall(phone);
+  const call = `call the ${phone ? "office" : "Capitol switchboard"} at`;
   return {
-    text: `Your message may have gone through, but we can't confirm it yet. Reload this page in a few minutes to check. If it's still unconfirmed, call the ${phone ? "office" : "Capitol switchboard"} at`,
+    text: running
+      ? `Your message may have gone through, but we can't confirm it yet. Reload this page in a few minutes to check. If it's still unconfirmed, ${call}`
+      : `Your message may have gone through, but we couldn't confirm it. To check, ${call}`,
     number,
     after: "If the office doesn't have it, you can send it again an hour after you first sent it.",
   };

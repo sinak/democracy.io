@@ -4,7 +4,7 @@ import { ErrorList, Page, buttonOutline, buttonPrimary, inputClass, labelClass }
 import { env } from "~/lib/config.server";
 import { getUser, normalizeEmail } from "~/lib/auth.server";
 import { hashIp, sha256Hex } from "~/lib/crypto.server";
-import { guestSendHeaders, newReceipt } from "~/lib/receipts.server";
+import { guestSendHeaders, newReceipt, startedAsGuest } from "~/lib/receipts.server";
 import { fillFields, officeFields } from "~/lib/office-fields";
 import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "~/lib/deliver.server";
 import { readEmbed } from "~/lib/embed";
@@ -166,10 +166,11 @@ export async function action({ request }: Route.ActionArgs) {
       : "Something went wrong before your message was sent. Nothing went out, but this link may not work again. If it doesn't, ask your assistant to prepare the message again."] }, { status: 500 });
   }
   await saveWithRetry("Could not clear pending message", picked.map((l) => l.bioguideId).join(","), () => finishPendingSend(env.DB, claimed.id));
-  const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner));
+  const addable = Boolean(owner) && startedAsGuest(outcomes);
+  const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner) && !addable);
   // A signed-in visitor with a different email is neither the owner nor a guest.
-  const guest = !user && !readEmbed(new URL(request.url).searchParams);
-  const headers = guest ? await guestSendHeaders(request, outcomes) : undefined;
+  const guest = (!user || addable) && !readEmbed(new URL(request.url).searchParams);
+  const headers = guest ? await guestSendHeaders(request, outcomes, pending.sender.email) : undefined;
   throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
 }
 

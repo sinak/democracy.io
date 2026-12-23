@@ -14,7 +14,7 @@ import Sent, { loader as sent, action as updateReceipt } from "../app/routes/sen
 import SignIn, { loader as signIn, action as emailLink } from "../app/routes/sign-in";
 import { action as verify } from "../app/routes/auth.verify";
 import Welcome, { loader as welcome, action as chooseVisibility } from "../app/routes/welcome";
-import { guestSendHeaders, guestSentCookie as guest, newReceipt, rememberGuestSend, saveLettersHref } from "../app/lib/receipts.server";
+import { guestSendHeaders, guestSentCookie as guest, newReceipt, rememberGuestSend, saveLettersRef } from "../app/lib/receipts.server";
 import Account, { loader as account, action as accountAction } from "../app/routes/account";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40) } }));
@@ -71,7 +71,7 @@ async function cookieFor(ids: string[], previous = "") {
   const request = new Request(origin, { headers: { cookie: previous } });
   const header = await rememberGuestSend(request, ids.map((submissionId) => ({
     submissionId, bioguideId: "Z000001", recipientName: "Office", status: "success",
-  })));
+  })), "guest@example.test");
   return header.split(";")[0];
 }
 
@@ -128,7 +128,7 @@ it("requires one live send covering every office on the receipt", async () => {
 it("lets a guest save a letter when the only office didn't confirm receipt", async () => {
   const id = await insertSubmission(env.DB, { delivery_status: "error", delivery_error: "submitted_unconfirmed" });
   const outcomes = [{ submissionId: id, bioguideId: "S001150", recipientName: "Office", status: "error" as const, error: "submitted_unconfirmed" }];
-  const headers = await guestSendHeaders(new Request(origin), outcomes);
+  const headers = await guestSendHeaders(new Request(origin), outcomes, "guest@example.test");
   const cookie = headers?.["Set-Cookie"].split(";")[0];
   expect(cookie).toBeTruthy();
   const { saveHref } = await sent(args("/sent?r=" + await newReceipt(outcomes, null, false), cookie));
@@ -221,7 +221,7 @@ it("ignores an empty receipt and an empty unclaimed entry", async () => {
   const { session } = await existingAccount();
   const ref = "e".repeat(32);
   const cookie = await signedCookie([{ ref, ids: [], exp: Math.floor(Date.now() / 1000) + 300 }]);
-  expect(await saveLettersHref(new Request(origin, { headers: { cookie } }), [])).toBeNull();
+  expect(await saveLettersRef(new Request(origin, { headers: { cookie } }), [])).toBeNull();
   expect(await redirected(account(args("/account?save=" + ref, session + "; " + cookie))))
     .toEqual({ path: "/account?saved=0", cookie: null });
 });

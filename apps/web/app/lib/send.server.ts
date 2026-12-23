@@ -5,6 +5,7 @@
 import { makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
 import { holdable, holdStatement } from "./held-letters.server";
 import { letterBody, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
@@ -62,6 +63,10 @@ export interface SendOutcome {
   error?: string;
   /** The office may have it, but we couldn't record it: there's nothing to copy, claim or list in history. */
   unsaved?: true;
+  /** An earlier send has the letter but left no record. One can still appear under this ID until this time (ms). */
+  pendingUntil?: number;
+  /** An earlier send's letter: in nobody's history, or in the history of an account other than this request's. */
+  reused?: "unowned" | "owned";
 }
 
 export interface SendDeps {
@@ -80,6 +85,8 @@ export interface SendDeps {
    * encrypts the sender's details while they wait. Unset: a rejection is final.
    */
   hold?: { secret: string };
+  /** Reuse the outcome of the same letter to this office for an hour. */
+  guard?: SendGuard;
 }
 
 /** Picks an office's topic option for a message, from a fresh look at its form. */
@@ -183,96 +190,108 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           return { status: "error", error: (err as Error).message };
         }
       };
+      const claim = deps.guard && await claimSend(deps.db, deps.guard, req, outcome, sentSubject, signedBody, via === "sender");
       started = true;
-      let result = await attempt();
-      // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
-      if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
-        try {
-          topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`, deps.relay, deps.fetchImpl);
-        } catch (err) {
-          // The office's form can't be read right now: let the queue pick the topic later.
-          if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = { status: "queued" };
-          // Otherwise record why we couldn't pick one, so triage doesn't blame the office's form.
-          else if (err instanceof RelayUnavailableError) result = { status: "error", error: err.message.startsWith("Form lookup") ? err.message : `Form lookup failed: ${err.message}` };
-        }
-        if (topic) {
-          potc = build();
-          result = await attempt();
-        }
+      if (claim?.previous) {
+        outcomes[i] = claim.previous;
+        return;
       }
-      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
-      // Retry only the write. The signed receipt can carry the outcome without a row.
-      const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
-        const insert = deps.db
-          .prepare(
-            `INSERT INTO message_submissions (
-               id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
-               subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
-               campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
-               user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (id) DO NOTHING`,
-          )
-          .bind(
-            submissionId,
-            batchId,
-            req.endpoint,
-            req.requestIpHash ?? null,
-            r.bioguideId,
-            r.recipientName,
-            topic ?? null,
-            subject,
-            body,
-            subject.length,
-            body.length,
-            req.address.state,
-            req.address.district,
-            req.sender.county ?? req.address.county ?? null,
-            potc.campaign_tag,
-            req.campaign?.cwcCampaignUuid ?? null,
-            req.campaign?.orgName ?? null,
-            req.campaign?.orgUrl ?? null,
-            result.status,
-            "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
-            "uid" in result ? (result.uid ?? null) : null,
-            "error" in result ? (result.error ?? null) : null,
-            req.userId ?? null,
-            req.campaign?.campaignId ?? null,
-            req.campaign?.letterVersionId ?? null,
-            req.issueId ?? null,
-            req.isPublic ? 1 : 0,
-            req.isPublic ? (req.publicSignature ?? null) : null,
-            req.isPublic ? "pending" : null,
-            req.campaign?.personalization ?? null,
-          );
-        // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
-        if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
-        else await insert.run();
-      });
-      if (!saved) {
-        outcome.unsaved = true;
-        if (held || result.status === "captcha_needed") return;
-      }
-      if (result.status === "queued") {
-        // Only queue a letter we have a row for. Without one the queue can't tell it was already sent,
-        // and nobody would ever learn how it went.
-        // A failed enqueue is this office's error only: the others' outcomes must still be recorded and shown.
-        try {
-          if (!saved) throw new Error("not saved");
-          await deps.queue!.send({ kind: "deliver", submissionId, potc, via }, { delaySeconds: 60 });
-        } catch (err) {
-          // Our sender may have submitted it before we lost its answer: keep that, so the person isn't told it failed.
-          const error = via && senderOutcome(unavailable) ? unavailable : `queue_failed: ${(err as Error).message}`.slice(0, 300);
-          result = { status: "error", error };
-          if (saved) {
-            await saveWithRetry(NOT_SAVED, r.bioguideId, () =>
-              deps.db.prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ?").bind(error, submissionId).run());
+      try {
+        let result = await attempt();
+        // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
+        if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
+          try {
+            topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`, deps.relay, deps.fetchImpl);
+          } catch (err) {
+            // The office's form can't be read right now: let the queue pick the topic later.
+            if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = { status: "queued" };
+            // Otherwise record why we couldn't pick one, so triage doesn't blame the office's form.
+            else if (err instanceof RelayUnavailableError) result = { status: "error", error: err.message.startsWith("Form lookup") ? err.message : `Form lookup failed: ${err.message}` };
+          }
+          if (topic) {
+            potc = build();
+            result = await attempt();
           }
         }
+        const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
+        // Retry only the write. The signed receipt can carry the outcome without a row.
+        const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
+          const insert = deps.db
+            .prepare(
+              `INSERT INTO message_submissions (
+                 id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
+                 subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
+                 campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
+                 user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (id) DO NOTHING`,
+            )
+            .bind(
+              submissionId,
+              batchId,
+              req.endpoint,
+              req.requestIpHash ?? null,
+              r.bioguideId,
+              r.recipientName,
+              topic ?? null,
+              subject,
+              body,
+              subject.length,
+              body.length,
+              req.address.state,
+              req.address.district,
+              req.sender.county ?? req.address.county ?? null,
+              potc.campaign_tag,
+              req.campaign?.cwcCampaignUuid ?? null,
+              req.campaign?.orgName ?? null,
+              req.campaign?.orgUrl ?? null,
+              result.status,
+              "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
+              "uid" in result ? (result.uid ?? null) : null,
+              "error" in result ? (result.error ?? null) : null,
+              req.userId ?? null,
+              req.campaign?.campaignId ?? null,
+              req.campaign?.letterVersionId ?? null,
+              req.issueId ?? null,
+              req.isPublic ? 1 : 0,
+              req.isPublic ? (req.publicSignature ?? null) : null,
+              req.isPublic ? "pending" : null,
+              req.campaign?.personalization ?? null,
+            );
+          // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
+          if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
+          else await insert.run();
+        });
+        if (!saved) {
+          outcome.unsaved = true;
+          if (held || result.status === "captcha_needed") return;
+        }
+        if (result.status === "queued") {
+          // Only queue a letter we have a row for. Without one the queue can't tell it was already sent,
+          // and nobody would ever learn how it went.
+          // A failed enqueue is this office's error only: the others' outcomes must still be recorded and shown.
+          try {
+            if (!saved) throw new Error("not saved");
+            await deps.queue!.send({ kind: "deliver", submissionId, potc, via }, { delaySeconds: 60 });
+          } catch (err) {
+            // Our sender may have submitted it before we lost its answer: keep that, so the person isn't told it failed.
+            const error = via && senderOutcome(unavailable) ? unavailable : `queue_failed: ${(err as Error).message}`.slice(0, 300);
+            result = { status: "error", error };
+            if (saved) {
+              await saveWithRetry(NOT_SAVED, r.bioguideId, () =>
+                deps.db.prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ?").bind(error, submissionId).run());
+            }
+          }
+        }
+        outcome.status = held ? "held" : result.status;
+        if (result.status === "captcha_needed") outcome.captchaUrl = result.captchaUrl;
+        if (result.status === "error") outcome.error = result.error;
+      } finally {
+        // Release only after recording the failure. A lost success or uncertain submit must stay claimed.
+        if (claim?.key && outcome.status === "error" && senderOutcome(outcome.error) !== "submitted_unconfirmed") {
+          await releaseSend(deps.db, claim.key, outcome);
+        }
       }
-      outcome.status = held ? "held" : result.status;
-      if (result.status === "captcha_needed") outcome.captchaUrl = result.captchaUrl;
-      if (result.status === "error") outcome.error = result.error;
     }),
   );
   // A preparation failure can release a confirmation link only if no office was tried.

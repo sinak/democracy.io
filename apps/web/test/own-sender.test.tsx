@@ -23,7 +23,7 @@ import Sent, { loader as sentLoader } from "../app/routes/sent";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 import { loader as health } from "../app/routes/health";
 
-vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40), RELAY_URL: "https://relay.test", RELAY_SECRET: "r".repeat(40), SENDER_URL: "https://sender.test", SENDER_SECRET: "y".repeat(40) } }));
+vi.mock("cloudflare:workers", () => ({ waitUntil: () => {}, env: { SESSION_SECRET: "s".repeat(40), RELAY_URL: "https://relay.test", RELAY_SECRET: "r".repeat(40), SENDER_URL: "https://sender.test", SENDER_SECRET: "y".repeat(40) } }));
 
 const ours = "M001153";
 const theirs = "S001195";
@@ -57,7 +57,7 @@ beforeAll(async () => {
 });
 afterAll(() => dispose());
 beforeEach(async () => {
-  await db.batch(["held_letters", "message_submissions", "office_forms", "rate_limits"].map((table) => db.prepare(`DELETE FROM ${table}`)));
+  await db.batch(["held_letters", "send_claims", "message_submissions", "office_forms", "rate_limits"].map((table) => db.prepare(`DELETE FROM ${table}`)));
 });
 
 function request(...ids: string[]): SendRequest {

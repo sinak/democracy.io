@@ -17,8 +17,8 @@ export function meta() {
   return [{ title: "Your account · Democracy.io" }, { name: "robots", content: "noindex" }];
 }
 
-async function saveGuest(request: Request, userId: string, ref: string): Promise<never> {
-  const { saved, cookie } = await claimGuestLetters(env.DB, request, userId, ref);
+async function saveGuest(request: Request, user: { id: string; email: string }, ref: string): Promise<never> {
+  const { saved, cookie } = await claimGuestLetters(env.DB, request, user, ref);
   if (saved === null) throw redirect("/account");
   throw redirect(saved ? "/account?saved=1" : "/account?saved=0", {
     headers: cookie ? { "Set-Cookie": cookie } : undefined,
@@ -37,7 +37,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     .first<{ handle: string | null; display_name: string | null; bio: string | null; visibility: string | null; show_topics: number; show_campaigns: number; show_letters: number; moderation_status: string }>();
   if (!profile?.visibility) throw redirect("/welcome?next=" + encodeURIComponent(pagePath(url.pathname + url.search)));
 
-  if (ref !== null) return saveGuest(request, user.id, ref);
+  if (ref !== null) return saveGuest(request, user, ref);
 
   const [saved, facts, messages, campaigns] = await Promise.all([
     env.DB.prepare("SELECT name_prefix, first_name, last_name, phone FROM saved_details WHERE user_id = ?").bind(user.id).first<{ name_prefix: string | null; first_name: string | null; last_name: string | null; phone: string | null }>(),
@@ -77,7 +77,7 @@ export async function action({ request }: Route.ActionArgs) {
     // Like the GET path: finish choosing profile visibility before anything is added.
     const profile = await env.DB.prepare("SELECT visibility FROM profiles WHERE user_id = ?").bind(user.id).first<{ visibility: string | null }>();
     if (!profile?.visibility) throw redirect("/welcome?next=" + encodeURIComponent(/^[0-9a-f]{32}$/.test(ref) ? `/account?save=${ref}` : "/account"));
-    return saveGuest(request, user.id, ref);
+    return saveGuest(request, user, ref);
   }
   if (intent === "signout") {
     return endSession("/", await signOut(env.DB, request));
@@ -182,7 +182,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
           {d.saveNotice === "1" && d.messages.length > 0 && <p role="status" className="rounded-[6px] border border-line bg-success-tint p-3.5 text-[15px] font-medium text-success">We added the message you just sent to your account.</p>}
           {d.saveNotice === "0" && (
             <p role="status" className="rounded-[6px] border border-line bg-sand p-3.5 text-[15px] text-body">
-              You're signed in, but we couldn't add that message to your account. This doesn't change whether it was delivered. To add it, open the receipt in the browser you sent it from, within 6 hours of sending, and sign in there.
+              You're signed in, but we couldn't add that message to your account. This doesn't change whether it was delivered. To add it, open the receipt in the browser you sent it from, within 6 hours of sending, and sign in there. If you sent it more than once, use the email address you put on it.
             </p>
           )}
           {d.messages.length === 0 ? (

@@ -61,6 +61,11 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     // The IP hash is only for rate limits and abuse; it doesn't need to outlive a month.
     env.DB.prepare("UPDATE feedback SET ip_hash = NULL WHERE created_at < ? AND ip_hash IS NOT NULL").bind(daysAgo(30)),
   ]);
+  try {
+    await env.DB.prepare("DELETE FROM send_claims WHERE expires_at < ?").bind(now).run();
+  } catch (err) {
+    console.error("Send claim cleanup failed", (err as Error).name);
+  }
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
   // Retire old reCAPTCHA holds before this hour's counts and form-health checks.

@@ -66,6 +66,11 @@ Without such a step every letter to that office ends as `submitted_unconfirmed`.
 
 ## How the journal prevents duplicate letters
 
+For both delivery services, the Worker checks a one-hour fingerprint in
+D1 before contacting each office. Pressing Send again reuses the first
+submission ID and outcome unless delivery definitely failed. The Worker
+keeps recording the result for up to 30 seconds after a disconnect.
+
 A timeout can happen after the office receives a letter. A queue can also
 deliver a job twice. The sender keeps a persistent journal keyed by
 `submission_id`. It records the possible submit before taking that step.
@@ -75,9 +80,9 @@ same ID, including after a missing topic or a held-letter form fix.
 
 Keep the journal volume across upgrades and restarts. **Losing the volume
 loses duplicate protection for letters in flight.** Stop retries and check
-the affected submissions before resuming if the volume is lost. A new
-letter gets a new ID, so asking someone to send a second copy can still
-produce a duplicate.
+the affected submissions before resuming if the volume is lost. A changed
+letter or a repeat after the hour gets a new ID and can still produce
+a duplicate.
 
 ## Add or update an office
 

@@ -89,3 +89,16 @@ export async function openValue<T>(secret: string, purpose: string, sealed: stri
     return null;
   }
 }
+
+/** A one-way fingerprint with a separate signing key for each purpose. */
+export async function fingerprint(secret: string, purpose: string, value: unknown): Promise<string> {
+  const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode("democracy.io fingerprints"), info: enc.encode(purpose) },
+    base,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
+  return toHex(await crypto.subtle.sign("HMAC", key, enc.encode(JSON.stringify(value))));
+}

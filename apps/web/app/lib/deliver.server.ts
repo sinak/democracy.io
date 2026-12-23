@@ -1,6 +1,7 @@
 // The last step of sending, shared by the write page and by assistant (MCP) sends
 // confirmed from an emailed link: pick each office's topic, attach the campaign,
 // deliver, and follow the campaign if asked.
+import { waitUntil } from "cloudflare:workers";
 import { officeFields } from "./office-fields";
 import { personalization } from "./letter";
 import { sha256Hex } from "./crypto.server";
@@ -94,7 +95,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
     : null;
 
   const isPublic = Boolean(i.joined?.campaign.show_public_letters) && Boolean(i.wantsPublic);
-  const outcomes = await sendMessages(
+  const sending = sendMessages(
     {
       address: i.address,
       sender: { ...i.sender, county: countyChoice(forms, i.sender.county ?? i.address.county) },
@@ -126,9 +127,14 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
       topicFor: pickTopicFromForm,
       // A letter the office's form rejects is kept and sent again once the form works.
       hold: env.SESSION_SECRET ? { secret: env.SESSION_SECRET } : undefined,
+      guard: env.SESSION_SECRET ? { secret: env.SESSION_SECRET } : undefined,
       defaultCampaignTag: env.CAMPAIGN_TAG ?? "democracy.io",
     },
   );
+
+  // Give a disconnected browser's send time to record its outcome so a retry can find it.
+  waitUntil(sending.catch(() => undefined));
+  const outcomes = await sending;
 
   if (ORGANIZER_UPDATES && i.joined && i.joined.campaign.ask_for_updates && i.followUpdates) {
     try {

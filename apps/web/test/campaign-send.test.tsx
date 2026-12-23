@@ -16,11 +16,12 @@ import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
 import { action as confirm } from "../app/routes/confirm";
+import { action as accountAction } from "../app/routes/account";
 import { guestSentCookie as guest } from "../app/lib/receipts.server";
 import { createPendingSend, readPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
-vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
+vi.mock("cloudflare:workers", () => ({ waitUntil: () => {}, env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
 
 let dispose: () => Promise<void>;
 const email = [crypto.randomUUID(), "example.test"].join("@");
@@ -64,7 +65,9 @@ beforeAll(async () => {
     return Response.json({ status: deliveryStatus });
   });
 });
-beforeEach(() => {
+beforeEach(async () => {
+  // Each case sends the same fixture letter, from the same address, as a fresh send.
+  await env.DB.batch(["send_claims", "rate_limits"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
   outbox.messages = [];
   deliveryStatus = "success";
   fills = 0;
@@ -183,6 +186,148 @@ it("leaves the guest cookie alone when every office fails on write", async () =>
   deliveryStatus = "error";
   const html = await send("", false);
   expect(html).toContain("Save time next time");
+});
+
+/** Presses Send on /write and opens the receipt in the same browser. */
+async function press(browser: string, message: string, to = ["Z000001", "Z000002"], slug = "campaign-with-step") {
+  const body = new FormData();
+  const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message, copy: "on" };
+  for (const [key, value] of Object.entries(values)) body.set(key, value);
+  for (const id of to) body.append("to", id);
+  const request = new Request("https://democracy.io/write", { method: "POST", body, headers: { cookie: browser } });
+  const response = await write({ request } as never).catch((e) => e);
+  expect(response.status).toBe(302);
+  const receipt = new URL(response.headers.get("Location"), request.url);
+  const set = response.headers.get("Set-Cookie")?.split(";")[0];
+  const jar = [...browser.split("; ").filter((c) => !set || c.split("=")[0] !== set.split("=")[0]), set].filter(Boolean).join("; ");
+  const open = async () => {
+    const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: jar } }) } as never);
+    return { data, html: render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />) };
+  };
+  return { jar, open };
+}
+const ownersOf = async (message: string) =>
+  (await env.DB.prepare("SELECT user_id FROM message_submissions WHERE instr(message_body, ?)").bind(message).all<{ user_id: string | null }>()).results.map((r) => r.user_id);
+
+it("offers to add a guest's letter to the account when it's sent again signed in, but never adds it unasked", async () => {
+  const message = "Please keep our neighborhood library open late.";
+  await press("", message);
+  expect(fills).toBe(2);
+  // The first receipt never arrived. They sign in and send it again.
+  const { jar, open } = await press(cookie, message);
+  expect(fills).toBe(2);
+  expect(await ownersOf(message)).toEqual([null, null]);
+  const { data, html } = await open();
+  expect(html).toContain("Delivered");
+  expect(html).toContain(`Add it to the history for ${email}.`);
+  const { id, ref } = data.saveAccount!;
+  await env.DB.prepare("UPDATE profiles SET visibility = 'private' WHERE user_id = ?").bind(id).run();
+  const save = new Request("https://democracy.io/account", { method: "POST", headers: { cookie: jar }, body: new URLSearchParams({ intent: "save-guest", ref, account: id }) });
+  await accountAction({ request: save } as never).catch((e) => e);
+  expect(await ownersOf(message)).toEqual([id, id]);
+  // Their own letter, sent a third time, has nothing left to add.
+  expect((await (await press(cookie, message)).open()).data.saveAccount).toBeNull();
+  expect(fills).toBe(2);
+});
+
+/** A signed-in browser for a new account. */
+async function account(address: string) {
+  const session = (await consumeSignInToken(env.DB, await createSignInToken(env.DB, address, null)))!;
+  await env.DB.prepare("UPDATE profiles SET visibility = 'private' WHERE user_id = ?").bind(session.user.id).run();
+  return { id: session.user.id, cookie: (await sessionCookie.serialize(session.sessionToken)).split(";")[0] };
+}
+const saveGuest = (jar: string, id: string, ref: string) => accountAction({
+  request: new Request("https://democracy.io/account", { method: "POST", headers: { cookie: jar }, body: new URLSearchParams({ intent: "save-guest", ref, account: id }) }),
+} as never).catch((e) => e);
+const guestRefs = async (jar: string) => {
+  const cookie = jar.split("; ").filter((c) => c.startsWith("__Host-dio_guest_sent=")).at(-1)!;
+  return (await verifyValue<{ sends: { ref: string }[] }>(env.SESSION_SECRET!, await guest.parse(cookie)))!.sends.map((s) => s.ref);
+};
+
+it("doesn't let another account take a guest's letter by sending the same one", async () => {
+  const message = "Please keep the ferry running on weekends.";
+  await press("", message);
+  const other = await account("other@example.test");
+  const { jar, open } = await press(other.cookie, message);
+  expect(fills).toBe(2);
+  const { data, html } = await open();
+  expect(data.saveAccount).toBeNull();
+  expect(html).not.toContain("Add this message");
+  const [ref] = await guestRefs(jar);
+  expect((await saveGuest(jar, other.id, ref)).headers.get("Location")).toBe("/account?saved=0");
+  expect(await ownersOf(message)).toEqual([null, null]);
+});
+
+it("saves only the offices on the receipt, even if an earlier one covered more", async () => {
+  const message = "Please plant more trees on Main Street.";
+  const first = await press("", message);
+  const second = await press(first.jar, message, ["Z000001"]);
+  expect(fills).toBe(2);
+  const { data, html } = await second.open();
+  expect(html).toContain("Use the email address you put on the message.");
+  const [older, newer] = await guestRefs(second.jar);
+  expect(data.saveHref).toContain(newer);
+  expect(data.saveHref).not.toContain(older);
+});
+
+it.each([true, false])("doesn't call a letter sent, or send the person on, while the first attempt may still be running (signed in: %s)", async (signedIn) => {
+  const message = "Please repair the bridge on our street. " + signedIn;
+  await press("", message);
+  const lost = (await env.DB.prepare("SELECT * FROM message_submissions WHERE instr(message_body, ?) AND bioguide_id = 'Z000002'").bind(message).first<Record<string, string>>())!;
+  await env.DB.prepare("DELETE FROM message_submissions WHERE id = ?").bind(lost.id).run();
+  outbox.messages = [];
+  // Skip the wait for the first attempt instead of sitting through it.
+  let skipped = 0;
+  const real = Date.now;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skipped);
+  const timer = globalThis.setTimeout;
+  const firstPoll = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === 500) skipped = 96_000;
+    return timer(run, ms, ...rest);
+  }) as typeof setTimeout);
+  try {
+    const { open } = await press(signedIn ? cookie : "", message);
+    expect(fills).toBe(2);
+    const before = await open();
+    expect(before.html).toContain("Reload this page in a few minutes to check.");
+    expect(before.html).toContain("you can send it again an hour after you first sent it.");
+    for (const text of ["Learn more", "Save time next time", "to your account"]) expect(before.html).not.toContain(text);
+    const copy = outbox.messages![0].text;
+    expect(copy).toContain("Sen. A B — Your message may have gone through, but we couldn't confirm it when we sent this email.");
+    expect(copy).not.toContain("We won't try again");
+
+    // Too late for that attempt to still be running: say so, and let the person get on with the rest.
+    skipped = 221_000;
+    const over = await open();
+    expect(over.html).toContain("Your message may have gone through, but we couldn&#x27;t confirm it.");
+    expect(over.html).not.toContain("Reload this page");
+    expect(over.html).toContain("Learn more");
+
+    // Or it lands after all.
+    skipped = 100_000;
+    const columns = Object.keys(lost);
+    await env.DB.prepare(`INSERT INTO message_submissions (${columns}) VALUES (${columns.map(() => "?")})`).bind(...Object.values(lost)).run();
+    const after = await open();
+    expect(after.html).not.toContain("may have gone through");
+    expect(after.html).toContain("Learn more");
+    expect(signedIn ? after.data.saveAccount : after.data.saveHref).not.toBeNull();
+    if (!signedIn) {
+      const link = new URL(copy.match(/https:\/\/[^\s]+/)![0]);
+      const data = await copyLoader({ request: new Request(link) } as never);
+      expect(render(<Copy {...({ loaderData: data } as ComponentProps<typeof Copy>)} />)).toContain("Sen. A B");
+    }
+  } finally {
+    firstPoll.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it("explains a copy link whose letter has no record", async () => {
+  const token = await signValue(env.SESSION_SECRET!, { kind: "copy", ids: [crypto.randomUUID()] });
+  const data = await copyLoader({ request: new Request(`https://democracy.io/copy?t=${encodeURIComponent(token)}`) } as never);
+  const page = render(<Copy {...({ loaderData: data } as ComponentProps<typeof Copy>)} />);
+  expect(page).toContain("If you sent it in the last few minutes, reload this page shortly.");
+  expect(page).not.toContain("expired");
 });
 
 async function pendingRequest(browser: string, office = "Z000001") {

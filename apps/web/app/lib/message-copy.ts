@@ -35,9 +35,28 @@ export function unconfirmedCall(phone?: string | null) {
   };
 }
 
+/** No record of how an earlier send ended. It may still be running, or we'll never know. */
+export function awaitingCall(phone?: string | null, running = true) {
+  const { number } = unconfirmedCall(phone);
+  const call = `call the ${phone ? "office" : "Capitol switchboard"} at`;
+  return {
+    text: running
+      ? `Your message may have gone through, but we can't confirm it yet. Reload this page in a few minutes to check. If it's still unconfirmed, ${call}`
+      : `Your message may have gone through, but we couldn't confirm it. To check, ${call}`,
+    number,
+    after: "If the office doesn't have it, you can send it again an hour after you first sent it.",
+  };
+}
+
 export function unconfirmedNote(phone?: string | null): string {
   const { text, number } = unconfirmedCall(phone);
   return `${text} ${number}.`;
+}
+
+/** The same, for an email, which can't be reloaded. */
+function pendingNote(phone?: string | null): string {
+  const { number, after } = awaitingCall(phone);
+  return `Your message may have gone through, but we couldn't confirm it when we sent this email. To check, call the ${phone ? "office" : "Capitol switchboard"} at ${number}. ${after}`;
 }
 
 export interface CopyRequest {
@@ -50,7 +69,7 @@ export interface CopyRequest {
   /** Offices in the copy, in submission order. */
   recipients: string[];
   queuedWithAn?: string[];
-  unconfirmed?: Array<{ name: string; phone?: string; index?: number }>;
+  unconfirmed?: Array<{ name: string; phone?: string; index?: number; pending?: boolean }>;
   notSent?: Array<{ name: string; status: keyof typeof NOT_SENT; index: number; phone?: string; contactUrl?: string }>;
 }
 
@@ -70,7 +89,7 @@ export function otherOffices(names: string[]): string {
 }
 
 function deliveryNotes(i: Pick<CopyRequest, "queuedWithAn" | "unconfirmed" | "notSent">): string[] {
-  const notes = i.unconfirmed?.map((o) => `${o.name} — ${unconfirmedNote(o.phone)}`) ?? [];
+  const notes = i.unconfirmed?.map((o) => `${o.name} — ${(o.pending ? pendingNote : unconfirmedNote)(o.phone)}`) ?? [];
   for (const o of i.notSent ?? []) {
     const phone = o.phone ? ` Call ${o.phone}.` : "";
     const form = o.contactUrl ? ` Use the office's form at ${o.contactUrl}` : "";

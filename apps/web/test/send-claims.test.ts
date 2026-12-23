@@ -214,16 +214,44 @@ it("stores only a secret-dependent fingerprint, random id and expiry", async () 
   expect(other?.key).not.toBe(row?.key);
 });
 
-it("adds a guest letter to the signed-in account but never transfers ownership", async () => {
-  const req = letter("Please increase school library budgets.");
+it("says a guest's letter is in nobody's account, and never changes whose letter it is", async () => {
   const { deps, calls } = service();
-  const original = await sendMessages(req, deps);
-  for (const userId of ["one", "two"]) {
-    expect(await sendMessages({ ...req, userId }, deps)).toEqual(original);
-  }
-  expect(calls).toHaveLength(1);
-  expect((await messageHistory(db, "one")).results).toMatchObject([{ subject: "Fund schools", recipients: "Sen. One" }]);
+  const req = letter("Please increase school library budgets.");
+  const [guest] = await sendMessages(req, deps);
+  expect(await sendMessages({ ...req, userId: "one" }, deps)).toEqual([{ ...guest, unowned: true }]);
+  expect((await messageHistory(db, "one")).results).toEqual([]);
+  const owned = { ...letter("Please increase school art budgets."), userId: "one" };
+  const first = await sendMessages(owned, deps);
+  for (const userId of ["one", "two", null]) expect(await sendMessages({ ...owned, userId }, deps)).toEqual(first);
+  expect(calls).toHaveLength(2);
+  expect((await messageHistory(db, "one")).results).toHaveLength(1);
   expect((await messageHistory(db, "two")).results).toEqual([]);
+});
+
+it("still retries a failed letter when its claim can't be taken over", async () => {
+  const req = letter("Please extend the school day.");
+  const { deps } = service(broken);
+  deps.hold = { secret };
+  const [held] = await sendMessages(req, deps);
+  await cancelHeld(db, held.submissionId);
+  await db.prepare("CREATE TRIGGER reject_takeover BEFORE UPDATE ON send_claims BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const retry = service();
+    expect((await sendMessages(req, retry.deps))[0].status).toBe("success");
+    expect(retry.calls).toHaveLength(1);
+  } finally {
+    await db.prepare("DROP TRIGGER reject_takeover").run();
+  }
+});
+
+it("shows the newest CAPTCHA image on every receipt for the letter", async () => {
+  const req = letter("Please fund the debate team.");
+  const { deps } = service(captcha);
+  const old = await newReceipt(await sendMessages(req, deps), null, false);
+  const [again] = await sendMessages(req, deps);
+  await solveCaptcha({ ...deps, fetchImpl: async () => Response.json({ status: "captcha_needed", url: "https://captcha.test/newer", uid: "next" }) }, again.submissionId, "wrong");
+  const { result } = await sentLoader({ request: new Request("https://democracy.io/sent?r=" + encodeURIComponent(old)) } as never);
+  expect(result.outcomes[0]).toMatchObject({ status: "captcha_needed", captchaUrl: "https://captcha.test/newer" });
 });
 
 it("keeps a hold until cancelled, then lets a fresh send take it over", async () => {

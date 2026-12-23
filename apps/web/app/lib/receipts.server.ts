@@ -33,6 +33,11 @@ export function signReceipt({ outcomes, campaign, signedIn }: Receipt) {
   }, RECEIPT_TTL);
 }
 
+/** A signed-in person's letter that an earlier guest send started: the receipt offers to add it to their account. */
+export function startedAsGuest(outcomes: SendOutcome[]) {
+  return outcomes.some((o) => o.unowned || o.pending);
+}
+
 export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"], signedIn: boolean) {
   return signReceipt({
     outcomes: outcomes.map((o) => ({
@@ -101,7 +106,7 @@ export async function rememberGuestSend(request: Request, outcomes: SendOutcome[
   const sends = await guestSends(request, now);
   sends.push({
     ref: randomToken(16),
-    ids: outcomes.filter((o) => !o.unsaved).map((o) => o.submissionId),
+    ids: outcomes.filter((o) => !o.unsaved || o.pending).map((o) => o.submissionId),
     exp: Math.floor(now / 1000) + RECEIPT_TTL,
   });
   return serializeSends(sends.slice(-MAX_GUEST_SENDS), now);

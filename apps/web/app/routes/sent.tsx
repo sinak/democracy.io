@@ -79,7 +79,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   const user = !result.signedIn && !embed ? await getUser(env.DB, request).catch(() => null) : null;
   const signedIn = result.signedIn || Boolean(user);
   const { allDone, onItsWay } = deliverySummary(outcomes);
-  const canSave = !embed && !result.signedIn && allDone && (onItsWay > 0 || outcomes.some((o) => o.status === "submitted_unconfirmed"));
+  // Nothing to save until every letter has a record.
+  const canSave = !embed && !result.signedIn && allDone && !outcomes.some((o) => o.awaitingResult) && (onItsWay > 0 || outcomes.some((o) => o.status === "submitted_unconfirmed"));
   const saveHref = canSave && !user ? await saveLettersHref(request, outcomes) : null;
   const ref = canSave && user && hasUnowned ? await saveLettersRef(request, outcomes) : null;
   const saveAccount = user && ref ? { email: user.email, id: user.id, ref } : null;
@@ -89,7 +90,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 /**
  * Overlays each office's status from the database onto the receipt's, so a queued letter shows
  * "Delivered" or "Didn't go through" once the background delivery is done. A CAPTCHA still waiting
- * keeps the receipt's image; a database hiccup keeps the receipt as it was.
+ * shows its newest image; a database hiccup keeps the receipt as it was.
  */
 async function currentOutcomes(outcomes: Outcome[]) {
   const ids = outcomes.map((o) => o.id).slice(0, 10);
@@ -112,12 +113,14 @@ async function currentOutcomes(outcomes: Outcome[]) {
       .catch(() => {});
     for (const id of dead) now.set(id, "error");
   }
+  // Another tab (or a repeat send's receipt) can have replaced the image since this receipt was signed.
+  const latestImage = (o: Outcome) => rows.find((row) => row.id === o.id)?.delivery_url ?? o.captchaUrl;
   const current = outcomes.map((o): Outcome & { awaitingResult?: true } => {
     const status = now.get(o.id);
     // A repeat send can time out waiting for the first attempt, even before its CAPTCHA arrives.
     if (o.status === "submitted_unconfirmed") {
       if (!status) return { ...o, awaitingResult: true };
-      if (status === "captcha_needed") return { ...o, status, captchaUrl: rows.find(row => row.id === o.id)?.delivery_url ?? undefined };
+      if (status === "captcha_needed") return { ...o, status, captchaUrl: latestImage(o) };
     }
     if (status === "queued_an" || status === "submitted_unconfirmed" || notSentStatus(status)) return { ...o, status, captchaUrl: undefined };
     // Even if the database read failed: a CAPTCHA for a listed office can't lead anywhere now.
@@ -125,6 +128,7 @@ async function currentOutcomes(outcomes: Outcome[]) {
     if (status === "success" || status === "error" || status === "held" || status === "cancelled") return { ...o, status, captchaUrl: undefined };
     if (status === "queued" && o.status !== "queued") return { ...o, status: "queued", captchaUrl: undefined };
     if (o.status === "captcha_needed" && ownSenderOffice(o.bioguideId)) return { ...o, status: "captcha_required", captchaUrl: undefined };
+    if (o.status === "captcha_needed" && status === "captcha_needed") return { ...o, captchaUrl: latestImage(o) };
     return o;
   });
   return { outcomes: current, hasUnowned: rows.some((row) => row.unowned && row.delivery_status !== "cancelled") };
@@ -199,7 +203,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
   const embed = useEmbed();
   const nav = useNavigation();
   const { captchas, allDone, delivered, held, onItsWay } = deliverySummary(result.outcomes);
-  useEmbedSent(Boolean(embed) && allDone && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
+  // Still waiting to hear about one: it may yet need a CAPTCHA, so don't send the person elsewhere.
+  const awaiting = result.outcomes.some((o) => o.awaitingResult);
+  useEmbedSent(Boolean(embed) && allDone && !awaiting && onItsWay > 0, result.campaign?.slug ?? null, result.outcomes[0]?.id);
   const unconfirmed = result.outcomes.some((o) => o.status === "submitted_unconfirmed");
   const notSent = result.outcomes.some((o) => notSentStatus(o.status));
   const failed = result.outcomes.filter((o) => o.status === "error" || notSentStatus(o.status)).map((o) => o.bioguideId);
@@ -211,7 +217,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
     return clearPageProblem;
   }, [failedKey]);
   // Offices we're still retrying in the background: check again every 20 seconds for a few minutes.
-  const queued = result.outcomes.some((o) => o.status === "queued" || o.awaitingResult);
+  const queued = result.outcomes.some((o) => o.status === "queued") || awaiting;
   // A hidden tab doesn't check; it checks again as soon as it's shown.
   const { revalidate, state: revalidation } = useRevalidator();
   const idle = useRef(true);
@@ -366,7 +372,7 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
           ))}
         </ul>
 
-        {allDone && onItsWay > 0 && nextStep && (
+        {allDone && !awaiting && onItsWay > 0 && nextStep && (
           <div className="flex flex-col items-start gap-2 wrap-anywhere">
             <a className={buttonPrimary + " max-w-full text-center"} href={nextStep.href} {...outside} rel="noopener noreferrer">
               {nextStep.label}<NewTab />

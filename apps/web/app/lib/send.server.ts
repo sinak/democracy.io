@@ -63,6 +63,10 @@ export interface SendOutcome {
   error?: string;
   /** The office may have it, but we couldn't record it: there's nothing to copy, claim or list in history. */
   unsaved?: true;
+  /** The same letter was already being sent and hasn't finished: its record may still appear under this ID. */
+  pending?: true;
+  /** Signed in, but this letter was first sent as a guest: it's in nobody's history until they add it. */
+  unowned?: true;
 }
 
 export interface SendDeps {

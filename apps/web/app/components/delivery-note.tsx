@@ -7,8 +7,8 @@ interface Office {
 
 export function DeliveryNote({ status, office }: { status: string; office?: Office }) {
   if (status === "submitted_unconfirmed" || status === "awaiting_result") {
-    const { text, number } = (status === "awaiting_result" ? awaitingCall : unconfirmedCall)(office?.phone);
-    return <p className="w-full text-sm text-body">{text} <a href={`tel:${office?.phone || "202-224-3121"}`}>{number}</a>.</p>;
+    const { text, number, after } = status === "awaiting_result" ? awaitingCall(office?.phone) : { ...unconfirmedCall(office?.phone), after: "" };
+    return <p className="w-full text-sm text-body">{text} <a href={`tel:${office?.phone || "202-224-3121"}`}>{number}</a>.{after && ` ${after}`}</p>;
   }
   if (!notSentStatus(status)) return null;
   return <p className="w-full text-sm text-body">{NOT_SENT[status].note} <OfficeFallback office={office} /></p>;

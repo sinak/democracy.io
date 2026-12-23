@@ -16,6 +16,7 @@ import { CampaignForm, EMPTY_CAMPAIGN } from "../app/components/campaign-form";
 import Write, { action as write, loader as writeLoader } from "../app/routes/write";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
 import { action as confirm } from "../app/routes/confirm";
+import { action as accountAction } from "../app/routes/account";
 import { guestSentCookie as guest } from "../app/lib/receipts.server";
 import { createPendingSend, readPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
@@ -65,8 +66,8 @@ beforeAll(async () => {
   });
 });
 beforeEach(async () => {
-  // Each case sends the same fixture letter as a fresh send.
-  await env.DB.prepare("DELETE FROM send_claims").run();
+  // Each case sends the same fixture letter, from the same address, as a fresh send.
+  await env.DB.batch(["send_claims", "rate_limits"].map((table) => env.DB.prepare(`DELETE FROM ${table}`)));
   outbox.messages = [];
   deliveryStatus = "success";
   fills = 0;
@@ -185,6 +186,74 @@ it("leaves the guest cookie alone when every office fails on write", async () =>
   deliveryStatus = "error";
   const html = await send("", false);
   expect(html).toContain("Save time next time");
+});
+
+/** Presses Send on /write and opens the receipt in the same browser. */
+async function press(browser: string, message: string, slug = "campaign-with-step") {
+  const body = new FormData();
+  const values = { a: address, c: slug, firstName: "First", lastName: "Last", email, mode: "own", subject, message, copy: "on" };
+  for (const [key, value] of Object.entries(values)) body.set(key, value);
+  for (const id of ["Z000001", "Z000002"]) body.append("to", id);
+  const request = new Request("https://democracy.io/write", { method: "POST", body, headers: { cookie: browser } });
+  const response = await write({ request } as never).catch((e) => e);
+  expect(response.status).toBe(302);
+  const receipt = new URL(response.headers.get("Location"), request.url);
+  const jar = [browser, response.headers.get("Set-Cookie")?.split(";")[0]].filter(Boolean).join("; ");
+  const open = async () => {
+    const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: jar } }) } as never);
+    return { data, html: render(<Sent {...({ loaderData: data } as ComponentProps<typeof Sent>)} />) };
+  };
+  return { jar, open };
+}
+const ownersOf = async (message: string) =>
+  (await env.DB.prepare("SELECT user_id FROM message_submissions WHERE instr(message_body, ?)").bind(message).all<{ user_id: string | null }>()).results.map((r) => r.user_id);
+
+it("offers to add a guest's letter to the account when it's sent again signed in, but never adds it unasked", async () => {
+  const message = "Please keep our neighborhood library open late.";
+  await press("", message);
+  expect(fills).toBe(2);
+  // The first receipt never arrived. They sign in and send it again.
+  const { jar, open } = await press(cookie, message);
+  expect(fills).toBe(2);
+  expect(await ownersOf(message)).toEqual([null, null]);
+  const { data, html } = await open();
+  expect(html).toContain("Delivered");
+  expect(html).toContain(`Add it to the history for ${email}.`);
+  const { id, ref } = data.saveAccount!;
+  await env.DB.prepare("UPDATE profiles SET visibility = 'private' WHERE user_id = ?").bind(id).run();
+  const save = new Request("https://democracy.io/account", { method: "POST", headers: { cookie: jar }, body: new URLSearchParams({ intent: "save-guest", ref, account: id }) });
+  await accountAction({ request: save } as never).catch((e) => e);
+  expect(await ownersOf(message)).toEqual([id, id]);
+  // Their own letter, sent a third time, has nothing left to add.
+  expect((await (await press(cookie, message)).open()).data.saveAccount).toBeNull();
+  expect(fills).toBe(2);
+});
+
+it("doesn't call a letter sent, or send the person on, while the first attempt's result is unknown", async () => {
+  const message = "Please repair the bridge on our street.";
+  await press("", message);
+  // The first attempt died four minutes ago without recording how it went at one office.
+  const lost = (await env.DB.prepare("SELECT * FROM message_submissions WHERE instr(message_body, ?) AND bioguide_id = 'Z000002'").bind(message).first<Record<string, string>>())!;
+  await env.DB.prepare("DELETE FROM message_submissions WHERE id = ?").bind(lost.id).run();
+  await env.DB.prepare("UPDATE send_claims SET expires_at = ? WHERE submission_id = ?").bind(new Date(Date.now() + 56 * 60_000).toISOString(), lost.id).run();
+  outbox.messages = [];
+  const { open } = await press(cookie, message);
+  expect(fills).toBe(2);
+  const before = await open();
+  expect(before.html).toContain("Your message may have gone through, but we can&#x27;t confirm it yet.");
+  expect(before.html).toContain("you can send it again an hour after you first sent it.");
+  expect(before.html).not.toContain("Learn more");
+  expect(before.data.saveAccount).toBeNull();
+  const copy = outbox.messages![0].text;
+  expect(copy).toContain("Sen. A B — Your message may have gone through, but we couldn't confirm it when we sent this email.");
+  expect(copy).not.toContain("We won't try again");
+  // It lands after all.
+  const columns = Object.keys(lost);
+  await env.DB.prepare(`INSERT INTO message_submissions (${columns}) VALUES (${columns.map(() => "?")})`).bind(...Object.values(lost)).run();
+  const after = await open();
+  expect(after.html).not.toContain("may have gone through");
+  expect(after.html).toContain("Learn more");
+  expect(after.data.saveAccount).not.toBeNull();
 });
 
 async function pendingRequest(browser: string, office = "Z000001") {

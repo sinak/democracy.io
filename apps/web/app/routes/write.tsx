@@ -6,7 +6,7 @@ import { WritingHelp, type MessageNote } from "~/components/writing-help";
 import { env } from "~/lib/config.server";
 import { getUser } from "~/lib/auth.server";
 import { hashIp, sha256Hex } from "~/lib/crypto.server";
-import { guestSendHeaders, newReceipt } from "~/lib/receipts.server";
+import { guestSendHeaders, newReceipt, startedAsGuest } from "~/lib/receipts.server";
 import {
   clientIp,
   districtLabel,
@@ -306,7 +306,7 @@ export async function action({ request }: Route.ActionArgs) {
       user, typedEmail: sender.email, subject, message, signer: sender, place: placeLine(address.components, address.state),
       greeting: greetingFor(offices[0]), fields: joined ? officeFields(offices[0]) : undefined,
       unconfirmed: offices.flatMap((l, index) => kept[index].status === "submitted_unconfirmed"
-        ? [{ name: recipientName(l), phone: l.phone, index }] : []),
+        ? [{ name: recipientName(l), phone: l.phone, index, pending: kept[index].pending }] : []),
       notSent: offices.flatMap((l, index) => {
         const { status, recipientName: name } = kept[index];
         return notSentStatus(status) ? [{ name, status, index, phone: l.phone, contactUrl: user ? l.contactUrl ?? l.website : undefined }] : [];
@@ -316,9 +316,10 @@ export async function action({ request }: Route.ActionArgs) {
     }).catch(() => {});
   }
 
-  const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(user));
+  const guest = !user || startedAsGuest(outcomes);
+  const result = await newReceipt(outcomes, joined?.campaign ?? null, !guest);
   if (!embed) {
-    const headers = user ? undefined : await guestSendHeaders(request, outcomes);
+    const headers = guest ? await guestSendHeaders(request, outcomes) : undefined;
     throw redirect(`/sent?r=${encodeURIComponent(result)}`, { headers });
   }
   // Embedded: keep the options, and what the form was about for "Write another message".

@@ -39,9 +39,7 @@ function claimKey(secret: string, { sender, address }: SendRequest, office: stri
 }
 
 /** A fresh request can retry a definite failure. A waiter shares it with the first caller. */
-async function savedOutcome(
-  db: D1Database, userId: SendRequest["userId"], previous: SendOutcome, row: Submission, waited: boolean,
-): Promise<SendOutcome | null> {
+function savedOutcome(userId: SendRequest["userId"], previous: SendOutcome, row: Submission, waited: boolean): SendOutcome | null {
   const { status } = row;
   let outcome: SendOutcome;
   if (status === "captcha_needed") {
@@ -54,14 +52,8 @@ async function savedOutcome(
     return null;
   }
 
-  if (userId && row.user_id === null) {
-    try {
-      await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ? AND user_id IS NULL")
-        .bind(userId, previous.submissionId).run();
-    } catch (err) {
-      logSendError("Could not save previous send to account", previous.bioguideId, err);
-    }
-  }
+  // A letter sent as a guest joins an account only when the person asks for it on the receipt.
+  if (userId && row.user_id === null) outcome.unowned = true;
   return outcome;
 }
 
@@ -137,7 +129,7 @@ export async function claimSend(
     const found = await lookUp(db, key, previous, deadline, now, sleep);
     if (found === "timeout") break;
     if (found === "restart") continue;
-    const outcome = await savedOutcome(db, req.userId, previous, found.row, found.waited);
+    const outcome = savedOutcome(req.userId, previous, found.row, found.waited);
     if (outcome) return { previous: outcome };
 
     // Two retries can both see the same cancellation or failed queue job. Only one can replace it.
@@ -146,11 +138,12 @@ export async function claimSend(
         .bind(ours.submissionId, expires(now()), key, claim.submission_id).run();
       if (update.meta.changes === 1) return { key };
     } catch (err) {
+      // The earlier attempt definitely didn't go, so this one must, claim or no claim.
       logSendError("Could not take over send claim", ours.bioguideId, err);
-      break;
+      return {};
     }
   }
-  return { previous: { ...previous, status: "error", error: "submitted_unconfirmed", unsaved: true } };
+  return { previous: { ...previous, status: "error", error: "submitted_unconfirmed", unsaved: true, pending: true } };
 }
 
 export async function releaseSend(db: D1Database, key: string, ours: SendOutcome) {

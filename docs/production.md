@@ -13,14 +13,16 @@ still reachable at `https://democracy-io.<subdomain>.workers.dev`. The staging e
 
 ## Secrets
 
-The workflow copies these from repository secrets on every run (GitHub → Settings → Secrets
+The workflow copies these from repository secrets and variables on every run (GitHub → Settings → Secrets
 and variables → Actions). `SESSION_SECRET` and `IP_SALT` are generated on the first deploy and
 then kept.
 
-| Repo secret | Worker secret | Notes |
+| Repo secret or variable | Worker secret | Notes |
 |---|---|---|
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | (none) | Same token as staging. |
-| `RELAY_SECRET_PRODUCTION` | `RELAY_SECRET` | Must equal `RELAY_SECRET` in the relay's `relay.env`. Without it, production can't deliver. |
+| `RELAY_SECRET_PRODUCTION` | `RELAY_SECRET` | Must equal `RELAY_SECRET` in the relay's `relay.env`. Without it, production can't deliver through Phantom. |
+| `SENDER_SECRET_PRODUCTION` | `SENDER_SECRET` | Optional. Must match the sender's `sender.env`. |
+| Variable `SENDER_URL` | `SENDER_URL` | Optional. Planned address is `https://sender.democracy.io`. |
 | `OPENROUTER_API_KEY_PRODUCTION` | `OPENROUTER_API_KEY` | Optional own key and spending cap. Falls back to `OPENROUTER_API_KEY`. |
 | `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN`, `HERE_API_KEY`, `ADMIN_EMAIL` | same | Shared with staging. |
 | `TRIAGE_GITHUB_TOKEN` (+ variable `TRIAGE_REPO`) | same | See docs/feedback-loop.md. |
@@ -36,7 +38,7 @@ gh secret set RELAY_SECRET_PRODUCTION --repo sinak/democracy.io < /tmp/relay-sec
 ## Delivery relay
 
 Action Network's Phantom only accepts allowlisted IPs, and Workers have none, so production
-sends go Worker → `https://relay.democracy.io` → Phantom. The relay (`apps/relay`) runs on the
+sends through Phantom go Worker → `https://relay.democracy.io` → Phantom. The relay (`apps/relay`) runs on the
 droplet whose IP Action Network allowlists (`democracy-new`, 209.38.77.171), in Docker, next to
 the legacy site without touching it. Cloudflare Tunnel publishes it, so no port is opened on the
 droplet and nothing about the legacy site's web server changes.
@@ -56,6 +58,14 @@ droplet and nothing about the legacy site's web server changes.
    the droplet's IP is still allowlisted.
 
 Update the relay later by running step 3 again. Logs: `docker compose -f /opt/dio-relay/compose.yml logs -f relay`.
+
+## Own sender
+
+**Not deployed yet.** The office list is empty. `apps/sender` will run on its own
+new droplet (about $24 a month). It hasn't been created yet. Deploy the sender
+before adding offices to the list.
+Staging gets neither sender setting. A listed office never falls back to Phantom.
+See [Own sender](own-sender.md) for testing, deployment, journal storage and rollback.
 
 ## Email
 
@@ -106,7 +116,9 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
 
 - **Uptime:** Sentry uptime monitors (org taskforceis, project democracy-io) check `https://democracy.io/health` and
   `https://relay.democracy.io/health`. The site's `/health` answers 200 only when D1 answers and the relay's own
-  `/health` does; otherwise 503 with `{"database": …, "relay": …}` (app/lib/health.server.ts).
+  `/health` does. Otherwise it answers 503. The separate `sender` field reports `ok`, `down`
+  or `not configured` without changing the site's status or HTTP code. Once deployed, monitor
+  `https://sender.democracy.io/health` separately and check `/admin/sends` for delivery errors.
 - **Scheduled jobs:** in production, each cron run checks in with a Sentry cron monitor (`hourly-jobs`, `weekly-digest`,
   workers/app.ts), so a run that never happens or hangs raises an alert. Staging doesn't check in.
 - **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when deliveries fail or get stuck, or OpenRouter

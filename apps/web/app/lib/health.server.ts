@@ -7,6 +7,7 @@
 export interface HealthDeps {
   db: D1Database;
   relayUrl?: string;
+  senderUrl?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -15,26 +16,31 @@ export interface Health {
   status: "ok" | "degraded";
   database: "ok" | "down";
   relay: "ok" | "down" | "not configured";
+  sender: "ok" | "down" | "not configured";
 }
 
-export async function checkHealth({ db, relayUrl, fetchImpl = fetch, timeoutMs = 3000 }: HealthDeps): Promise<Health> {
-  const [database, relay] = await Promise.all([
+export async function checkHealth({ db, relayUrl, senderUrl, fetchImpl = fetch, timeoutMs = 3000 }: HealthDeps): Promise<Health> {
+  async function check(url?: string): Promise<Health["relay"]> {
+    if (!url) return "not configured";
+    try {
+      const r = await fetchImpl(`${url.replace(/\/$/, "")}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+      await r.body?.cancel().catch(() => undefined);
+      return r.ok ? "ok" : "down";
+    } catch {
+      return "down";
+    }
+  }
+  const [database, relay, sender] = await Promise.all([
     db
       .prepare("SELECT 1 AS ok")
       .first<{ ok: number }>()
       .then((r): Health["database"] => (r?.ok === 1 ? "ok" : "down"))
       .catch((): Health["database"] => "down"),
-    !relayUrl
-      ? Promise.resolve<Health["relay"]>("not configured")
-      : fetchImpl(`${relayUrl.replace(/\/$/, "")}/health`, { signal: AbortSignal.timeout(timeoutMs) })
-          .then(async (r): Promise<Health["relay"]> => {
-            await r.body?.cancel().catch(() => undefined);
-            return r.ok ? "ok" : "down";
-          })
-          .catch((): Health["relay"] => "down"),
+    check(relayUrl),
+    check(senderUrl),
   ]);
-  // Without a relay nothing can be delivered, so that isn't healthy either.
-  return { status: database === "ok" && relay === "ok" ? "ok" : "degraded", database, relay };
+  // The optional sender has a separate uptime check.
+  return { status: database === "ok" && relay === "ok" ? "ok" : "degraded", database, relay, sender };
 }
 
 /** How long one answer is reused, per Worker instance. Monitors check every minute or so. */

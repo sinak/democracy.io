@@ -16,6 +16,8 @@ export function messageHistory(db: D1Database, userId: string) {
     .prepare(
       `SELECT batch_id, max(submitted_at) AS at, subject,
               group_concat(coalesce(recipient_name, bioguide_id) || CASE lower(status)
+                WHEN 'captcha_required' THEN ' (not sent because the office requires a CAPTCHA)'
+                WHEN 'submitted_unconfirmed' THEN ' (sent, but the office didn''t confirm it arrived)'
                 WHEN 'error' THEN ' (didn''t go through)'
                 WHEN 'held' THEN ' (waiting for a form fix)'
                 WHEN 'cancelled' THEN ' (not sent: you cancelled it)'

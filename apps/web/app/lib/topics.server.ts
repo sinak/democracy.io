@@ -116,12 +116,12 @@ export function topicFromForm(options: Array<{ label: string; value: string }>, 
  * retryable error so the send waits in the queue instead of failing.
  */
 export function topicAfterMissing(
-  lookup: { forms: LegislatorForm[]; failed: string[]; cached: string[]; retryable?: boolean },
+  lookup: { forms: LegislatorForm[]; failed: string[]; cached: string[]; retryable?: boolean; nonRetryable?: string[] },
   bioguideId: string,
   text: string,
 ): string | undefined {
   const form = lookup.forms.find((f) => f.bioguideId === bioguideId);
-  const wait = lookup.retryable !== false;
+  const wait = lookup.nonRetryable ? !lookup.nonRetryable.includes(bioguideId) : lookup.retryable !== false;
   if (!form || lookup.failed.includes(bioguideId)) throw new RelayUnavailableError("Form lookup failed", wait);
   const kept = lookup.cached.includes(bioguideId);
   // Phantom just said the office needs a topic, so a kept copy that says otherwise (no form,

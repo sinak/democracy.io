@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { BIOGUIDE, parseMember } from "./steps.mjs";
+import { BIOGUIDE, parseMember } from "@dio/form-filler/steps";
 import { checkMember } from "./check.mjs";
 
 const LEGISLATORS_URL = "https://unitedstates.github.io/congress-legislators/legislators-current.json";

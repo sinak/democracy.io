@@ -10,7 +10,7 @@ import type { VerifiedAddress } from "./address.server";
 import { env } from "./config.server";
 import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "./campaigns.server";
 import { formsFor, greetingFor, recipientName, type FormLookup } from "./flow.server";
-import { countyChoice, topicOptions } from "./potc.server";
+import { countyChoice, relayConfig, topicOptions, type RelayConfig } from "./potc.server";
 import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
 import { chooseTopic, suggestTopics, topicAfterMissing } from "./topics.server";
 
@@ -18,8 +18,8 @@ import { chooseTopic, suggestTopics, topicAfterMissing } from "./topics.server";
  * Reads an office's form again and picks its topic option for the message. Throws a
  * retryable error when the form can't be read now, so the send waits in the queue.
  */
-export async function pickTopicFromForm(bioguideId: string, text: string): Promise<string | undefined> {
-  return topicAfterMissing(await formsFor([bioguideId]), bioguideId, text);
+export async function pickTopicFromForm(bioguideId: string, text: string, relay?: RelayConfig, fetchImpl?: typeof fetch): Promise<string | undefined> {
+  return topicAfterMissing(await formsFor([bioguideId], relay, fetchImpl), bioguideId, text);
 }
 
 export async function loadCampaign(slug: string | null | undefined) {
@@ -119,7 +119,7 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
     },
     {
       db: env.DB,
-      relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
+      relay: relayConfig(env),
       queue: env.DELIVERY_QUEUE as never,
       // Phantom said the office needs a topic we didn't send (its form couldn't be read
       // when we picked topics): read it again and pick one from the message.

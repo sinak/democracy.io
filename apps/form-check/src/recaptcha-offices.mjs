@@ -1,6 +1,6 @@
 // Print candidates only. Verify Phantom's batch history before editing the list (docs/ai-fixer.md).
 import { execFileSync } from "node:child_process";
-import { recaptchaCandidate } from "./steps.mjs";
+import { recaptchaCandidate } from "@dio/form-filler/steps";
 
 const repo = process.argv[2];
 if (!repo) throw new Error("Usage: node apps/form-check/src/recaptcha-offices.mjs <contact-congress checkout>");

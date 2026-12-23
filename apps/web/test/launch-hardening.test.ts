@@ -108,14 +108,14 @@ describe("checkHealth", () => {
   }) as unknown as typeof fetch;
 
   it("is ok when the database and relay answer", async () => {
-    expect(await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "ok", database: "ok", relay: "ok" });
+    expect(await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "ok", database: "ok", relay: "ok", sender: "not configured" });
   });
   it("is degraded when the relay is down or unreachable", async () => {
     expect((await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayDown })).status).toBe("degraded");
     expect((await checkHealth({ db, relayUrl: "https://relay.test/", fetchImpl: relayUnreachable })).relay).toBe("down");
   });
   it("is degraded without a relay to deliver through", async () => {
-    expect(await checkHealth({ db, fetchImpl: relayUp })).toEqual({ status: "degraded", database: "ok", relay: "not configured" });
+    expect(await checkHealth({ db, fetchImpl: relayUp })).toEqual({ status: "degraded", database: "ok", relay: "not configured", sender: "not configured" });
   });
   it("reuses one answer for a few seconds", async () => {
     resetHealthCache();
@@ -132,6 +132,6 @@ describe("checkHealth", () => {
   });
   it("is degraded when the database fails", async () => {
     const broken = { prepare: () => ({ first: async () => { throw new Error("D1 down"); } }) } as unknown as D1Database;
-    expect(await checkHealth({ db: broken, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "degraded", database: "down", relay: "ok" });
+    expect(await checkHealth({ db: broken, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "degraded", database: "down", relay: "ok", sender: "not configured" });
   });
 });

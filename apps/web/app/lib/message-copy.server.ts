@@ -3,12 +3,13 @@
 // Guests: the email address is only typed, so anyone could type someone else's. Their email
 // holds no text they wrote, only a link to view the copy (/copy), so the box can't be used to
 // send strangers arbitrary words from hello@democracy.io.
-import { noFormOffice } from "@dio/core";
+import { noFormOffice, ownSenderOffice } from "@dio/core";
 import { env, siteUrl } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { escapeHtml, sendEmail, simpleHtml } from "./email.server";
 import { heldStatusSql } from "./held-letters.server";
 import { otherOffices, fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
+import { getLegislatorData } from "./legislators.server";
 import { sessionSecret } from "./flow.server";
 
 /** How long a guest's copy link works. */
@@ -35,7 +36,7 @@ export interface MessageCopy {
   body: string;
   note: string;
   /** Each office and where its delivery stands now. */
-  offices: Array<{ name: string; status: string }>;
+  offices: Array<{ name: string; status: string; phone?: string }>;
   sentAt: string;
 }
 
@@ -59,18 +60,24 @@ export async function readCopy(token: string | null): Promise<MessageCopy | null
   rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const first = rows.find((r) => r.message_body);
   if (!first) return null;
+  const members = rows.some((r) => r.delivery_status === "submitted_unconfirmed") ? await getLegislatorData().catch(() => null) : null;
   return {
     subject: first.subject ?? "",
     body: first.message_body!,
     note: otherOffices(
-      rows.filter((r) => r !== first)
+      rows.filter((r) => r !== first && r.delivery_status !== "submitted_unconfirmed")
         .map((r) => /^Dear ([^\n]+),\n/.exec(r.message_body ?? "")?.[1] ?? r.recipient_name ?? "")
         .filter(Boolean),
     ),
     // A CAPTCHA for an office that has since lost its contact form can't be finished: it didn't go through.
     offices: rows
       .filter((r) => r.recipient_name)
-      .map((r) => ({ name: r.recipient_name!, status: r.delivery_status === "captcha_needed" && noFormOffice(r.bioguide_id) ? "error" : r.delivery_status })),
+      .map((r) => {
+        let status = r.delivery_status;
+        if (status === "captcha_needed" && noFormOffice(r.bioguide_id)) status = "error";
+        if (status === "captcha_needed" && ownSenderOffice(r.bioguide_id)) status = "captcha_required";
+        return { name: r.recipient_name!, phone: members?.index.byBioguideId(r.bioguide_id)?.phone, status };
+      }),
     sentAt: first.submitted_at,
   };
 }

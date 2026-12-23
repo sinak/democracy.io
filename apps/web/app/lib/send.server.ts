@@ -79,7 +79,7 @@ export interface SendDeps {
 }
 
 /** Picks an office's topic option for a message, from a fresh look at its form. */
-export type TopicPicker = (bioguideId: string, text: string) => Promise<string | undefined>;
+export type TopicPicker = (bioguideId: string, text: string, relay: RelayConfig, fetchImpl?: typeof fetch) => Promise<string | undefined>;
 
 /** Phantom's answer when a required field wasn't sent, e.g. "Missing parameters ($TOPIC). See /senate/SWA03/fields ...". */
 export function missingTopic(error: string | undefined): boolean {
@@ -150,7 +150,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       };
       const attempt = async (): Promise<DeliveryResult | { status: "queued" }> => {
         try {
-          return await fillOutForm(deps.relay, potc, deps.fetchImpl);
+          return await fillOutForm(deps.relay, potc, submissionId, deps.fetchImpl);
         } catch (err) {
           if (err instanceof RelayUnavailableError && err.retryable && deps.queue) return enqueue();
           return { status: "error", error: (err as Error).message };
@@ -160,7 +160,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       // Phantom checks required fields before it fills anything, so this answer means nothing was sent.
       if (result.status === "error" && !topic && deps.topicFor && missingTopic(result.error)) {
         try {
-          topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`);
+          topic = await deps.topicFor(r.bioguideId, `${subject}\n\n${message}`, deps.relay, deps.fetchImpl);
         } catch (err) {
           // The office's form can't be read right now: let the queue pick the topic later.
           if (err instanceof RelayUnavailableError && err.retryable && deps.queue) result = await enqueue();
@@ -172,7 +172,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           result = await attempt();
         }
       }
-      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject);
+      const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
       const insert = deps.db
         .prepare(
           `INSERT INTO message_submissions (
@@ -274,6 +274,7 @@ export async function solveCaptcha(
       .bind(result.error ?? "captcha_failed", submissionId)
       .run();
   }
+  if (result.error === "captcha_required") return { status: "error", error: "We can't solve a CAPTCHA for this office." };
   return result;
 }
 
@@ -306,7 +307,7 @@ export async function processQueuedDelivery(
   const potc = !f.$TOPIC && current?.topic ? { ...job.potc, fields: { ...f, $TOPIC: current.topic } } : job.potc;
   const fill = async (msg: POTCMessage): Promise<DeliveryResult | "retry"> => {
     try {
-      return await fillOutForm(deps.relay, msg, deps.fetchImpl);
+      return await fillOutForm(deps.relay, msg, job.submissionId, deps.fetchImpl);
     } catch (err) {
       if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
       return { status: "error", error: (err as Error).message };
@@ -318,7 +319,7 @@ export async function processQueuedDelivery(
   // Nothing was sent (Phantom checks required fields first); pick the topic and try again.
   if (result.status === "error" && !potc.fields.$TOPIC && deps.topicFor && missingTopic(result.error)) {
     try {
-      topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`);
+      topic = await deps.topicFor(job.potc.bio_id, `${f.$SUBJECT ?? ""}\n\n${f.$MESSAGE ?? ""}`, deps.relay, deps.fetchImpl);
     } catch (err) {
       // Anything but an unreadable form (a D1 hiccup, say) goes to the Worker's own retry.
       if (!(err instanceof RelayUnavailableError)) throw err;
@@ -344,7 +345,7 @@ export async function processQueuedDelivery(
     // Only while still queued: a repeated queue delivery mustn't overwrite what another one (or the sender's cancel) recorded.
     .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ? AND delivery_status = 'queued'")
     .bind(status, error, topic ?? null, job.submissionId);
-  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT)) {
+  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, deps.relay.ownOffices)) {
     const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
     await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent)]);
   } else {

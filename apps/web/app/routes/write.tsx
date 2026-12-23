@@ -291,13 +291,14 @@ export async function action({ request }: Route.ActionArgs) {
       .run();
   }
 
-  // Offices that took the message, or will once a CAPTCHA is solved on the next page.
-  const kept = outcomes.filter((o) => o.status !== "error");
+  // Keep a copy even if the office did not confirm receipt.
+  const kept = outcomes.filter((o) => o.status !== "error" || o.error === "submitted_unconfirmed");
   if (form.get("copy") === "on" && kept.length) {
     const offices = kept.map((o) => picked.find((l) => l.bioguideId === o.bioguideId)!);
     await sendCopy({
       user, typedEmail: sender.email, subject, message, signer: sender, place: placeLine(address.components, address.state),
       greeting: greetingFor(offices[0]), fields: joined ? officeFields(offices[0]) : undefined,
+      unconfirmed: offices.filter((_, i) => kept[i].error === "submitted_unconfirmed").map((l) => ({ name: recipientName(l), phone: l.phone })),
       queuedWithAn: kept.filter((o) => o.status === "queued_an").map((o) => o.recipientName),
       recipients: offices.map((l) => officeFields(l).MEMBER), submissionIds: kept.map((o) => o.submissionId),
     }).catch(() => {});

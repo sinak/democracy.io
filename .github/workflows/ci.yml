@@ -38,6 +38,8 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run test:browser
         working-directory: apps/form-check
+      - run: npm run test:browser
+        working-directory: apps/sender
 
   preview:
     # Uploads a preview version of apps/web to the staging Worker for each pull

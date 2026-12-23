@@ -1,12 +1,14 @@
 // A guest's copy of their message, opened from the link in their "Email me a copy" email
 // (lib/message-copy.server.ts). The signed link is the only key, so the page is never cached or indexed.
-import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS } from "~/lib/message-copy";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS, unconfirmedNote } from "~/lib/message-copy";
 import type { Route } from "./+types/copy";
 import { Link } from "react-router";
 import { Page } from "~/components/site";
 import { readCopy } from "~/lib/message-copy.server";
 
 const OFFICE_STATUS: Record<string, { text: string; tone: string }> = {
+  captcha_required: { text: "We can't solve this office's CAPTCHA. Your message wasn't sent.", tone: "text-danger" },
+  submitted_unconfirmed: { text: "Delivery unconfirmed", tone: "text-body" },
   success: { text: "Delivered", tone: "text-success" },
   queued_an: { text: ACTION_NETWORK_STATUS, tone: "text-body" },
   queued: { text: "Still sending", tone: "text-body" },
@@ -40,6 +42,7 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
                 <li key={o.name} className="flex flex-wrap gap-x-2">
                   <span className="font-semibold text-ink">{o.name}</span>
                   <span className={OFFICE_STATUS[o.status]?.tone ?? "text-muted"}>{OFFICE_STATUS[o.status]?.text ?? "Status unknown"}</span>
+                  {o.status === "submitted_unconfirmed" && <p>{unconfirmedNote(o.phone)}</p>}
                 </li>
               ))}
             </ul>

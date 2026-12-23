@@ -12,7 +12,7 @@ export const SAVE_PATH = /^\/account\?save=([0-9a-f]{32})$/;
 export interface Outcome {
   id: string;
   name: string;
-  status: SendOutcome["status"] | "cancelled";
+  status: SendOutcome["status"] | "cancelled" | "submitted_unconfirmed" | "captcha_required";
   captchaUrl?: string;
   bioguideId: string;
 }
@@ -34,7 +34,13 @@ export function signReceipt({ outcomes, campaign, signedIn }: Receipt) {
 
 export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"], signedIn: boolean) {
   return signReceipt({
-    outcomes: outcomes.map((o) => ({ id: o.submissionId, name: o.recipientName, status: o.status, captchaUrl: o.captchaUrl, bioguideId: o.bioguideId })),
+    outcomes: outcomes.map((o) => ({
+      id: o.submissionId,
+      name: o.recipientName,
+      status: o.error === "submitted_unconfirmed" || o.error === "captcha_required" ? o.error : o.status,
+      captchaUrl: o.captchaUrl,
+      bioguideId: o.bioguideId,
+    })),
     campaign,
     signedIn,
   });
@@ -85,7 +91,7 @@ async function serializeSends(sends: GuestSend[], now: number) {
 }
 
 export async function guestSendHeaders(request: Request, outcomes: SendOutcome[]) {
-  if (!outcomes.some(({ status }) => ["success", "queued", "queued_an", "captcha_needed", "held"].includes(status))) return undefined;
+  if (!outcomes.some(({ status, error }) => status !== "error" || error === "submitted_unconfirmed")) return undefined;
   return { "Set-Cookie": await rememberGuestSend(request, outcomes) };
 }
 

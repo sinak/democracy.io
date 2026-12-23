@@ -1,0 +1,23 @@
+{
+  "name": "@dio/sender",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --external:playwright --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/sender.mjs",
+    "start": "node dist/sender.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run test/sender.test.ts",
+    "test:browser": "vitest run test/browser.test.ts"
+  },
+  "dependencies": {
+    "@dio/core": "*",
+    "@dio/form-filler": "*",
+    "playwright": "1.63.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

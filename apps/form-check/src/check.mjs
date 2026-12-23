@@ -4,7 +4,7 @@
 // required fields on the page that the YAML doesn't know about.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { BIOGUIDE, FIELD_STEPS, SUBMITS, allowedUrl, compareOptions, expectedOptions, isStub, looksBlocked, sampleValue, severityForMissing, statusFor } from "./steps.mjs";
+import { BIOGUIDE, FIELD_STEPS, SUBMITS, allowedUrl, compareOptions, expectedOptions, isStub, looksBlocked, sampleValue, severityForMissing, statusFor } from "@dio/form-filler/steps";
 
 // Runs in every page and frame before the site's own scripts: nothing can
 // submit a form or send a beacon, whatever a page script or YAML step tries.

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium } from "playwright";
-import { parseMember } from "../src/steps.mjs";
+import { parseMember } from "@dio/form-filler/steps";
 import { checkMember } from "../src/check.mjs";
 
 const FORM = `<!doctype html><title>Contact the Senator</title>

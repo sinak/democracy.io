@@ -7,7 +7,7 @@
 import { readFile, appendFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { problemSignature } from "./steps.mjs";
+import { problemSignature } from "@dio/form-filler/steps";
 
 export const LABEL = "broken-form";
 export const marker = (id) => `<!-- dio-form:${id} -->`;

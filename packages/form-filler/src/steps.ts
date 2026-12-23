@@ -2,8 +2,41 @@
 // Schema: https://github.com/unitedstates/contact-congress/blob/master/documentation/schema.md
 import { parse } from "yaml";
 
+export interface Item {
+  selector?: string;
+  within_frame?: string;
+  value?: unknown;
+  required?: boolean;
+  options?: string | unknown[] | Record<string, unknown>;
+}
+
+export interface Step {
+  index: number;
+  kind: string;
+  url?: string;
+  items: Item[];
+}
+
+export interface Member {
+  bioguide: string;
+  steps: Step[];
+  success: { body?: { contains?: string } } | null;
+}
+
+interface Problem {
+  severity: string;
+  kind: string;
+  selector?: string;
+  missing?: string[];
+}
+
+export function option(item: Item, key: string) {
+  const options = item.options;
+  return options && typeof options === "object" && !Array.isArray(options) ? options[key] : undefined;
+}
+
 /** Plausible values for each $VARIABLE. Nothing is ever submitted. */
-export const SAMPLE_VALUES = {
+export const SAMPLE_VALUES: Record<string, string> = {
   $NAME_PREFIX: "Mr.",
   $NAME_FIRST: "Test",
   $NAME_LAST: "Check",
@@ -28,16 +61,16 @@ export const SAMPLE_VALUES = {
 export const FIELD_STEPS = new Set(["fill_in", "select", "check", "uncheck", "choose"]);
 
 /** Parses a member YAML into its bioguide id and a flat list of steps. */
-export function parseMember(text) {
+export function parseMember(text: string): Member {
   const doc = parse(text);
   if (!doc || typeof doc !== "object" || !doc.contact_form) throw new Error("Not a contact-congress member file (no contact_form).");
-  const steps = [];
+  const steps: Step[] = [];
   for (const [i, raw] of (doc.contact_form.steps ?? []).entries()) {
     if (!raw || typeof raw !== "object") continue;
     const [kind, value] = Object.entries(raw)[0] ?? [];
     if (!kind) continue;
     if (kind === "visit") {
-      steps.push({ index: i, kind, url: String(value) });
+      steps.push({ index: i, kind, url: String(value), items: [] });
     } else {
       const items = (Array.isArray(value) ? value : [value]).filter((x) => x !== null && x !== undefined);
       // Scalars (e.g. "- wait: 5") become { value }.
@@ -50,30 +83,31 @@ export function parseMember(text) {
 export const BIOGUIDE = /^[A-Z]\d{6}$/;
 
 /** A Senate YAML is only a candidate. House messages go through CWC. */
-export function recaptchaCandidate(path, yaml) {
+export function recaptchaCandidate(path: string, yaml: string) {
   if (!/^members\/[A-Z]\d{6}\.yaml$/.test(path)) return null;
   const member = parseMember(yaml);
   if (path !== `members/${member.bioguide}.yaml`) return null;
-  const url = URL.parse(startUrl(member));
+  const url = URL.parse(startUrl(member) ?? "");
   if (!url || !/^https?:$/.test(url.protocol) || !/(^|\.)senate\.gov$/.test(url.hostname)) return null;
   return member.steps.some((s) => s.kind === "recaptcha") ? member.bioguide : null;
 }
 
 /** YAMLs for offices that take messages through the House's CWC API have a placeholder instead of a URL. */
-export function isStub(member) {
+export function isStub(member: Member) {
   const url = member.steps.find((s) => s.kind === "visit")?.url ?? "";
   return !/^https?:\/\//i.test(url);
 }
 
 /** Only real office websites are visited: https on senate.gov or house.gov (plus hosts allowed for tests). */
-export function allowedUrl(url, allowHosts = []) {
+export function allowedUrl(url: string, allowHosts: string[] = [], senateOnly = false) {
   let u;
   try {
     u = new URL(url);
   } catch {
     return false;
   }
-  if (allowHosts.includes(u.host)) return true;
+  if (allowHosts.includes(u.host) && /^https?:$/.test(u.protocol)) return true;
+  if (senateOnly) return u.protocol === "https:" && /(^|\.)senate\.gov$/i.test(u.hostname);
   return u.protocol === "https:" && /(^|\.)(senate|house)\.gov$/i.test(u.hostname);
 }
 
@@ -81,7 +115,7 @@ export function allowedUrl(url, allowHosts = []) {
 export const SUBMITS = /\.click\s*\(|\bsubmit\s*\(|requestSubmit|dispatchEvent|\$\([^)]*\)\.trigger\s*\(|\.trigger\s*\(\s*["']click/i;
 
 /** The first page this form starts on. */
-export function startUrl(member) {
+export function startUrl(member: Member) {
   return member.steps.find((s) => s.kind === "visit")?.url ?? null;
 }
 
@@ -89,7 +123,7 @@ export function startUrl(member) {
  * Options the YAML says a select offers, as accepted labels/values.
  * A string (a constant like US_STATES) or DEPENDENT means "don't compare".
  */
-export function expectedOptions(item) {
+export function expectedOptions(item: Item) {
   const o = item.options;
   if (!o || typeof o === "string") return null;
   if (Array.isArray(o)) return o.map((x) => ({ label: String(x), value: String(x) }));
@@ -97,13 +131,13 @@ export function expectedOptions(item) {
   return null;
 }
 
-const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+const norm = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /**
  * Compares the YAML's options with what the page's <select> offers. An option
  * matches when its value is the page option's value or text, as Phantom selects.
  */
-export function compareOptions(expected, pageOptions) {
+export function compareOptions(expected: { label: string; value: string }[], pageOptions: { text: string; value: string }[]) {
   const values = new Set(pageOptions.map((p) => norm(p.value)));
   const texts = new Set(pageOptions.map((p) => norm(p.text)));
   // Phantom picks the option whose value is the YAML value, else the one whose text is the YAML value.
@@ -115,7 +149,7 @@ export function compareOptions(expected, pageOptions) {
 }
 
 /** Value to type or pick for a field while checking. */
-export function sampleValue(item) {
+export function sampleValue(item: Item) {
   const v = item.value;
   if (typeof v === "string" && v.startsWith("$")) {
     if (v in SAMPLE_VALUES) return SAMPLE_VALUES[v];
@@ -132,8 +166,8 @@ export function sampleValue(item) {
  * fields, selects, checkboxes, radios and buttons. A missing optional text
  * field only breaks it for people who fill that field in.
  */
-export function severityForMissing(kind, item) {
-  if (kind === "fill_in" && !item.required && !["$MESSAGE", "$EMAIL", "$NAME_FIRST", "$NAME_LAST", "$SUBJECT"].includes(item.value)) return "warning";
+export function severityForMissing(kind: string, item: Item) {
+  if (kind === "fill_in" && !item.required && !["$MESSAGE", "$EMAIL", "$NAME_FIRST", "$NAME_LAST", "$SUBJECT"].includes(String(item.value))) return "warning";
   return "broken";
 }
 
@@ -142,7 +176,7 @@ export function severityForMissing(kind, item) {
  * couldn't be checked (a multi-step form, an unknown step), so it neither
  * opens nor closes issues on its own.
  */
-export function statusFor(problems, { blocked = false, incomplete = false } = {}) {
+export function statusFor(problems: Problem[], { blocked = false, incomplete = false } = {}) {
   if (blocked) return "blocked";
   if (problems.some((p) => p.severity === "broken")) return "broken";
   if (incomplete) return "incomplete";
@@ -151,7 +185,7 @@ export function statusFor(problems, { blocked = false, incomplete = false } = {}
 }
 
 /** Stable signature of a result's problems, so unchanged results aren't re-reported. */
-export function problemSignature(problems) {
+export function problemSignature(problems: Problem[]) {
   return problems
     .filter((p) => p.severity === "broken")
     .map((p) => `${p.kind}|${p.selector ?? ""}|${(p.missing ?? []).join(",")}`)
@@ -162,6 +196,6 @@ export function problemSignature(problems) {
 const BLOCK_PAGE = /just a moment|attention required|access denied|request rejected|are you a robot|captcha check|forbidden/i;
 
 /** Whether a response is a bot wall rather than the office's page. */
-export function looksBlocked(status, title) {
+export function looksBlocked(status: number, title: string) {
   return status === 403 || status === 429 || (status === 503 && BLOCK_PAGE.test(title ?? "")) || BLOCK_PAGE.test(title ?? "");
 }

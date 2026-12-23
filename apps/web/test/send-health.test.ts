@@ -22,6 +22,30 @@ beforeEach(async () => {
 const FORM_ERR = "An error has occurred while filling out the remote form";
 
 describe("sendHealth", () => {
+  it("counts form problems but not sender outages against the office", async () => {
+    for (const delivery_error of ["Sender returned 503", "Sender unreachable: TypeError", "Sender is not configured.", "captcha_required", "submitted_unconfirmed", "no_form_definition"]) {
+      await insertSubmission(db, { delivery_status: "error", delivery_error, submitted_at: "2026-12-12T04:30:00.000Z" });
+    }
+    const h = await sendHealth(db, { range: "7d", now: NOW });
+    expect(h.totals).toMatchObject({ delivered: 0, queued: 0, failed: 6 });
+    expect(h.reasons.find((r) => r.key === "relay")).toMatchObject({ count: 3, examples: expect.arrayContaining(["Status 503", "Unreachable", "Not configured"]) });
+    expect(h.reasons.find((r) => r.key === "captcha_required")?.label).toContain("can't solve");
+    expect(h.reasons.find((r) => r.key === "submitted_unconfirmed")?.count).toBe(1);
+    const stats = await officeDeliveryStats(db, NOW);
+    expect(stats).toMatchObject([{ attempts: 3, failures: 3 }]);
+    expect(stats[0].errors?.split(",").sort()).toEqual(["captcha_required", "no_form_definition", "submitted_unconfirmed"]);
+  });
+
+  it("flags an office after three unconfirmed submissions", async () => {
+    for (let i = 0; i < 3; i++) {
+      await insertSubmission(db, {
+        bioguide_id: "M001153", delivery_status: "error", delivery_error: "submitted_unconfirmed", submitted_at: "2026-12-12T04:30:00.000Z",
+      });
+    }
+    expect((await checkFormHealth(db, {}, { now: NOW })).flagged).toEqual(["M001153"]);
+    expect(await db.prepare("SELECT attempts, failures FROM form_health WHERE bioguide_id = 'M001153'").first()).toEqual({ attempts: 3, failures: 3 });
+  });
+
   it("counts Action Network handoffs as pending sends, never failed, delivered or stuck", async () => {
     for (let i = 0; i < 3; i++) {
       await insertSubmission(db, {

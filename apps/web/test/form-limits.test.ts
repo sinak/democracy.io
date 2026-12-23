@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { env } from "../app/lib/config.server";
 import { heldDeps } from "../app/lib/held-letters-env.server";
-import { d1FormCache, getFormsResilient, messageMaxLength, officeErrors, topicOptions, validFormEntry } from "../app/lib/potc.server";
+import { relayConfig, d1FormCache, getFormsResilient, messageMaxLength, officeErrors, topicOptions, validFormEntry } from "../app/lib/potc.server";
 import { chooseTopic, suggestTopics } from "../app/lib/topics.server";
 import { freshDb } from "./helpers/d1";
 
@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => dispose?.());
 
-const relay = { url: env.RELAY_URL, secret: env.RELAY_SECRET };
+const relay = relayConfig(env);
 const office = { bioguideId: "C000127", name: "Sen. Cantwell", greeting: "Dear Senator Cantwell," };
 // Relevant fields and a subset of the options on Cantwell's live form.
 const cantwell = async () => Response.json({

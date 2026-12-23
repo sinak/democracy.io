@@ -9,6 +9,8 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | Name | What it is |
 | - | - |
 | `RELAY_SECRET` | Shared HMAC secret with `apps/relay`. At least 32 characters. Must match the relay's `RELAY_SECRET`. |
+| `SENDER_SECRET` | Optional. Shared HMAC secret of at least 32 characters with `apps/sender`. Production uses `SENDER_SECRET_PRODUCTION`. Keep it separate from `RELAY_SECRET`. |
+| `SENDER_URL` | Optional. The production deploy puts the GitHub variable `SENDER_URL` (planned value `https://sender.democracy.io`) in the Worker secrets file. Leave it out of `wrangler.jsonc`. |
 | `SMARTY_AUTH_ID`, `SMARTY_AUTH_TOKEN` | Smarty US Street API credentials, for address verification and the congressional district. |
 | `HERE_API_KEY` | Optional. HERE API key for street address suggestions as people type (Geocoding and Search v7 Autocomplete, called from `/api/address-suggest` so the key stays server-side). Base plan: 30,000 lookups a month free, then $0.83 per 1,000; `ADDRESS_SUGGEST_MONTHLY_LIMIT` caps the bill. Without it the street field is a plain text box. Not Mapbox Geocoding: its terms only allow results shown on a Mapbox map. |
 | `CONGRESS_API_KEY` | Optional. Free [Congress.gov API key](https://api.congress.gov/sign-up/) for "Recent bills" on the legislator pages. The hourly cron refreshes 60 members at a time into `member_bills`, each about once a day; pages only read that table. Without it no bills are shown. |
@@ -19,6 +21,10 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `TRIAGE_GITHUB_TOKEN` | Optional. Fine-grained GitHub token with Issues read/write on the private triage repo only. Feedback, errors and failing forms are filed there. See docs/feedback-loop.md. |
 | `TRIAGE_REPO` | Optional. `owner/name` of the private triage repo. |
 | `SENTRY_AUTH_TOKEN` | Build time only, not a Worker secret. Sentry organization token (scope `org:ci`) that uploads source maps when `apps/web` is built. A GitHub Actions secret for CI, and in the gitignored `apps/web/.dev.vars` for builds on Sina's Mac (`vite.config.ts` reads it from there). Without it, builds skip the upload. See docs/feedback-loop.md, "Sentry". |
+
+Staging gets neither sender setting and cannot send to Congress through this service.
+If either setting is missing, offices on the [own sender list](own-sender.md) fail with
+`Sender is not configured.` The Worker never falls back to Phantom for them.
 
 ## Variables (wrangler.jsonc)
 
@@ -44,7 +50,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 ## Bindings
 
 - `DB`: D1. Apply migrations with `npx wrangler d1 migrations apply DB --remote` (add `--env staging`).
-- `DELIVERY_QUEUE`: Cloudflare Queue `democracy-io-delivery` with a dead-letter queue. Holds deliveries while the relay is down.
+- `DELIVERY_QUEUE`: Cloudflare Queue `democracy-io-delivery` with a dead-letter queue. Holds deliveries while the relay or sender is down.
 - `EMAIL`: Cloudflare Email Sending, for sign-in links, message copies, MCP confirmations and the digest.
 - `AI`: Workers AI. Voice notes on the write page send each spoken phrase (a 16 kHz WAV, under 30 seconds) to `/api/transcribe`, which checks the write page's address token, rate-limits per IP (30 a minute, 300 an hour), accepts only that exact WAV format, and runs `@cf/openai/whisper-large-v3-turbo` with voice-activity filtering. Nothing is stored. The binding is remote-only, so local dev and tests leave remote bindings off (`REMOTE_BINDINGS=1 npm run dev` to try the real one after `wrangler login`).
 - Crons: hourly (cleanup, recent bills for the legislator pages, moderating public letters, tagging messages with specific issues) and Mondays 14:00 UTC (weekly digest; production only).

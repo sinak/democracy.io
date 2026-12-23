@@ -1,13 +1,28 @@
-// Calls to Action Network's Phantom of the Capitol (POTC), always through the
-// fixed-IP relay with an HMAC signature. The Worker never talks to POTC directly.
-import { RECAPTCHA_OFFICES, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+// Each office uses one signed service, either our sender or the fixed-IP relay to Phantom.
+import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
+import type { AppEnv } from "./config.server";
 
 export interface RelayConfig {
+  sender?: { url?: string; secret?: string };
+  ownOffices?: ReadonlySet<string>;
   url?: string;
   secret?: string;
+}
+
+export function relayConfig(env: Pick<AppEnv, "RELAY_URL" | "RELAY_SECRET" | "SENDER_URL" | "SENDER_SECRET">): RelayConfig {
+  return {
+    url: env.RELAY_URL,
+    secret: env.RELAY_SECRET,
+    sender: { url: env.SENDER_URL, secret: env.SENDER_SECRET },
+  };
+}
+
+/** Only our sender can check its journal for a previous attempt. */
+export function pinSender(cfg: RelayConfig, id: string): RelayConfig {
+  return { ...cfg, ownOffices: new Set(cfg.ownOffices ?? OWN_SENDER_OFFICES).add(id) };
 }
 
 export class RelayUnavailableError extends Error {
@@ -16,22 +31,26 @@ export class RelayUnavailableError extends Error {
   }
 }
 
-async function relayPost(cfg: RelayConfig, path: string, body: unknown, fetchImpl: typeof fetch, timeoutMs = 95_000) {
-  if (!cfg.url || !cfg.secret) throw new RelayUnavailableError("Delivery relay is not configured.", false);
+async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unknown, fetchImpl: typeof fetch, timeoutMs = 95_000) {
+  const service = own ? cfg.sender : cfg;
+  const name = own ? "Sender" : "Relay";
+  if (!service?.url || !service.secret || (own && service.secret.length < 32)) throw new RelayUnavailableError(own ? "Sender is not configured." : "Delivery relay is not configured.", false);
   const text = JSON.stringify(body);
-  const headers = await signRelayRequest(cfg.secret, "POST", path, text);
+  const headers = await signRelayRequest(service.secret, "POST", path, text);
   let res: Response;
   try {
-    res = await fetchImpl(new URL(path, cfg.url), {
+    res = await fetchImpl(new URL(path, service.url), {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: text,
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new RelayUnavailableError(`Relay unreachable: ${(err as Error).name}`);
+    throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`);
   }
-  if (res.status >= 500) throw new RelayUnavailableError(`Relay returned ${res.status}`);
+  if (res.status >= 500 || (own && !res.ok)) {
+    throw new RelayUnavailableError(`${name} returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
+  }
   return res;
 }
 
@@ -49,24 +68,21 @@ export interface LegislatorForm {
   elements: FormElement[];
 }
 
-export async function getForms(cfg: RelayConfig, bioguideIds: string[], fetchImpl: typeof fetch = fetch): Promise<LegislatorForm[]> {
-  const { forms, bad } = await getFormsChecked(cfg, bioguideIds, fetchImpl);
-  if (bad.length) throw new RelayUnavailableError(`Form lookup returned a malformed form for ${bad.join(", ")}`);
-  return forms;
+function byService(cfg: RelayConfig, ids: string[]) {
+  const sender: string[] = [];
+  const relay: string[] = [];
+  for (const id of ids) (ownSenderOffice(id, cfg.ownOffices) ? sender : relay).push(id);
+  return [relay, sender].filter((group) => group.length);
 }
 
-/** getForms, but an office whose entry is malformed is listed in `bad` instead of failing the others. */
-export async function getFormsChecked(
-  cfg: RelayConfig,
-  bioguideIds: string[],
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ forms: LegislatorForm[]; bad: string[] }> {
-  const res = await relayPost(cfg, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
+async function fetchServiceForms(cfg: RelayConfig, bioguideIds: string[], fetchImpl: typeof fetch) {
+  const own = ownSenderOffice(bioguideIds[0], cfg.ownOffices);
+  const res = await relayPost(cfg, own, "/retrieve-form-elements", { bio_ids: bioguideIds }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
   // A 4xx (bad signature, bad request) won't fix itself on a second try; a timeout or rate limit may.
   if (!res.ok) throw new RelayUnavailableError(`Form lookup returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
   const data = await res.json().catch(() => null);
   // Anything but a map of bioguide ids is a failed lookup, never "no office has a form".
-  if (!validFormsEnvelope(data)) throw new RelayUnavailableError("Form lookup returned no forms");
+  if (!validFormsEnvelope(data)) throw new RelayUnavailableError(own ? "Sender returned malformed forms" : "Form lookup returned no forms");
   const bad = bioguideIds.filter((id) => id in data && !validFormEntry(data[id]));
   const forms = bioguideIds.map((id) => {
     const entry = data[id] as FormEntry | undefined;
@@ -133,41 +149,50 @@ function validCachedForm(v: unknown, id: string): v is LegislatorForm {
   );
 }
 
-/** Keeps the last form Phantom gave for each office, for when a later lookup fails. */
+// Old entries and all current Phantom entries have no source marker.
+type CachedForm = LegislatorForm & { source?: "sender" };
+
 export interface FormCache {
-  get(bioguideId: string): Promise<LegislatorForm | null>;
+  get(bioguideId: string): Promise<CachedForm | null>;
   /** Also kept when Phantom says the office has no form, so an outage can't bring the office back. */
-  put(form: LegislatorForm): Promise<void>;
+  put(form: CachedForm): Promise<void>;
 }
 
 /**
- * getForms, tried twice. If both tries fail, each office's last known form is used
- * when we have one (`cached` lists those): without it a send can't pick the topic an
- * office requires. `failed` lists the offices we have no form for at all.
+ * Try each service up to twice. Use the last known form for offices in `cached`
+ * so we can still pick a required topic. Offices in `failed` have no usable form.
  */
 export async function getFormsResilient(
   cfg: RelayConfig,
   bioguideIds: string[],
   { cache, fetchImpl = fetch, log = console.warn }: { cache?: FormCache | null; fetchImpl?: typeof fetch; log?: (...a: unknown[]) => void } = {},
-): Promise<{ forms: LegislatorForm[]; failed: string[]; cached: string[]; retryable: boolean }> {
+) {
   const live = new Map<string, LegislatorForm>();
-  let pending = bioguideIds;
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
-    try {
-      const { forms, bad } = await getFormsChecked(cfg, pending, fetchImpl);
-      const good = forms.filter((f) => !bad.includes(f.bioguideId));
-      for (const f of good) live.set(f.bioguideId, f);
-      if (cache) await Promise.all(good.map((f) => cache.put(f).catch(() => undefined)));
-      if (bad.length) lastError = new RelayUnavailableError(`Malformed form for ${bad.join(", ")}`);
-      pending = bad;
-    } catch (err) {
-      lastError = err;
-      if (err instanceof RelayUnavailableError && !err.retryable) break;
+  const nonRetryable: string[] = [];
+  // A slow or misconfigured service mustn't consume the other service's second try.
+  await Promise.all(byService(cfg, bioguideIds).map(async (ids) => {
+    const own = ownSenderOffice(ids[0], cfg.ownOffices);
+    let pending = ids;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2 && pending.length; attempt++) {
+      try {
+        const { forms, bad } = await fetchServiceForms(cfg, pending, fetchImpl);
+        const good = forms.filter((f) => !bad.includes(f.bioguideId));
+        for (const f of good) live.set(f.bioguideId, f);
+        if (cache) await Promise.all(good.map((f) => cache.put(own ? { ...f, source: "sender" } : f).catch(() => undefined)));
+        pending = bad;
+        if (bad.length) lastError = new RelayUnavailableError(`${own ? "Sender" : "Relay"} returned a malformed form for ${bad.join(", ")}`);
+      } catch (err) {
+        lastError = err;
+        if (err instanceof RelayUnavailableError && !err.retryable) {
+          nonRetryable.push(...pending);
+          break;
+        }
+      }
     }
-  }
-  if (!pending.length) return { forms: bioguideIds.map((id) => live.get(id)!), failed: [], cached: [], retryable: true };
-  log("Form lookup failed", { ids: pending, error: (lastError as Error)?.message });
+    if (pending.length) log("Form lookup failed", { ids: pending, error: (lastError as Error)?.message });
+  }));
+
   const failed: string[] = [];
   const cached: string[] = [];
   const forms = await Promise.all(
@@ -175,7 +200,7 @@ export async function getFormsResilient(
       const got = live.get(id);
       if (got) return got;
       const kept = cache ? await cache.get(id).catch(() => null) : null;
-      if (kept) {
+      if (kept && kept.source === (ownSenderOffice(id, cfg.ownOffices) ? "sender" : undefined)) {
         cached.push(id);
         return kept;
       }
@@ -183,9 +208,7 @@ export async function getFormsResilient(
       return { bioguideId: id, supported: true, defunct: false, elements: [] } satisfies LegislatorForm;
     }),
   );
-  // A relay that isn't configured or refuses us (4xx) won't recover by waiting.
-  const retryable = !(lastError instanceof RelayUnavailableError && !lastError.retryable);
-  return { forms, failed, cached, retryable };
+  return { forms, failed, cached, retryable: !nonRetryable.length, nonRetryable };
 }
 
 /** A kept form older than this isn't trusted for a send. */
@@ -237,20 +260,32 @@ function toResult(raw: { status?: string; url?: string; uid?: string; message?: 
   return { status: "error", error: (raw.message ?? raw.error ?? status) || "unknown" };
 }
 
-async function deliveryResult(res: Response, bioguideId: string): Promise<DeliveryResult> {
+async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
   const raw = (await res.json().catch(() => ({}))) as Parameters<typeof toResult>[0];
+  if (ownSenderOffice(bioguideId, ownOffices)) {
+    if (raw?.status === "success") return { status: "success" };
+    const message = raw?.message;
+    if (raw?.status === "error" && typeof message === "string" && (
+      ["An error has occurred while filling out the remote form", "submitted_unconfirmed", "captcha_required", "bot_wall", "no_form_definition"].includes(message) ||
+      /^Missing parameters \(\$[A-Z0-9_]+(?:, \$[A-Z0-9_]+)*\)\.$/.test(message) ||
+      /^over_limit \(\$[A-Z0-9_]+\)$/.test(message)
+    )) return { status: "error", error: message };
+    throw new RelayUnavailableError("Sender unreachable: Invalid response");
+  }
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: raw.message ?? `HTTP ${res.status}` };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
-  if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && RECAPTCHA_OFFICES.includes(bioguideId)) {
+  if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {
     return { status: "queued_an", error: AN_ASSUMED_PREFIX + result.error };
   }
   return result;
 }
 
-export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
-  const res = await relayPost(cfg, "/fill-out-form", msg, fetchImpl);
-  return deliveryResult(res, msg.bio_id);
+export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submissionId: string, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
+  const own = ownSenderOffice(msg.bio_id, cfg.ownOffices);
+  const body = own ? { ...msg, submission_id: submissionId } : msg;
+  const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
+  return deliveryResult(res, msg.bio_id, cfg.ownOffices);
 }
 
 export async function fillOutCaptcha(
@@ -258,8 +293,9 @@ export async function fillOutCaptcha(
   { bioguideId, uid, answer }: { bioguideId: string; uid: string; answer: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<DeliveryResult> {
-  const res = await relayPost(cfg, "/fill-out-captcha", { uid, answer }, fetchImpl, 60_000);
-  return deliveryResult(res, bioguideId);
+  if (ownSenderOffice(bioguideId, cfg.ownOffices)) return { status: "error", error: "captcha_required" };
+  const res = await relayPost(cfg, false, "/fill-out-captcha", { uid, answer }, fetchImpl, 60_000);
+  return deliveryResult(res, bioguideId, cfg.ownOffices);
 }
 
 /** Topic options for an office's $TOPIC field, as [label, value] pairs. */

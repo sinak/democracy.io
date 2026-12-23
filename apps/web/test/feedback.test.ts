@@ -11,7 +11,7 @@ import {
 } from "../app/lib/feedback.server";
 import { checkFormHealth, feedbackDigest, fileErrors, triageFeedback } from "../app/lib/triage.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
-import { NO_FORM_OFFICES } from "@dio/core";
+import { NO_FORM_OFFICES, OWN_SENDER_OFFICES } from "@dio/core";
 
 let db: D1Database;
 let dispose: () => Promise<void>;
@@ -311,6 +311,23 @@ describe("checkFormHealth", () => {
     await db.prepare("DELETE FROM form_health").run();
   });
 
+  it("points to our sender's YAML and deploy for an office we handle", async () => {
+    const gh = fakeGitHub();
+    for (let i = 0; i < 3; i++) await insertSubmission(db, { bioguide_id: "M001153", delivery_status: "error", delivery_error: "bot_wall", submitted_at: recent() });
+    OWN_SENDER_OFFICES.push("M001153");
+    try {
+      await checkFormHealth(db, gh.cfg);
+    } finally {
+      OWN_SENDER_OFFICES.pop();
+    }
+    const body = gh.issues[0].body;
+    expect(body).toContain("Errors from our sender");
+    expect(body).toContain("apps/sender/members/M001153.yaml");
+    expect(body).toContain("docs/own-sender.md");
+    expect(body).toMatch(/deploy the sender/i);
+    expect(body).not.toMatch(/Phantom|contact-congress/);
+  });
+
   it("flags an office whose form keeps failing, ignoring relay and CAPTCHA failures", async () => {
     const gh = fakeGitHub();
     for (let i = 0; i < 4; i++) await insertSubmission(db, { bioguide_id: "S001150", delivery_status: "error", delivery_error: "Capybara::ElementNotFound: Unable to find css \"#input_2_39\"", submitted_at: recent() });
@@ -323,6 +340,8 @@ describe("checkFormHealth", () => {
     expect(gh.issues).toHaveLength(1);
     expect(gh.issues[0].title).toBe("Broken form: Sen. Adam Schiff (S001150)");
     expect(gh.issues[0].body).toContain("4 of 5 messages failed");
+    expect(gh.issues[0].body).toContain("Errors from Phantom");
+    expect(gh.issues[0].body).toContain("unitedstates/contact-congress");
     expect(gh.issues[0].body).toContain("<!-- dio-form:S001150 -->");
 
     // Next hour, still failing: no new issue or comment.

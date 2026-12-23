@@ -28,6 +28,7 @@ import { hit } from "~/lib/rate-limit.server";
 import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
 import { fillFields, fieldTokens, officeFields } from "~/lib/office-fields";
 import { formatEnd } from "~/lib/campaign-end";
+import { notSentStatus, senderOutcome } from "~/lib/message-copy";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
@@ -291,13 +292,19 @@ export async function action({ request }: Route.ActionArgs) {
       .run();
   }
 
-  // Offices that took the message, or will once a CAPTCHA is solved on the next page.
-  const kept = outcomes.filter((o) => o.status !== "error");
+  // People may need their text to use the office's own form.
+  const kept = outcomes.map((o) => ({ ...o, status: senderOutcome(o.error) ?? o.status })).filter((o) => o.status !== "error");
   if (form.get("copy") === "on" && kept.length) {
     const offices = kept.map((o) => picked.find((l) => l.bioguideId === o.bioguideId)!);
     await sendCopy({
       user, typedEmail: sender.email, subject, message, signer: sender, place: placeLine(address.components, address.state),
       greeting: greetingFor(offices[0]), fields: joined ? officeFields(offices[0]) : undefined,
+      unconfirmed: offices.flatMap((l, index) => kept[index].status === "submitted_unconfirmed"
+        ? [{ name: recipientName(l), phone: l.phone, index }] : []),
+      notSent: offices.flatMap((l, index) => {
+        const { status, recipientName: name } = kept[index];
+        return notSentStatus(status) ? [{ name, status, index, phone: l.phone, contactUrl: user ? l.contactUrl ?? l.website : undefined }] : [];
+      }),
       queuedWithAn: kept.filter((o) => o.status === "queued_an").map((o) => o.recipientName),
       recipients: offices.map((l) => officeFields(l).MEMBER), submissionIds: kept.map((o) => o.submissionId),
     }).catch(() => {});

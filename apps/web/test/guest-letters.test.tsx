@@ -14,7 +14,7 @@ import Sent, { loader as sent, action as updateReceipt } from "../app/routes/sen
 import SignIn, { loader as signIn, action as emailLink } from "../app/routes/sign-in";
 import { action as verify } from "../app/routes/auth.verify";
 import Welcome, { loader as welcome, action as chooseVisibility } from "../app/routes/welcome";
-import { guestSentCookie as guest, rememberGuestSend, saveLettersHref } from "../app/lib/receipts.server";
+import { guestSendHeaders, guestSentCookie as guest, newReceipt, rememberGuestSend, saveLettersHref } from "../app/lib/receipts.server";
 import Account, { loader as account, action as accountAction } from "../app/routes/account";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "s".repeat(40) } }));
@@ -123,6 +123,20 @@ it("requires one live send covering every office on the receipt", async () => {
   expect((await sent(args(await receipt(ids, false, "captcha_needed"), cookie))).saveHref).toBeNull();
   expect((await sent(args(path + "&embed=1", cookie))).saveHref).toBeNull();
   expect((await sent(args(await receipt(ids, true), cookie))).saveHref).toBeNull();
+});
+
+it("lets a guest save a letter when the only office didn't confirm receipt", async () => {
+  const id = await insertSubmission(env.DB, { delivery_status: "error", delivery_error: "submitted_unconfirmed" });
+  const outcomes = [{ submissionId: id, bioguideId: "S001150", recipientName: "Office", status: "error" as const, error: "submitted_unconfirmed" }];
+  const headers = await guestSendHeaders(new Request(origin), outcomes);
+  const cookie = headers?.["Set-Cookie"].split(";")[0];
+  expect(cookie).toBeTruthy();
+  const { saveHref } = await sent(args("/sent?r=" + await newReceipt(outcomes, null, false), cookie));
+  expect(saveHref).toMatch(/^\/sign-in\?next=/);
+  const next = new URL(saveHref!, origin).searchParams.get("next")!;
+  const { session, userId } = await existingAccount();
+  await redirected(account(args(next, session + "; " + cookie)));
+  expect(await owner(id)).toBe(userId);
 });
 
 it.each(["error", "cancelled"])("shows only the general account card when every office is %s", async (status) => {

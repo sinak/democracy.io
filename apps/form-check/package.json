@@ -11,8 +11,8 @@
     "send-test": "node src/send-test.mjs"
   },
   "dependencies": {
-    "playwright": "1.63.0",
-    "yaml": "^2.8.1"
+    "@dio/form-filler": "*",
+    "playwright": "1.63.0"
   },
   "devDependencies": {
     "vitest": "^5.1.2"

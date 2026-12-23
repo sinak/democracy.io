@@ -1,0 +1,30 @@
+# The tunnel serves sender.democracy.io. No ports are published on the droplet.
+name: dio-sender
+services:
+  sender:
+    build: .
+    env_file: sender.env
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - seccomp=./seccomp_profile.json
+    mem_limit: 2g
+    shm_size: 1g
+    stop_grace_period: 100s
+    volumes:
+      - journal:/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on: [sender]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+volumes:
+  journal:

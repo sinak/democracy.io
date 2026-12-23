@@ -9,6 +9,8 @@ export interface AppEnv {
   SITE_URL?: string;
   RELAY_URL?: string;
   RELAY_SECRET?: string;
+  SENDER_URL?: string;
+  SENDER_SECRET?: string;
   SMARTY_BASE_URL?: string;
   SMARTY_AUTH_ID?: string;
   SMARTY_AUTH_TOKEN?: string;

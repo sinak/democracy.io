@@ -85,6 +85,15 @@ describe("message copy emails", () => {
     expect(m.text).toContain("their own greeting");
     expect(m.subject).toBe("Your message to Congress: Fund the library");
   });
+  it("keeps delivered offices in a mixed copy and gives the unconfirmed office its own note", () => {
+    const mail = fullCopyEmail({
+      ...req, recipients: ["Senator A", "Senator C", "Representative B"], unconfirmed: [{ name: "Senator C" }],
+    });
+    expect(mail.text).toContain("Representative B gets the same letter");
+    expect(mail.text).toContain("Senator C — We tried to send it");
+    expect(mail.text).toContain("call the Capitol switchboard at (202) 224-3121.");
+    expect(mail.text).not.toContain("tel:");
+  });
   it("never puts a guest's words in the email, only a link", () => {
     const m = linkCopyEmail(req, "https://democracy.io/copy?t=tok");
     const all = [m.subject, m.text, ...m.paragraphs, m.footnote ?? ""].join("\n");
@@ -108,14 +117,14 @@ describe("checkHealth", () => {
   }) as unknown as typeof fetch;
 
   it("is ok when the database and relay answer", async () => {
-    expect(await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "ok", database: "ok", relay: "ok" });
+    expect(await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "ok", database: "ok", relay: "ok", sender: "not configured" });
   });
   it("is degraded when the relay is down or unreachable", async () => {
     expect((await checkHealth({ db, relayUrl: "https://relay.test", fetchImpl: relayDown })).status).toBe("degraded");
     expect((await checkHealth({ db, relayUrl: "https://relay.test/", fetchImpl: relayUnreachable })).relay).toBe("down");
   });
   it("is degraded without a relay to deliver through", async () => {
-    expect(await checkHealth({ db, fetchImpl: relayUp })).toEqual({ status: "degraded", database: "ok", relay: "not configured" });
+    expect(await checkHealth({ db, fetchImpl: relayUp })).toEqual({ status: "degraded", database: "ok", relay: "not configured", sender: "not configured" });
   });
   it("reuses one answer for a few seconds", async () => {
     resetHealthCache();
@@ -132,6 +141,6 @@ describe("checkHealth", () => {
   });
   it("is degraded when the database fails", async () => {
     const broken = { prepare: () => ({ first: async () => { throw new Error("D1 down"); } }) } as unknown as D1Database;
-    expect(await checkHealth({ db: broken, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "degraded", database: "down", relay: "ok" });
+    expect(await checkHealth({ db: broken, relayUrl: "https://relay.test", fetchImpl: relayUp })).toEqual({ status: "degraded", database: "down", relay: "ok", sender: "not configured" });
   });
 });

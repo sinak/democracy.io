@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium } from "playwright";
-import { parseMember } from "../src/steps.mjs";
+import { parseMember } from "@dio/form-filler/steps";
 import { checkIdentity, sendTest, variablesFor } from "../src/send-test.mjs";
 
 const FORM = `<!doctype html><title>Contact</title>

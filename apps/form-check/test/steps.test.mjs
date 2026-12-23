@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareOptions, expectedOptions, looksBlocked, parseMember, recaptchaCandidate, problemSignature, sampleValue, severityForMissing, statusFor } from "../src/steps.mjs";
+import { compareOptions, expectedOptions, looksBlocked, parseMember, recaptchaCandidate, problemSignature, sampleValue, severityForMissing, statusFor } from "@dio/form-filler/steps";
 
 const YAML = `bioguide: X000001
 contact_form:

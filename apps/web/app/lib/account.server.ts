@@ -1,5 +1,5 @@
 import { heldStatusSql } from "./held-letters.server";
-import { ACTION_NETWORK_STATUS } from "./message-copy";
+import { ACTION_NETWORK_STATUS, NOT_SENT } from "./message-copy";
 
 export interface SentBatch {
   batch_id: string;
@@ -16,6 +16,11 @@ export function messageHistory(db: D1Database, userId: string) {
     .prepare(
       `SELECT batch_id, max(submitted_at) AS at, subject,
               group_concat(coalesce(recipient_name, bioguide_id) || CASE lower(status)
+                WHEN 'captcha_required' THEN ' (Not sent. ' || ? || ')'
+                WHEN 'bot_wall' THEN ' (not sent because the office blocks automated visits)'
+                WHEN 'over_limit' THEN ' (not sent because the message is too long)'
+                WHEN 'subject_over_limit' THEN ' (not sent because the subject is too long)'
+                WHEN 'submitted_unconfirmed' THEN ' (the office didn''t confirm it arrived)'
                 WHEN 'error' THEN ' (didn''t go through)'
                 WHEN 'held' THEN ' (waiting for a form fix)'
                 WHEN 'cancelled' THEN ' (not sent: you cancelled it)'
@@ -28,6 +33,6 @@ export function messageHistory(db: D1Database, userId: string) {
              FROM message_submissions m WHERE m.user_id = ? ORDER BY m.batch_id, coalesce(m.recipient_name, m.bioguide_id))
        GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
     )
-    .bind(ACTION_NETWORK_STATUS, userId)
+    .bind(NOT_SENT.captcha_required.note, ACTION_NETWORK_STATUS, userId)
     .all<SentBatch>();
 }

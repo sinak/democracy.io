@@ -5,7 +5,7 @@ import { onCurrentMap, verifyAddress } from "./address.server";
 import { env, required } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { getLegislatorData } from "./legislators.server";
-import { d1FormCache, getFormsResilient, type LegislatorForm } from "./potc.server";
+import { relayConfig, d1FormCache, getFormsResilient, type LegislatorForm, type RelayConfig } from "./potc.server";
 import { honorific } from "./legislator-page";
 
 export const ADDRESS_TTL = 6 * 3600;
@@ -68,16 +68,16 @@ export async function legislatorsFor(address: VerifiedAddress): Promise<Legislat
 }
 
 /**
- * Office forms from Phantom; if the relay is down we still let people write (and queue).
+ * If a service is down we still let people write and queue letters.
  * A failed lookup falls back to each office's last known form (office_forms in D1),
  * so a send can still pick the topic an office requires. `failed` lists the offices
  * we have no form for at all; `relayDown` means there is at least one.
  * Offices on the no-contact-form list are never "supported", whatever Phantom says,
  * so every send path (write, confirm, assistants) refuses them.
  */
-export async function formsFor(ids: string[]): Promise<FormLookup> {
-  const { forms, failed, cached, retryable } = await getFormsResilient({ url: env.RELAY_URL, secret: env.RELAY_SECRET }, ids, { cache: d1FormCache(env.DB) });
-  return { forms: forms.map(withNoForm), relayDown: failed.length > 0, failed, cached, retryable };
+export async function formsFor(ids: string[], cfg: RelayConfig = relayConfig(env), fetchImpl?: typeof fetch): Promise<FormLookup> {
+  const lookup = await getFormsResilient(cfg, ids, { cache: d1FormCache(env.DB), fetchImpl });
+  return { ...lookup, forms: lookup.forms.map(withNoForm), relayDown: lookup.failed.length > 0 };
 }
 
 export interface FormLookup {
@@ -89,6 +89,8 @@ export interface FormLookup {
   cached: string[];
   /** False when the lookup failed in a way waiting won't fix (relay not configured, 4xx). */
   retryable: boolean;
+  /** A mixed lookup can fail permanently for only some offices. */
+  nonRetryable: string[];
 }
 
 function withNoForm(form: LegislatorForm): LegislatorForm {

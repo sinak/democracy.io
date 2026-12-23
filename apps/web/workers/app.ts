@@ -1,6 +1,7 @@
 import { createRequestHandler } from "react-router";
 import * as Sentry from "@sentry/cloudflare";
 import { processQueuedDelivery, type QueuedDelivery } from "../app/lib/send.server";
+import { relayConfig } from "../app/lib/potc.server";
 import { pickTopicFromForm } from "../app/lib/deliver.server";
 import { processResend, type QueuedResend } from "../app/lib/held-letters.server";
 import { heldDeps } from "../app/lib/held-letters-env.server";
@@ -18,7 +19,7 @@ const requestHandler = createRequestHandler(
   import.meta.env.MODE,
 );
 
-type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string; SESSION_SECRET?: string };
+type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string; SENDER_URL?: string; SENDER_SECRET?: string; SESSION_SECRET?: string };
 
 const SECURITY_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -101,7 +102,7 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
         const r = await processQueuedDelivery(
           {
             db: env.DB,
-            relay: { url: env.RELAY_URL, secret: env.RELAY_SECRET },
+            relay: relayConfig(env),
             topicFor: pickTopicFromForm,
             hold: env.SESSION_SECRET ? { secret: env.SESSION_SECRET } : undefined,
           },

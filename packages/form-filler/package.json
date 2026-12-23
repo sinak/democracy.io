@@ -1,0 +1,20 @@
+{
+  "name": "@dio/form-filler",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/fill.ts",
+    "./steps": "./src/steps.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "playwright": "1.63.0",
+    "typescript": "^5.9.3"
+  }
+}

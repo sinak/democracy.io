@@ -17,7 +17,7 @@ import Write, { action as write, loader as writeLoader } from "../app/routes/wri
 import Sent, { loader as sentLoader } from "../app/routes/sent";
 import { action as confirm } from "../app/routes/confirm";
 import { guestSentCookie as guest } from "../app/lib/receipts.server";
-import { createPendingSend } from "../app/lib/pending-sends.server";
+import { createPendingSend, readPendingSend } from "../app/lib/pending-sends.server";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 
 vi.mock("cloudflare:workers", () => ({ env: { SESSION_SECRET: "x".repeat(40), RELAY_SECRET: "y".repeat(40), RELAY_URL: "https://relay.test" } }));
@@ -27,6 +27,7 @@ const email = [crypto.randomUUID(), "example.test"].join("@");
 const subject = "Action for [STATE] from [MEMBER]";
 const letter = "Please support schools across [STATE] in the [CHAMBER], [MEMBER].";
 const delivered = new Map<string, string>();
+let fills = 0;
 let deliveryStatus = "success";
 let cookie: string;
 let address: string;
@@ -56,6 +57,7 @@ beforeAll(async () => {
       return Response.json({ Z000001: entry, Z000002: entry, B001243: entry });
     }
     if (!String(url).endsWith("/fill-out-form")) throw new Error("Unexpected service");
+    fills++;
     const { bio_id, fields } = JSON.parse(String(init.body));
     if (bio_id === "B001243") return Response.json({ status: "error", message: "An error has occurred while filling out the remote form." });
     delivered.set(bio_id, fields.$MESSAGE);
@@ -65,6 +67,7 @@ beforeAll(async () => {
 beforeEach(() => {
   outbox.messages = [];
   deliveryStatus = "success";
+  fills = 0;
   delivered.clear();
 });
 afterAll(() => {
@@ -182,7 +185,7 @@ it("leaves the guest cookie alone when every office fails on write", async () =>
   expect(html).toContain("Save time next time");
 });
 
-async function confirmGuest(browser: string, office = "Z000001") {
+async function pendingRequest(browser: string, office = "Z000001") {
   const { token } = await createPendingSend(env.DB, {
     address: { state: "IL", district: "4", address: "test", components: { cityName: "City", stateAbbreviation: "IL" } },
     bioguideIds: [office], subject, message: letter, campaignSlug: null, client: null,
@@ -192,10 +195,80 @@ async function confirmGuest(browser: string, office = "Z000001") {
     method: "POST", body: new URLSearchParams({ t: token, intent: "send", to: office }),
     headers: { cookie: browser },
   });
+  return { token, request };
+}
+
+async function confirmGuest(browser: string, office = "Z000001") {
+  const { request } = await pendingRequest(browser, office);
   const response = await confirm({ request } as never).catch((e) => e);
   expect(response.status).toBe(302);
   return { response, request };
 }
+
+it.each(["INSERT ON message_submissions", "UPDATE OF payload ON pending_sends"])(
+  "shows the receipt and keeps the link used after a failed %s", async (operation) => {
+    const { token, request } = await pendingRequest("");
+    await env.DB.prepare(`CREATE TRIGGER reject_write BEFORE ${operation} BEGIN SELECT RAISE(ABORT, 'write failed'); END`).run();
+    try {
+      const response = await confirm({ request: request.clone() } as never).catch((e) => e);
+      expect(fills).toBe(1);
+      expect(response.status).toBe(302);
+      const receipt = new URL(response.headers.get("Location"), request.url);
+      expect(receipt.pathname).toBe("/sent");
+      const data = await sentLoader({ request: new Request(receipt) } as never);
+      expect(data.result.outcomes).toMatchObject([{ bioguideId: "Z000001", status: "success" }]);
+      expect((await readPendingSend(env.DB, token)).status).toBe("used");
+      expect(await confirm({ request } as never)).toMatchObject({ init: { status: 410 } });
+      expect(fills).toBe(1);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER reject_write").run();
+    }
+  },
+);
+
+it("releases the link if the account lookup fails before sending", async () => {
+  const { token, request } = await pendingRequest(cookie);
+  await env.DB.prepare("ALTER TABLE sessions RENAME TO unavailable_sessions").run();
+  try {
+    const response = await confirm({ request: request.clone() } as never);
+    expect(response).toMatchObject({ init: { status: 500 }, data: { errors: [expect.stringContaining("Nothing went out")] } });
+    expect(fills).toBe(0);
+    expect((await readPendingSend(env.DB, token)).status).toBe("ready");
+  } finally {
+    await env.DB.prepare("ALTER TABLE unavailable_sessions RENAME TO sessions").run();
+  }
+  await expect(confirm({ request } as never)).rejects.toMatchObject({ status: 302 });
+  expect(fills).toBe(1);
+});
+
+it("does not send if the receipt signing key is missing", async () => {
+  const { token, request } = await pendingRequest("");
+  const secret = env.SESSION_SECRET;
+  try {
+    delete env.SESSION_SECRET;
+    expect(await confirm({ request } as never)).toMatchObject({ init: { status: 500 } });
+    expect(fills).toBe(0);
+    expect((await readPendingSend(env.DB, token)).status).toBe("ready");
+  } finally {
+    env.SESSION_SECRET = secret;
+  }
+});
+
+it("shows the receipt when saving contact details fails after delivery", async () => {
+  await env.DB.prepare("CREATE TRIGGER reject_details BEFORE INSERT ON saved_details BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const body = new URLSearchParams({ a: address, firstName: "First", lastName: "Last", email, subject, message: letter, to: "Z000001", saveDetails: "on" });
+    const request = new Request("https://democracy.io/write", { method: "POST", body, headers: { cookie } });
+    const response = await write({ request } as never).catch((e) => e);
+    expect(fills).toBe(1);
+    expect(response.status).toBe(302);
+    const receipt = new URL(response.headers.get("Location"), request.url);
+    const data = await sentLoader({ request: new Request(receipt) } as never);
+    expect(data.result.outcomes).toMatchObject([{ bioguideId: "Z000001", status: "success" }]);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_details").run();
+  }
+});
 
 it("leaves the guest cookie alone when every office fails on confirmation", async () => {
   deliveryStatus = "error";
@@ -303,4 +376,46 @@ it("keeps reCAPTCHA handoffs on the way for embeds and assistant confirmations",
   const receipt = new URL(response.headers.get("Location"), request.url);
   const data = await sentLoader({ request: new Request(receipt) } as never);
   expect(data.result.outcomes[0].status).toBe("queued_an");
+});
+
+it("doesn't claim nothing was sent when a second tab cancels after sending", async () => {
+  const { token, request } = await pendingRequest("");
+  await confirm({ request } as never).catch((e) => e);
+  expect(fills).toBe(1);
+  const cancel = () => confirm({ request: new Request("https://democracy.io/confirm", {
+    method: "POST", body: new URLSearchParams({ t: token, intent: "cancel" }),
+  }) } as never);
+  expect(await cancel()).toMatchObject({ init: { status: 409 }, data: { errors: [expect.stringContaining("may have been sent")] } });
+});
+
+it("says the link may be used up when it can't be reopened", async () => {
+  const { request } = await pendingRequest(cookie);
+  await env.DB.prepare("ALTER TABLE sessions RENAME TO unavailable_sessions").run();
+  await env.DB.prepare("CREATE TRIGGER reject_release BEFORE UPDATE ON pending_sends WHEN NEW.confirmed_at IS NULL BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const response = await confirm({ request } as never);
+    expect(response).toMatchObject({ init: { status: 500 }, data: { errors: [expect.stringContaining("may not work again")] } });
+    expect(fills).toBe(0);
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_release").run();
+    await env.DB.prepare("ALTER TABLE unavailable_sessions RENAME TO sessions").run();
+  }
+});
+
+it("offers a guest no copy or saving for a delivered letter we couldn't record", async () => {
+  await env.DB.prepare("CREATE TRIGGER reject_write BEFORE INSERT ON message_submissions BEGIN SELECT RAISE(ABORT, 'write failed'); END").run();
+  try {
+    const body = new URLSearchParams({ a: address, firstName: "First", lastName: "Last", email, subject, message: letter, to: "Z000001", copy: "on" });
+    const request = new Request("https://democracy.io/write", { method: "POST", body });
+    const response = await write({ request } as never).catch((e) => e);
+    expect(fills).toBe(1);
+    expect(outbox.messages).toEqual([]);
+    const receipt = new URL(response.headers.get("Location"), request.url);
+    const browser = response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+    const data = await sentLoader({ request: new Request(receipt, { headers: { cookie: browser } }) } as never);
+    expect(data.result.outcomes).toMatchObject([{ status: "success" }]);
+    expect(data.saveHref).toBeNull();
+  } finally {
+    await env.DB.prepare("DROP TRIGGER reject_write").run();
+  }
 });

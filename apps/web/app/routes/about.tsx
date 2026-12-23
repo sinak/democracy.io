@@ -36,15 +36,16 @@ export default function About() {
 
           <h2>How your message gets delivered</h2>
           <p>
-            When you hit send, Democracy.io hands your message to{" "}
+            When you hit send, Democracy.io hands most messages to{" "}
             <a href="https://actionnetwork.org/">Action Network</a>'s hosted version of{" "}
             <a href="https://github.com/EFForg/phantom-of-the-capitol">Phantom of the Capitol</a>, the open-source tool that grew
             out of that EFF work. It fills in each office's official form for you, and uses Congress's APIs where an office
-            offers one. Your message lands in the same inbox it would if you'd gone to each website yourself.
+            offers one. For Senate offices Phantom can't reach, our own sender may fill in the official form instead. Either
+            way, your message lands in the same inbox it would if you'd gone to each website yourself.
           </p>
           <p>
-            Some offices add a CAPTCHA to their form. When that happens we'll show it to you so you can finish sending, and if a
-            form is broken we'll point you to the office's own site.
+            If an office asks for a CAPTCHA, we'll show it to you when we can so you can finish sending.
+            If your message can't be delivered, we'll tell you and help you reach the office yourself.
           </p>
 
           <h2>What it isn't</h2>

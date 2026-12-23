@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 21, 2026">
+    <ProsePage title="Privacy policy" updated="December 22, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -29,7 +29,16 @@ export default function Privacy() {
           Your address is checked with Smarty, an address verification service, and then looked up in the U.S. Census Bureau's public geocoder
           to find your congressional district. Neither gets your name, email or message.
         </li>
-        <li>Your name, address, email, phone (if given) and message are delivered to each office's official contact form through Action Network's delivery service. Offices require these details to accept a message.</li>
+        <li>
+          Most letters go to the office's official form through Action Network's delivery service, Phantom. For Senate offices
+          Phantom can't reach, our own sender may fill in the official form instead. Either way, the office gets the details
+          it needs, including your name, address, email, phone number (if you give one) and message.
+        </li>
+        <li>
+          To avoid sending a letter twice, our sender records only a random message ID, the office, the time and whether the
+          letter was submitted. It keeps no name, contact details or message text. Each time the sender starts, it deletes
+          records older than 90 days.
+        </li>
         <li>
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
           newsletter. If you're added and don't want it, use the unsubscribe link in their email.

@@ -236,6 +236,14 @@ it.each([["sender.test", ours], ["relay.test", theirs]])("stays with %s on netwo
   }
 });
 
+it("doesn't report a letter as failed when the sender's reply was lost and it can't be queued", async () => {
+  const { deps } = services(() => { throw new TypeError("network"); });
+  const queue = { send: async () => { throw new Error("queue down"); } };
+  const [result] = await sendMessages(request(ours), { ...deps, queue });
+  expect((await readReceipt(await newReceipt([result], null, false)))!.outcomes[0].status).toBe("submitted_unconfirmed");
+  expect(await outcome(result.submissionId)).toEqual({ delivery_status: "error", delivery_error: "Sender unreachable: TypeError" });
+});
+
 it("keeps a queued sender letter and its hold with the sender after rollback", async () => {
   const office = "B001243";
   const answers = [busy, () => failure("Missing parameters ($TOPIC)."), () => failure(fillError), ok];

@@ -11,7 +11,7 @@ import { env } from "./config.server";
 import { currentVersion, followCampaign, getCampaignBySlug, isJoinable } from "./campaigns.server";
 import { formsFor, greetingFor, recipientName, type FormLookup } from "./flow.server";
 import { countyChoice, relayConfig, topicOptions, type RelayConfig } from "./potc.server";
-import { sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
+import { logSendError, sendMessages, type CampaignRef, type SendOutcome } from "./send.server";
 import { chooseTopic, suggestTopics, topicAfterMissing } from "./topics.server";
 
 /**
@@ -131,7 +131,11 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
   );
 
   if (ORGANIZER_UPDATES && i.joined && i.joined.campaign.ask_for_updates && i.followUpdates) {
-    await followCampaign(env.DB, i.joined.campaign.id, i.sender.email);
+    try {
+      await followCampaign(env.DB, i.joined.campaign.id, i.sender.email);
+    } catch (err) {
+      logSendError("Could not follow campaign", ids.join(","), err);
+    }
   }
   return outcomes;
 }

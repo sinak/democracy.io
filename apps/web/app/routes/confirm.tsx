@@ -11,9 +11,10 @@ import { readEmbed } from "~/lib/embed";
 import { getLegislatorData } from "~/lib/legislators.server";
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { letterBody, placeLine } from "~/lib/letter";
-import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName } from "~/lib/flow.server";
+import { clientIp, currentAddress, formsFor, greetingFor, legislatorsFor, recipientName, sessionSecret } from "~/lib/flow.server";
 import { cancelPendingSend, claimPendingSend, finishPendingSend, readPendingSend, releasePendingSend } from "~/lib/pending-sends.server";
 import { officeErrors, prefixOptions } from "~/lib/potc.server";
+import { saveWithRetry } from "~/lib/send.server";
 import { hit } from "~/lib/rate-limit.server";
 
 export function meta() {
@@ -101,7 +102,9 @@ export async function action({ request }: Route.ActionArgs) {
   const form = await request.formData();
   const token = String(form.get("t") ?? "");
   if (form.get("intent") === "cancel") {
-    await cancelPendingSend(env.DB, token);
+    if (!(await cancelPendingSend(env.DB, token))) {
+      return data({ errors: ["This link was already used, maybe in another tab, so there was nothing left to cancel. Your message may have been sent."] }, { status: 409 });
+    }
     return { cancelled: true as const };
   }
   if (form.get("intent") !== "send") return data({ errors: ["Press Send to send your message."] }, { status: 400 });
@@ -136,12 +139,14 @@ export async function action({ request }: Route.ActionArgs) {
   if (limits.some((l) => !l.ok)) return data({ errors: ["You've sent a lot of messages in the last hour. Please try again later."] }, { status: 429 });
 
   const claimed = await claimPendingSend(env.DB, token);
-  if (!claimed) return data({ errors: ["This message was already sent from another tab."] }, { status: 409 });
-  // Only add it to an account's history if that account owns the email the link went to.
-  const user = await getUser(env.DB, request);
-  const owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
-  let outcomes;
+  if (!claimed) return data({ errors: ["This message was already sent, or is being sent, from another tab."] }, { status: 409 });
+  let user, owner, outcomes;
   try {
+    // Make sure we can sign the receipt before contacting an office.
+    sessionSecret();
+    user = await getUser(env.DB, request);
+    // Only add it to an account's history if it owns the email the link went to.
+    owner = user && normalizeEmail(user.email) === normalizeEmail(pending.sender.email) ? user : null;
     outcomes = await deliver({
       address: pending.address,
       picked,
@@ -155,10 +160,12 @@ export async function action({ request }: Route.ActionArgs) {
       ipHash: ip,
     });
   } catch {
-    await releasePendingSend(env.DB, claimed.id);
-    return data({ errors: ["Something went wrong before your message was sent. Nothing went out: please try again."] }, { status: 500 });
+    const released = await saveWithRetry("Could not reopen link", picked.map((l) => l.bioguideId).join(","), () => releasePendingSend(env.DB, claimed.id));
+    return data({ errors: [released
+      ? "Something went wrong before your message was sent. Nothing went out: please try again."
+      : "Something went wrong before your message was sent. Nothing went out, but this link may not work again. If it doesn't, ask your assistant to prepare the message again."] }, { status: 500 });
   }
-  await finishPendingSend(env.DB, claimed.id);
+  await saveWithRetry("Could not clear pending message", picked.map((l) => l.bioguideId).join(","), () => finishPendingSend(env.DB, claimed.id));
   const result = await newReceipt(outcomes, joined?.campaign ?? null, Boolean(owner));
   // A signed-in visitor with a different email is neither the owner nor a guest.
   const guest = !user && !readEmbed(new URL(request.url).searchParams);

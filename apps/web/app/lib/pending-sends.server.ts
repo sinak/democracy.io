@@ -76,10 +76,14 @@ export async function releasePendingSend(db: D1Database, id: string) {
   await db.prepare("UPDATE pending_sends SET confirmed_at = NULL WHERE id = ?").bind(id).run();
 }
 
-/** Cancelling keeps the row (without its payload) so the link then says "already used"; the hourly cleanup deletes it. */
+/**
+ * Cancelling keeps the row (without its payload) so the link then says "already used"; the hourly cleanup deletes it.
+ * False if there was nothing left to cancel: another tab may have sent it.
+ */
 export async function cancelPendingSend(db: D1Database, token: string, now = Date.now()) {
-  await db
+  const r = await db
     .prepare("UPDATE pending_sends SET confirmed_at = ?, payload = '{}' WHERE token_hash = ? AND confirmed_at IS NULL")
     .bind(new Date(now).toISOString(), await sha256Hex(token))
     .run();
+  return r.meta.changes === 1;
 }

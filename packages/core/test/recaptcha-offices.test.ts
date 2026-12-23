@@ -13,6 +13,11 @@ it('enables Kennedy after batch successes and excludes unverified YAML candidate
   for (const id of ['B000944', 'B001267', 'A000360']) expect(RECAPTCHA_OFFICES).not.toContain(id);
 });
 
+it('allows sends to H001082 and hands its reCAPTCHA failures to Action Network', () => {
+  expect.soft(noFormOffice('H001082')?.reason).toBeUndefined();
+  expect(phantomHandsOff('H001082')).toBe(true);
+});
+
 it('lists our offices once, in order, apart from Phantom handoffs', () => {
   expect(OWN_SENDER_OFFICES).toEqual([...new Set(OWN_SENDER_OFFICES)].sort());
   for (const id of OWN_SENDER_OFFICES) {

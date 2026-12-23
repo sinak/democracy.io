@@ -1,7 +1,7 @@
 # Own sender
 
-**Nothing is deployed yet. The office list is empty.** Adding a YAML alone does
-not change where a letter goes.
+The sender runs at `https://sender.democracy.io`. Its first office is Lisa Murkowski
+(M001153). Adding a YAML alone does not change where a letter goes.
 
 Most letters go through our fixed-IP relay to Action Network's Phantom. For the
 few Senate websites Phantom can't fill, `apps/sender` uses Playwright and a
@@ -102,9 +102,9 @@ the running sender.
 
 ## Deploy the service
 
-The sender needs its own new droplet (about $24 a month). It hasn't been
-created yet. Keep the relay on its existing droplet. The deployment files
-live in `apps/sender/deploy/`.
+The sender runs on its own droplet, `democracy-io-sender` ($24 a month). The relay
+stays on its existing droplet. The deployment files live in `apps/sender/deploy/`.
+For a code or YAML change, only step 4's `push.sh` is needed.
 
 1. Create the sender droplet and install Docker, Compose and nftables. Use the supplied seccomp
    profile for Chromium. On Ubuntu 24.04 the deployment requires

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { data, Form, Link, redirect, useFetcher, useNavigation, useRevalidator, type ShouldRevalidateFunctionArgs } from "react-router";
+import { data, Form, Link, redirect, useNavigation, useRevalidator, type ShouldRevalidateFunctionArgs } from "react-router";
 import type { Route } from "./+types/write";
 import { ErrorList, Page, SiteHeader, Steps, buttonPrimary, inputClass, labelClass } from "~/components/site";
 import { WritingHelp, type MessageNote } from "~/components/writing-help";
@@ -25,6 +25,7 @@ import { officeFor, templateHash, campaignAllows, deliver, loadCampaign } from "
 import { getLegislatorData, membersChanging } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
+import { requestTopics } from "~/lib/topic-suggestions";
 import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
 import { fillFields, fieldTokens, officeFields } from "~/lib/office-fields";
 import { formatEnd } from "~/lib/campaign-end";
@@ -183,7 +184,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
-/** The writing-help and topic calls are fetchers to /api/*: reloading /write after each one would re-ask the relay for nothing. */
+/** Background API calls should never reload the office forms. */
 export function shouldRevalidate({ formAction, actionStatus, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
   if (formAction?.startsWith("/api/")) return false;
   // 409: the offices changed under the person; reload them so the page shows the new list.
@@ -472,10 +473,7 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   }
   // What was typed in the unit field, kept when the form comes back with an error.
   const typedUnit = (actionData as { unit?: string } | undefined)?.unit;
-  const [topics, setTopics] = useState<Record<string, string>>({});
-  const [suggested, setSuggested] = useState<Record<string, boolean>>({});
-  const topicFetcher = useFetcher<{ perOffice: Record<string, string> }>();
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [topics, setTopics] = useState<Record<string, { value: string; suggested: boolean }>>({});
   const count = d.offices.filter(isOn).length;
   // Before scripts load, ticking a box can't update `count`: keep Send usable (the action refuses an empty pick).
   const [hydrated, setHydrated] = useState(false);
@@ -525,38 +523,30 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
 
   // Suggest each office's topic as the person writes (debounced).
   useEffect(() => {
-    clearTimeout(timer.current);
     const text = `${subject}\n\n${message}`;
     if (text.trim().split(/\s+/).length < 7) return;
-    // Nothing to suggest for: don't send the draft anywhere.
-    if (!d.offices.some((o) => o.supported && o.topics.length)) return;
-    timer.current = setTimeout(() => {
-      topicFetcher.submit(
-        { message: text, offices: d.offices.filter((o) => o.supported && o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics })) },
-        { method: "post", action: "/api/topics", encType: "application/json" },
-      );
+    const offices = d.offices.filter((o) => o.supported && o.topics.length).map((o) => ({ bioguideId: o.bioguideId, options: o.topics }));
+    if (!offices.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const perOffice = await requestTopics(text, offices, controller.signal);
+      if (!perOffice) return;
+      setTopics((prev) => {
+        const next = { ...prev };
+        for (const [id, value] of Object.entries(perOffice)) {
+          // Keep manual choices, including any made while the request was pending.
+          if (!prev[id]?.value || prev[id].suggested) next[id] = { value, suggested: true };
+        }
+        return next;
+      });
     }, 1200);
-    return () => clearTimeout(timer.current);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // Only edits should trigger a new lookup, not reloading the office list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [subject, message]);
-
-  useEffect(() => {
-    const per = topicFetcher.data?.perOffice;
-    if (!per) return;
-    setTopics((prev) => {
-      const next = { ...prev };
-      const marks: Record<string, boolean> = {};
-      for (const [id, v] of Object.entries(per)) {
-        if (!prev[id] || suggested[id]) {
-          next[id] = v;
-          marks[id] = true;
-        }
-      }
-      setSuggested((s) => ({ ...s, ...marks }));
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topicFetcher.data]);
 
   const recipientsForHelp = useMemo(() => d.offices.filter(isOn).map((o) => o.honorific), [d.offices, checked]);
 
@@ -932,12 +922,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                         <TopicPicker
                           key={o.bioguideId}
                           office={o}
-                          value={topics[o.bioguideId] ?? ""}
-                          suggested={Boolean(suggested[o.bioguideId])}
-                          onChange={(v) => {
-                            setTopics((t) => ({ ...t, [o.bioguideId]: v }));
-                            setSuggested((s) => ({ ...s, [o.bioguideId]: false }));
-                          }}
+                          value={topics[o.bioguideId]?.value ?? ""}
+                          suggested={Boolean(topics[o.bioguideId]?.suggested)}
+                          onChange={(value) => setTopics((t) => ({ ...t, [o.bioguideId]: { value, suggested: false } }))}
                         />
                       ))}
                   </div>

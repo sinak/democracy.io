@@ -41,12 +41,33 @@ const RELOAD_GUARD = `var k="dio-stale-reload",t=+sessionStorage.getItem(k)||0;i
  * old link pasted into a democracy.io tab; there the router's own idea of the
  * hash goes stale, which nothing reads.
  *
+ * React Router's inline bootstrap uses TextEncoderStream before the client
+ * bundle loads. Some browsers have the underlying streams but lack this
+ * encoder. Keep a trailing high surrogate for the next chunk so encoding
+ * the chunks separately doesn't replace a split character with two U+FFFDs.
+ *
  * A shared chunk replaced by STALE_ASSET_SCRIPT exports nothing. Linking then
  * fails before that script can execute. Recover on the home page only during
  * startup, before anyone types, and only if we can guard against reload loops.
  * Kept as plain ES5 so the tests run the exact script sent to the browser.
  */
 export const LEGACY_URL_SCRIPT = `(function(){function f(){try{var l=window.location;if(!${LEGACY_HASH.toString()}.test(l.hash))return;if(${LEGACY_ABOUT_HASH.toString()}.test(l.hash)&&l.pathname!=="/about"){l.replace("/about");return}window.history.replaceState(window.history.state,"",l.pathname+l.search)}catch(e){}}f();try{window.addEventListener("hashchange",f)}catch(e){}
+if(!window.TextEncoderStream&&window.TransformStream&&window.TextEncoder){
+  window.TextEncoderStream=function(){
+    var encoder=new TextEncoder(),tail="";
+    return new TransformStream({
+      transform:function(chunk,controller){
+        var text=tail+chunk,last=text.charCodeAt(text.length-1);
+        tail=last>=0xd800&&last<=0xdbff?text.slice(-1):"";
+        if(tail)text=text.slice(0,-1);
+        if(text)controller.enqueue(encoder.encode(text));
+      },
+      flush:function(controller){
+        if(tail)controller.enqueue(encoder.encode(tail));
+      }
+    });
+  };
+}
 if(window.location.pathname!=="/"||!window.addEventListener)return;
 function stop(){
   window.removeEventListener("error",missing);

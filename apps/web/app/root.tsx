@@ -63,7 +63,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        {/* Handle old hashes and stale imports before hydration (lib/legacy-urls.ts). */}
+        {/* Handle legacy links, missing TextEncoderStream and stale imports before hydration. */}
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: LEGACY_URL_SCRIPT }} />
         {/* Holds errors from before our code runs, for lib/report-error.ts. */}
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />

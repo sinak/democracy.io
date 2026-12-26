@@ -111,7 +111,7 @@ node apps/form-check/src/recaptcha-offices.mjs ../contact-congress
 
 The generator prints candidates only. It checks the first visit’s Senate hostname and a parsed `recaptcha` step. House offices use CWC. Compare the output with the verified list and check that the member is still in office.
 
-**Add an office only after verification.** Use the same GET to confirm that successes cluster around 00:20, 06:20, 12:20 and 18:20 UTC, roughly matching the errors in the preceding six hours for each batch. A YAML match alone, no Phantom form-fill history, or errors without batch successes do not qualify. For example, B000944 showed ten errors and no successes in the December 16–18 check, so its letters stay held.
+**Add an office only after verification.** Use the same GET to confirm that successes cluster around 00:20, 06:20, 12:20 and 18:20 UTC, roughly matching the errors in the preceding six hours for each batch. A YAML match alone, no Phantom form-fill history, or errors without batch successes do not qualify.
 
 Edit the sorted list by hand, run `npm test` and include the aggregate evidence in the PR. Adding an office converts unresolved holds (waiting, queued or sending with no outcome) on the next hourly run and deletes their encrypted payloads. Pending outcome emails keep their original result. Hourly triage explains when it clears a failing flag solely because of handoffs and leaves the issue open.
 

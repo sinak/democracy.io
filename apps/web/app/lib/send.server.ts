@@ -6,7 +6,7 @@ import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSender
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
-import { holdable, holdStatement } from "./held-letters.server";
+import { CANCELLED_PREFIX, holdable, holdStatement } from "./held-letters.server";
 import { cleanSigner, letterBody, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
 
@@ -436,22 +436,23 @@ export async function processQueuedDelivery(
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
   // Retry the write, never the POST. An overlapping failure may already have made a hold.
   const stop = status === "success" || status === "queued_an" || error === "submitted_unconfirmed";
+  const hold = !stop && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage) ? deps.hold.secret : null;
   const saved = await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
     const update = deps.db.prepare(
       `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic)
-       WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND EXISTS
-         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state != 'notifying')))`,
-    ).bind(status, error, topic ?? null, job.submissionId, stop ? 1 : 0);
+       WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND (delivery_error LIKE ? OR EXISTS
+         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state != 'notifying'))))`,
+    ).bind(status, error, topic ?? null, job.submissionId, stop ? 1 : 0, `${CANCELLED_PREFIX}%`);
     if (stop) {
       await deps.db.batch([update, deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND changes() = 1").bind(job.submissionId)]);
-    } else if (deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage)) {
+    } else if (hold) {
       const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
-      await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
+      await deps.db.batch([update, await holdStatement(deps.db, hold, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
     } else {
       await update.run();
     }
   });
-  // Nothing went out, so the queue can safely run the job again. Otherwise we'd lose the letter.
-  if (!saved && !stop) throw new Error(NOT_SAVED);
+  // Only a letter we'd hold is known to have failed, so only that one can safely run again.
+  if (!saved && hold) throw new Error(NOT_SAVED);
   return "done";
 }

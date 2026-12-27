@@ -1,7 +1,8 @@
+import { cleanFormField } from "@dio/core";
 import { withoutGreeting } from "./letter";
 
 export function normalizeLetter(body: string) {
-  return withoutGreeting(body).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return cleanFormField("$MESSAGE", withoutGreeting(body)).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 function hash(text: string, seed: number) {

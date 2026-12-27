@@ -302,7 +302,7 @@ it.each(['{"status":', 'null', '{}', '{"status":"error"}', '{"status":"error","m
 
 it("leaves a truncated Phantom answer final", async () => {
   const { deps, jobs } = services(() => new Response('{"status":'));
-  expect(await sendMessages(request(theirs), deps)).toMatchObject([{ status: "error", error: "unknown" }]);
+  expect(await sendMessages(request(theirs), deps)).toMatchObject([{ status: "error", error: unconfirmed }]);
   expect(jobs).toHaveLength(0);
 });
 

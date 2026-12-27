@@ -75,8 +75,8 @@ export default function Privacy() {
       <h2>AI features</h2>
       <p>
         After you send a letter, an AI model reads it, through OpenRouter, to sort it by topic and by what it asks Congress
-        to do, such as voting for or against a bill. We keep that label with our record of the letter and use it only in
-        totals. We ask providers not to store it or train on it.
+        to do, such as voting for or against a bill. We keep that label with our record of the letter and use it in totals.
+        We also show the model labels it has used before, so similar letters get the same one. We ask providers not to store it or train on it.
       </p>
       <p>
         Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you write or dictate in "Find

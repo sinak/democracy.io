@@ -1,8 +1,10 @@
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { freshDb } from "./helpers/d1";
 import { liveCounts, reportCsv, reportStats } from "../app/lib/report-stats.server";
 import { changePublication, draftReport, getReport, readReport, saveReport } from "../app/lib/reports.server";
 import { writeStory } from "../app/lib/report-story.server";
+
+vi.mock("cloudflare:workers", () => ({ env: {} }));
 
 let db: D1Database;
 let dispose: () => Promise<void>;

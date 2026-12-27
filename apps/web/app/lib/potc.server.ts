@@ -3,6 +3,7 @@ import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, h
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
+import { phantomReason } from "./phantom-error";
 import type { AppEnv } from "./config.server";
 
 export interface RelayConfig {
@@ -45,6 +46,14 @@ async function readReply(res: Response) {
   });
 }
 
+function replyCode(text: string): string | undefined {
+  try {
+    return (JSON.parse(text) as { code?: string } | null)?.code;
+  } catch {
+    return undefined;
+  }
+}
+
 async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unknown, fetchImpl: typeof fetch, timeoutMs = 95_000) {
   const service = own ? cfg.sender : cfg;
   const name = own ? "Sender" : "Relay";
@@ -67,7 +76,8 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
   }
   if (fill) return res;
   if (res.status >= 500 || (own && !res.ok)) {
-    throw new RelayUnavailableError(`${name} returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
+    const reason = own ? null : await res.text().then(phantomReason).catch(() => null);
+    throw new RelayUnavailableError(`${name} returned ${res.status}${reason ? ` (${reason})` : ""}`, res.status >= 500 || res.status === 408 || res.status === 429);
   }
   return res;
 }
@@ -299,6 +309,8 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
     throw new RelayUnavailableError("Sender unreachable: Invalid response");
   }
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: errorText(raw) ?? `HTTP ${res.status}` };
+  // An answer we can't read may have followed a submission.
+  if (res.ok && result.error === "unknown") return { status: "error", error: "submitted_unconfirmed" };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {
@@ -320,12 +332,13 @@ export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submission
     if (!own && res.status >= 500) {
       // A gateway gave up waiting: the letter may have been submitted.
       if (res.status === 504 || res.status === 524) return { status: "error", error: "submitted_unconfirmed" };
+      const text = await res.text().catch(() => undefined);
       // Phantom can return its own 502. Only a connection failure proves it never got the letter.
-      const reply = await readReply(res) as { code?: string } | null | undefined;
-      const code = res.status === 502 ? reply?.code : undefined;
+      const code = res.status === 502 && text ? replyCode(text) : undefined;
       const unreachable = res.status === 530 || CONNECT_ERRORS.has(code ?? "");
-      if (reply === undefined || (code != null && !unreachable)) return { status: "error", error: "submitted_unconfirmed" };
-      throw new RelayUnavailableError(`Relay returned ${res.status}`, true, unreachable ? "unreachable" : "server");
+      if (text === undefined || (code != null && !unreachable)) return { status: "error", error: "submitted_unconfirmed" };
+      const reason = phantomReason(text);
+      throw new RelayUnavailableError(`Relay returned ${res.status}${reason ? ` (${reason})` : ""}`, true, unreachable ? "unreachable" : "server");
     }
     return await deliveryResult(res, msg.bio_id, cfg.ownOffices);
   } catch (err) {

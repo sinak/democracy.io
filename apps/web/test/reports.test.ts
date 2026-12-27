@@ -155,6 +155,12 @@ it("counts batches, suppresses small states, asks and issues, and compares Janua
   expect(feb.written.topics[0]).toMatchObject({ letters: 10, previous: 10, change: null });
 });
 
+it("groups a letter with a hidden character with the copies the office sees as identical", () => {
+  const text = "Please support the new budget for rural schools";
+  expect(normalizeLetter(text.replace("schools", "sch\uFEFFools"))).toBe(normalizeLetter(text));
+  expect(normalizeLetter(text.replace(" new ", "\u2028new\u2029"))).toBe(normalizeLetter(text));
+});
+
 it("recognizes light edits, exact short copies and missing text without counting repeats within a letter", () => {
   const text = "Please keep funding these vital public programs for children and families in rural communities who have no other way to reach our local clinics";
   expect(classifyCopies([text, text, text, text, "Dear Senator,\n\n" + text.replace("vital", "essential"),

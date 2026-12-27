@@ -794,6 +794,29 @@ describe("delivery outages", () => {
     expect(await heldRow(id)).toBeNull();
   });
 
+  it("records a letter that went out while its account was being deleted", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    const fetchImpl = fakeRelay(async () => {
+      await deleteAccount(db, id);
+      return json({ status: "success" });
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, 1);
+    expect(await status(id)).toEqual({ delivery_status: "success", delivery_error: null });
+  });
+
+  it("doesn't run the job again after an answer we can't read, even if it couldn't be recorded", async () => {
+    const { consumer, job } = await queueLetter();
+    const broken = new Proxy(db, {
+      get: (d, k) => k === "prepare" ? (sql: string) => {
+        if (sql.trim().startsWith("UPDATE")) throw new Error("D1 down");
+        return d.prepare(sql);
+      } : (d as any)[k].bind(d),
+    });
+    const fetchImpl = fakeRelay(() => new Response('{"status":"success"'));
+    expect(await processQueuedDelivery({ ...consumer, db: broken, fetchImpl }, job, 1)).toBe("done");
+  });
+
   it("runs the job again when a failed letter couldn't be put on hold", async () => {
     const { consumer, job, id } = await queueLetter();
     const broken = new Proxy(db, {

@@ -1,7 +1,6 @@
 import { Link } from "react-router";
 import { stateByCode } from "@dio/core";
 import { buttonPrimary } from "./site";
-import { copySentence, copyShareText, discloses, sentences } from "~/lib/report-copy";
 import type { readReport } from "~/lib/reports.server";
 
 type Report = Awaited<ReturnType<typeof readReport>>;
@@ -48,11 +47,28 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
   const Heading = nested ? "h3" : "h2";
   const Subheading = nested ? "h4" : "h3";
   const s = r.stats;
-  const largest = s.topics[0];
-  const withAsks = s.areas;
-  // One line under the dek. The charts below repeat both shares.
-  const lead = (largest?.copyShare ?? 0) >= 50 ? copySentence(largest.copyShare!, largest.name)
-    : (s.copyShare ?? 0) >= 50 && copySentence(s.copyShare!);
+  const { written, campaign } = s;
+  const campaigns = campaign.campaigns;
+  const showTopics = campaign.topics.some(t =>
+    !campaigns.some(c => c.area === t.name && c.letters === t.letters));
+  function topics(group: typeof written | typeof campaign, label: string) {
+    if (!group.topics.length) return null;
+    return <>
+      <Subheading className="mt-7 text-xl font-semibold">Top topics</Subheading>
+      <p className="mt-2 text-sm text-muted">Policy areas include their specific issues. A letter can appear in both rows.</p>
+      <Bars rows={group.topics.map(t => ({
+        slug: t.slug, label: t.name, letters: t.letters,
+        detail: [
+          t.kind === "issue" ? "Specific issue" : "Policy area", `${t.share}% of ${label}`,
+          t.change !== null && `${t.change > 0 ? "+" : ""}${fmt(t.change)}% from last month`,
+        ].filter(Boolean).join(" · "),
+      }))} />
+    </>;
+  }
+  function count(group: typeof written | typeof campaign) {
+    return <p className="mt-3 text-body">{group.total ? <><strong>{fmt(group.total)} letters</strong>
+      {group.previous && `, compared with ${fmt(group.previous)} the month before`}.</> : "Fewer than 5 letters."}</p>;
+  }
   return (
     <article className="mx-auto max-w-3xl [overflow-wrap:anywhere]">
       <header className="border-t-2 border-ink pt-4">
@@ -62,18 +78,13 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         </p>
         <Title className="mt-7 font-display text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.07] font-bold text-balance">{r.headline}</Title>
         <p className="mt-5 text-xl leading-relaxed text-body sm:text-2xl">{r.dek}</p>
-        {lead && <p className="mt-3 font-medium">{lead}</p>}
       </header>
       {r.sections.map((section, i) => {
-        const topic = s.topics.find(t => t.slug === section.topic);
         const sources = section.cite && r.briefs.find(b => b.slug === section.topic)?.sources;
-        const share = topic?.copyShare ?? 0;
-        const stated = [section.heading, ...section.paragraphs].flatMap(sentences).some(line => discloses(line, share));
         return (
           <section key={i} className="mt-9 max-w-[65ch]">
             <Heading className={heading}>{section.heading}</Heading>
             {section.paragraphs.map((p, j) => <p key={j} className="mt-3 text-lg leading-relaxed text-body">{p}</p>)}
-            {topic && share >= 40 && !stated && <p className="mt-3 font-medium">{copySentence(share, topic.name)}</p>}
             {sources && <ul aria-label="Sources" className="mt-3 space-y-1 text-sm">
               {sources.map(source => <li key={source.url}><a href={source.url} rel="noreferrer">{source.title}</a></li>)}
             </ul>}
@@ -81,42 +92,63 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         );
       })}
       <section className={rule}>
-        <Heading className={heading}>What people wrote about</Heading>
-        <p className="mt-3 text-body">
-          {s.total ? <><strong>{fmt(s.total)} letters</strong> in {monthName(s.month)}{s.previous && `, compared with ${fmt(s.previous)} the month before`}.</> : "Fewer than 5 letters this month."}
-          {s.copyShare !== null && " " + copySentence(s.copyShare)}
-        </p>
-        {s.topics.length > 0 && <p className="mt-2 text-sm text-muted">Policy areas include their specific issues. A letter can appear in both rows.</p>}
-        <Bars rows={s.topics.map(t => ({
-          slug: t.slug, label: t.name, letters: t.letters,
-          detail: [
-            t.kind === "issue" ? "Specific issue" : "Policy area", `${t.share}% of all letters`,
-            t.copyShare === 0 ? copySentence(0) : t.copyShare !== null && `${copyShareText(t.copyShare)} shared text`,
-            t.change !== null && `${t.change > 0 ? "+" : ""}${fmt(t.change)}% from last month`,
-          ].filter(Boolean).join(" · "),
-        }))} />
+        <Heading className={heading}>How the letters break down</Heading>
+        {s.total && <p className="mt-3">{fmt(s.total)} letters in {monthName(s.month)}</p>}
+        {written.total && campaign.total && <div aria-hidden="true" className="mt-5 flex h-4 gap-0.5">
+          <div className="bg-link" style={{ flex: written.total }} />
+          <div className="bg-ink" style={{ flex: campaign.total }} />
+        </div>}
+        <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div><dt><span aria-hidden="true" className="mr-2 inline-block size-3 bg-link" />Letters people wrote themselves</dt>
+            <dd className="text-xl font-semibold">{written.total ? fmt(written.total) : "Fewer than 5"} letters</dd></div>
+          <div><dt><span aria-hidden="true" className="mr-2 inline-block size-3 bg-ink" />Campaign letters</dt>
+            <dd className="text-xl font-semibold">{campaign.total ? fmt(campaign.total) : "Fewer than 5"} letters</dd></div>
+        </dl>
       </section>
-      {withAsks.length > 0 && <section className={rule}>
-        <Heading className={heading}>What letters asked Congress to do</Heading>
-        <p className="mt-2 text-body">These are the most common requests we could identify. Some letters have no specific request or have yet to be classified.</p>
-        {withAsks.map(t => <div className="mt-7" key={t.slug}>
-          <Subheading className="font-display text-xl font-semibold">{t.name}</Subheading>
-          {t.copyShare !== null && <p className="mt-1 text-sm text-muted">{copySentence(t.copyShare)}</p>}
-          <Bars rows={t.asks} />
-        </div>)}
+      {written.total && <section className={rule}>
+        <Heading className={heading}>Letters people wrote themselves</Heading>
+        {count(written)}
+        {topics(written, "letters people wrote themselves")}
+        {written.areas.length > 0 && <>
+          <Subheading className="mt-8 text-xl font-semibold">Top requests</Subheading>
+          <p className="mt-2 text-body">Some letters have no specific request or have yet to be classified.</p>
+          {written.areas.map(t => <div className="mt-6" key={t.slug}>
+            <p className="font-semibold">{t.name}</p>
+            <Bars rows={t.asks} />
+          </div>)}
+        </>}
+        {written.states.length > 0 && <>
+          <Subheading className="mt-8 text-xl font-semibold">States with the most letters</Subheading>
+          <Bars rows={written.states.map(t => ({ label: stateByCode(t.state)?.name ?? t.state, letters: t.letters }))} />
+        </>}
       </section>}
-      {s.states.length > 0 && <section className={rule}>
-        <Heading className={heading}>States with the most letters</Heading>
-        <Bars rows={s.states.map(t => ({ label: stateByCode(t.state)?.name ?? t.state, letters: t.letters }))} />
+      {campaign.total && <section className={rule}>
+        <Heading className={heading}>Campaigns</Heading>
+        {count(campaign)}
+        {campaigns.length > 0 && <>
+          <Subheading className="mt-7 text-xl font-semibold">Largest campaigns</Subheading>
+          <ol className="mt-3 divide-y divide-ink/20">
+            {campaigns.map((c,i) => <li key={i} className="flex items-baseline justify-between gap-4 py-3">
+              <div>
+                {c.href ? <Link to={c.href} className="font-medium underline underline-offset-2">{c.name}</Link> : <strong>{c.name}</strong>}
+                <p className="mt-1 text-sm text-muted">{c.kind}{c.name !== c.area && " · " + c.area}</p>
+              </div>
+              <span className="shrink-0 font-semibold tabular-nums">{fmt(c.letters)} <span className="sr-only sm:not-sr-only">letters</span></span>
+            </li>)}
+          </ol>
+        </>}
+        {showTopics && topics(campaign, "campaign letters")}
       </section>}
       <section className={rule + " space-y-3 text-body"}>
         <Heading className={heading + " text-ink"}>How we count</Heading>
         <p>People chose to write through Democracy.io. This is not a poll. A letter to several offices counts once. We count a letter in the UTC month of its first delivered or queued submission. States with more people usually send more letters.</p>
         <p>We hide counts under 5 and round the rest to the nearest 5. We show state counts within a topic only if its rounded total is at least 25 letters. We use rounded counts for topic shares and month-to-month changes. We show a percentage change only when the previous month’s rounded count was at least 50.</p>
-        <p>Organized campaigns can move the numbers. We compare wording on our own servers. A letter uses shared text if at least half its eight-word phrases appear in five or more letters. For letters under 20 words we look for exact matches after removing greetings, punctuation and spacing differences.</p>
-        <p>We measure shared text in groups of at least 25 letters when we have text for at least 80% of them. We divide the number that used shared text by the number with text, using unrounded counts. We round the result to the nearest 10 percentage points. We say “few or no letters used shared text” when fewer than 5 did or the share rounds to zero.</p>
+        <p>A letter sent from a Democracy.io campaign page counts as a campaign letter even if the sender rewrites it. We also count copies people paste in. We list campaigns with at least 25 letters.</p>
+        <p>We compare letters on our own servers across all topics for the month and the previous 14 days. A pasted letter counts when at least half its eight-word phrases match a text that 5 or more letters share. For 8 to 19 words we require an exact match, ignoring greetings, punctuation, spacing and capitalization.</p>
+        <p>Outside campaign pages, we count letters shorter than 8 words and text shared by fewer than 5 letters as written by the sender. That includes letters written with the site’s AI help unless they match a campaign.</p>
+        {s.hasUnknown && <p>We left out letters with no text and no campaign page because we can’t tell which group they belong to.</p>}
         <p>AI sorted letters by topic and request and helped draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
-        {csv && <p><a href={csv} download>Download letters by topic and state (CSV)</a></p>}
+        {csv && <p><a href={csv} download>Download letters by topic, group and state (CSV)</a></p>}
       </section>
       <Link to="/#start" className={buttonPrimary + " mt-9"}>Write to your legislators</Link>
     </article>

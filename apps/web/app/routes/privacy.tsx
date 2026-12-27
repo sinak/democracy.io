@@ -65,7 +65,7 @@ export default function Privacy() {
           These never include names, message text or anything else that identifies you. They include messages sent through the
           earlier version of Democracy.io, counted the same way.
           We also publish a monthly report on what people are asking Congress for, made from the same kind of totals.
-          To show how many letters use shared text, we compare letters with each other on our own servers.
+          We compare letters with each other on our own servers to tell organized campaigns from letters people write themselves.
         </li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>

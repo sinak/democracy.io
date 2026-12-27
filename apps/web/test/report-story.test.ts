@@ -4,19 +4,29 @@ import type { ReportStats, TopicCount } from "../app/lib/report-stats.server";
 
 const health: TopicCount = {
   name: "Health", slug: "health", kind: "policy_area", letters: 50, previous: 100,
-  change: -50, share: 25, copyShare: 0, states: [], asks: [],
+  change: -50, share: 25, states: [], asks: [],
 };
-const stats: ReportStats = {
-  month: "2027-01", total: 200, previous: 180, copyShare: null, states: [],
+const stats = {
+  total: 200, previous: 180, states: [],
   topics: [health, { ...health, name: "Education", slug: "education", letters: 100, previous: 50, change: 100, share: 50 }],
 };
 
+function report(written = stats): ReportStats {
+  return {
+    month: "2027-01", hasUnknown: false, total: 360,
+    written: { ...written, change: written.previous >= 50 ? Math.round(100 * (written.total / written.previous - 1)) : null },
+    campaign: { total: 160, previous: 80, change: 100, campaigns: [
+      { name: "Protect local clinics", area: "Health", letters: 65, kind: "Copied letter" },
+    ], topics: [{ ...health, letters: 120, share: 75, previous: 80, change: 50 }] },
+  };
+}
+
 function check(sentence: string, brief = "", topic = "health", data = stats) {
   const story: Story = {
-    headline: "", dek: "", sections: [{ heading: "Requests", topic, paragraphs: [sentence], cite: !!brief }],
+    headline: "", dek: "", sections: [{ group: "written", heading: "Requests", topic, paragraphs: [sentence], cite: !!brief }],
     briefs: brief ? [{ slug: topic, summary: brief, sources: [] }] : [],
   };
-  return storyProblems(data, story);
+  return storyProblems(report(data), story);
 }
 
 it("points to the word and its own sentence for each correction", () => {
@@ -43,10 +53,10 @@ it("checks the upper bound and permits overall changes only outside topic sectio
   const text = "Letters doubled.";
   for (const [change, valid] of [[115, true], [116, false]] as const)
     expect(check(text, "", "health", { ...stats, topics: [{ ...health, change }] }).length === 0).toBe(valid);
-  expect(check(text, "", "")).toEqual([]);
+  expect(check(text, "", "")).not.toEqual([]);
   const overall = { ...stats, previous: 100, topics: [health] };
   expect(check(text, "", "health", overall)).not.toEqual([]);
-  expect(storyProblems(overall, { headline: text, dek: text, sections: [], briefs: [] })).toEqual([]);
+  expect(storyProblems(report(overall), { headline: "Sender-written letters doubled.", dek: "Sender-written letters doubled.", sections: [], briefs: [] })).toEqual([]);
 });
 
 it.each([
@@ -70,11 +80,11 @@ it("scopes counts and signed changes to the relevant topics", () => {
     expect(check(text, "The vote was 321 to 99.", "health", data), text).not.toEqual([]);
   expect(check("Letters were down 100%.", "", "education")).not.toEqual([]);
   expect(check("Letters were down 50%.")).toEqual([]);
-  expect(check("Education had 90 letters. Health had 50 of the 200 letters in 2027.", "", "health", data)).toEqual([]);
+  expect(check("Education had 90 letters. Health had 50 of the 200 letters in 2027.", "", "health", data)).not.toEqual([]);
+  expect(check("Health had 50 letters in 2027.", "", "health", data)).toEqual([]);
 });
 
 it.each(["The public flooded Congress", "Letters urged a vote and swayed Congress.", "One letter asked",
-  "None of the Health letters used shared text", "no letters used shared text", "None used shared text.", "No letters used shared text.",
   "Congress scheduled a vote.", "The House blocked the bill.", "The Senate confirmed the nominee.",
   "A committee blocked the measure.", "The president vetoed the bill.", "The president signed the bill.",
   "Congress repealed the law."])("rejects %s", text => {
@@ -82,7 +92,7 @@ it.each(["The public flooded Congress", "Letters urged a vote and swayed Congres
 });
 
 it.each(["Americans with Disabilities Act", "first quarter", "fiscal quarter", "Letters asked the Senate to block the bill.",
-  "Nonetheless, some used shared text.", "Letters asked the Senate to block ...",
+ "Letters asked the Senate to block ...",
   ..."lands land health school schools broadcasting media housing transit safety debt library libraries service services comment interest option sector education university universities works record records domain funding law".split(" ").map(word => "The public " + word),
 ])("allows %s", text => expect(check(text)).toEqual([]));
 
@@ -106,34 +116,6 @@ it("requires the named topic's own legal references", () => {
   expect(check("Education letters mentioned Section 230.", "", "health", scoped)).toEqual([]);
 });
 
-const campaign = { ...stats, topics: [{ ...health, copyShare: 80,
-  asks: [{ label: "Protect clinic funding", letters: 20 }, { label: "Support H.R. 1234", letters: 10 },
-    { label: "Pass S. Res. 12", letters: 5 }] }] };
-
-it.each([
-  "About 80% of letters used shared text, not individual wording.",
-  "About 80% of letters to the U.S. Senate used shared text.",
-  "About 80% of letters on H.R. 1234 used shared text.",
-  "About 80% of letters on S. Res. 12 used shared text.",
-  "About 80% of letters to Sen. Example used shared text.",
-  "About 80% of letters about Dr. Example used shared text.",
-])("keeps a disclosure together in %s", text => expect(check(text, "", "health", campaign)).toEqual([]));
-
-it.each(["About 80% of letters did not use shared text.", "About 80% of letters never used shared text.",
-  "About 80% of letters used individual wording, not shared text.", "About 80% of letters didn't use shared text.",
-  "About 80% concerned funding. Some used shared text."])("rejects a missing or negated disclosure in %s", text => {
-  expect(check(text, "", "health", campaign).join(" ")).toContain("State that");
-});
-
-it.each(["Protect clinic funding", "H.R. 1234", "HR 1234", "S. Res. 12"])("requires disclosure for %s in the lead and overall sections", text => {
-  for (const field of ["headline", "dek"]) {
-    const errors = storyProblems(campaign, { headline: "", dek: "", [field]: text, sections: [], briefs: [] });
-    expect(errors.join(" ")).toMatch(/Health.*shared text/);
-  }
-  expect(check(text, "", "", campaign).join(" ")).toContain("State that");
-  expect(check(text + ". About 80% of letters used shared text.", "", "", campaign)).toEqual([]);
-});
-
 it("allows the previous month as a date only", () => {
   expect(check("December 2026")).toEqual([]);
   expect(check("Letters rose from December 2026 to January 2027.")).toEqual([]);
@@ -145,12 +127,12 @@ it("distinguishes requested action from legislative events and checks the lead a
   expect(check("Letters asked that the rule be rejected")).toEqual([]);
   expect(check("Letters asked that the rule be rejected. The bill passed.")).not.toEqual([]);
   const story: Story = { headline: "The Senate passed the bill", dek: "The Senate passed the bill 65 to 34.",
-    sections: [{ heading: "Health", topic: "health", paragraphs: ["Letters concerned the bill."], cite: true }],
+    sections: [{ group: "written", heading: "Health", topic: "health", paragraphs: ["Letters concerned the bill."], cite: true }],
     briefs: [{ slug: "health", summary: "The Senate passed the bill 65 to 34.", sources: [] }] };
-  expect(storyProblems(stats, story)).toEqual([]);
-  expect(storyProblems(stats, { ...story, headline: "The president vetoed the bill" }).join(" ")).toContain("vetoed");
+  expect(storyProblems(report(), story)).toEqual([]);
+  expect(storyProblems(report(), { ...story, headline: "The president vetoed the bill" }).join(" ")).toContain("vetoed");
   story.sections[0].cite = false;
-  expect(storyProblems(stats, story).join(" ")).toContain("passed");
+  expect(storyProblems(report(), story).join(" ")).toContain("passed");
 });
 
 it.each(["Protect net zero targets", "Cut insulin costs in half", "End double taxation"])("allows quantities only inside the published name %s", label => {
@@ -164,28 +146,6 @@ it.each(["Protect net zero targets", "Cut insulin costs in half", "End double ta
   expect(check(label)).not.toEqual([]);
 });
 
-it("does not infer an upper bound from a hidden numerator", () => {
-  expect(check("Few or no letters used shared text.")).toEqual([]);
-  expect(check("Under 5% used shared text.")).not.toEqual([]);
-});
-
-it("keeps negation scoped to the claim about wording", () => {
-  for (const text of ["About 80% of letters used shared text, and none addressed schools.",
-    "About 80% of letters used shared text, not individual wording."])
-    expect(check(text, "", "health", campaign), text).toEqual([]);
-  for (const text of ["Shared text was not used in about 80% of letters.", "About 80% of letters did not rely on shared wording.",
-    "About 80% of letters weren’t copies.", "About 80% of letters used no shared text."])
-    expect(check(text, "", "health", campaign).join(" "), text).toContain("State that");
-});
-
-it("recognizes a named bill even without the action verb, and keeps longer bill numbers distinct", () => {
-  const data = { ...stats, topics: [{ ...health, copyShare: 80, asks: [
-    { label: "Support the SAVE Act", letters: 15 }, { label: "Oppose H.R. 1234", letters: 10 },
-  ] }] };
-  expect(check("The SAVE Act drew letters.", "", "", data).join(" ")).toContain("State that");
-  expect(check("Oppose H.R. 12345", "", "", data).join(" ")).not.toContain("State that");
-});
-
 it("recognizes the whole request when its subject is also a topic name", () => {
   const data = { ...stats, topics: [{ ...health, name: "Insulin", asks: [{ label: "Cut insulin costs in half", letters: 15 }] }] };
   expect(check("Letters asked Congress to cut insulin costs in half.", "", "health", data)).toEqual([]);
@@ -195,10 +155,10 @@ it("matches the lead to the chamber and bill in the linked news", () => {
   const data = { ...stats, topics: [{ ...health, asks: [{ label: "Support H.R. 1234", letters: 10 }] }] };
   const story: Story = {
     headline: "The U.S. Senate passed H.R. 1234", dek: "",
-    sections: [{ heading: "Health", topic: "health", paragraphs: ["Letters concerned the bill."], cite: true }],
+    sections: [{ group: "written", heading: "Health", topic: "health", paragraphs: ["Letters concerned the bill."], cite: true }],
     briefs: [],
   };
-  const checkLead = (summary: string) => storyProblems(data, { ...story, briefs: [{ slug: "health", summary, sources: [] }] });
+  const checkLead = (summary: string) => storyProblems(report(data), { ...story, briefs: [{ slug: "health", summary, sources: [] }] });
   expect(checkLead("The House passed H.R. 1234.").join(" ")).toContain("passed");
   expect(checkLead("The Senate passed H.R. 9999.").join(" ")).toContain("passed");
   expect(checkLead("The Senate passed HR 1234.")).toEqual([]);
@@ -234,7 +194,7 @@ it.each(["up 125%", "Letters were up 125%.", "Letters more than doubled.", "Lett
     expect(check(`Letters rose from 20 to ${total}.`, "", topic, small)).toEqual([]);
   }
   for (const field of ["headline", "dek"])
-    expect(storyProblems(small, { headline: "", dek: "", [field]: text, sections: [], briefs: [] })).not.toEqual([]);
+    expect(storyProblems(report(small), { headline: "", dek: "", [field]: text, sections: [], briefs: [] })).not.toEqual([]);
 });
 
 it("allows overall comparisons starting at 50 and keeps a small topic from borrowing them", () => {
@@ -243,7 +203,7 @@ it("allows overall comparisons starting at 50 and keeps a small topic from borro
   expect(check("Letters are doubling.", "", "", data)).toEqual([]);
   expect(check("Letters were up 100%.", "", "", data)).toEqual([]);
   for (const headline of ["Health letters doubled.", "Health letters were up 100%."])
-    expect(storyProblems(data, { headline, dek: "", sections: [], briefs: [] })).not.toEqual([]);
+    expect(storyProblems(report(data), { headline, dek: "", sections: [], briefs: [] })).not.toEqual([]);
 });
 
 it("uses the overall base for a 125% increase", () => {
@@ -262,9 +222,9 @@ it("allows cited same-month timing without inferring sequence or motive", () => 
   const timing = "Letters asked Congress to pass the bill in the same month that the Senate opened debate.";
   expect(check(timing, brief)).toEqual([]);
   expect(check(timing)).not.toEqual([]);
-  const lead = (summary: string) => storyProblems(stats, {
+  const lead = (summary: string) => storyProblems(report(), {
     headline: "Health requests", dek: timing,
-    sections: [{ topic: "health", heading: "Health", paragraphs: [timing], cite: true }],
+    sections: [{ group: "written", topic: "health", heading: "Health", paragraphs: [timing], cite: true }],
     briefs: [{ slug: "health", summary, sources: [] }],
   });
   expect(lead(brief)).toEqual([]);
@@ -284,9 +244,9 @@ it.each(["Half the letters concerned schools.", "Letters came in twice as often.
 );
 
 it("matches a lead's event to the institution that acted, not one the letters addressed", () => {
-  const lead = (dek: string, summary = "The House passed the defense bill 231 to 196.") => storyProblems(stats, {
+  const lead = (dek: string, summary = "The House passed the defense bill 231 to 196.") => storyProblems(report(), {
     headline: "Health requests", dek, briefs: [{ slug: "health", summary, sources: [] }],
-    sections: [{ topic: "health", heading: "Health", paragraphs: ["Letters covered funding."], cite: true }],
+    sections: [{ group: "written", topic: "health", heading: "Health", paragraphs: ["Letters covered funding."], cite: true }],
   });
   for (const dek of ["Letters asked Congress to vote against the defense bill the House passed in January.",
     "Letters asked Congress to reject the bill, in the same month the House passed it."]) {
@@ -296,41 +256,170 @@ it("matches a lead's event to the institution that acted, not one the letters ad
   expect(lead("Letters asked the House to act on the defense bill the Senate passed.")).not.toEqual([]);
 });
 
-it("matches words for a shared text share to the topic they describe", () => {
-  const share = (copyShare: number | null) => ({ ...stats, topics: [{ ...health, copyShare }, { ...stats.topics[1], copyShare: 0 }] });
-  for (const none of ["Few or no letters used shared text.", "Few or no letters on Health used shared text."]) {
-    expect(check(none, "", "health", share(0)), none).toEqual([]);
-    for (const n of [10, 40, null]) expect(check(none, "", "health", share(n)), none + n).not.toEqual([]);
-  }
-  expect(check("Few or no letters on Education used shared text.", "", "health", share(10))).toEqual([]);
-  expect(check("Nearly all letters used shared text.", "", "health", share(100))).toEqual([]);
-  expect(check("About 90% used shared text. Nearly all letters used shared text.", "", "health", share(90))).not.toEqual([]);
-  expect(check("Few or no letters used shared text.", "", "", { ...stats, copyShare: 20 })).not.toEqual([]);
-  expect(check("Few or no letters used shared text.", "", "", { ...stats, copyShare: 0 })).toEqual([]);
-});
-
-it("asks for a shared text share once, in the topic's own section", () => {
-  const data = { ...stats, topics: [{ ...health, copyShare: 20 }, { ...stats.topics[1], copyShare: 90 }] };
-  const story = (education: string, ...more: Story["sections"]): Story => ({ headline: "", dek: "", briefs: [], sections: [
-    { heading: "Health", topic: "health", paragraphs: ["Education had more letters."], cite: false },
-    { heading: "Education", topic: "education", paragraphs: [education], cite: false }, ...more,
-  ] });
-  expect(storyProblems(data, story("About 90% of letters used shared text."))).toEqual([]);
-  expect(storyProblems(data, story("Letters covered schools.")).join(" ")).toContain("Education section");
-  const alone = story("");
-  alone.sections.pop();
-  expect(storyProblems(data, alone).join(" ")).toContain("about 90%");
-});
-
-it("does not call letters without shared text original", () => {
+it("rejects claims of originality", () => {
   for (const text of ["Most letters used their own wording.", "People wrote in their own words.", "Health letters were written individually."])
     expect(check(text), text).not.toEqual([]);
   expect(check("Congress should run its own review.")).toEqual([]);
 });
 
 it("asks for repeated sections on a topic to be merged", () => {
-  const section = (topic: string) => ({ heading: "Requests", topic, paragraphs: ["Letters covered funding."], cite: false });
-  const story = (...topics: string[]) => storyProblems(stats, { headline: "", dek: "", briefs: [], sections: topics.map(section) });
+  const section = (topic: string) => ({ group: "written" as const, heading: "Requests", topic, paragraphs: ["Letters covered funding."], cite: false });
+  const story = (...topics: string[]) => storyProblems(report(), { headline: "", dek: "", briefs: [], sections: topics.map(section) });
   expect(story("health", "education", "")).toEqual([]);
   expect(story("health", "education", "health").join(" ")).toContain("Merge the sections on Health");
+});
+
+function sectionProblems(text: string, group: Story["sections"][number]["group"], topic = "health") {
+  return storyProblems(report(), { headline: "", dek: "", briefs: [], sections: [
+    { group, topic, heading: "Requests", paragraphs: [text], cite: false },
+  ] });
+}
+
+it.each([
+  ["written", "People sent 50 letters.", "People sent 120 letters."],
+  ["campaign", "People sent 120 letters.", "People sent 50 letters."],
+  ["written", "Campaign letters rose 50%.", "Letters rose 50%."],
+  ["campaign", "Sender-written letters fell 50%.", "Letters fell 50%."],
+  ["written", "The campaign drew 65 letters.", "People sent 65 letters."],
+  ["campaign", "The largest campaign drew 65 letters.", "People wrote 65 sender-written letters."],
+  ["written", "People sent 50 letters and 120 campaign letters.", "People sent 120 letters and 50 campaign letters."],
+  ["written", "Health drew 50 letters.", "Education drew 50 letters."],
+  ["written", "People wrote 50 letters themselves.", "People wrote 120 letters themselves."],
+  ["written", "Letters people wrote themselves focused on clinics.", "People used their own words."],
+  ["written", "People wrote themselves about clinic funding.", "People wrote original letters."],
+  ["campaign", "People sent 120 campaign letters.", "People wrote 120 campaign letters themselves."],
+  ["campaign", "Campaign letters focused on clinics.", "These were letters people wrote themselves."],
+  ["campaign", "Letters people wrote themselves on Health numbered 50.", "Letters people wrote themselves on Health numbered 120."],
+  ["campaign", "Letters people wrote themselves on Health differed from campaign letters.", "Letters people wrote themselves were campaign letters."],
+  ["campaign", "People asked Congress to protect local clinics.", "Protect local clinics was the top request."],
+  ["campaign", "Campaign letters asked Congress to act.", "Many people raised the issue independently."],
+  ["campaign", "People sent campaign letters about clinics.", "Many people raised the issue on their own."],
+  ["campaign", "The campaign asked Congress to act.", "The campaign was organized by the Example Guild."],
+  ["", "Health drew 120 campaign letters.", "Health drew 120 letters."],
+  ["", "Campaign letters about Health rose 50%.", "Health letters rose 50%."],
+] as const)("scopes a %s section to supported claims in %s", (group, good, bad) => {
+  expect(sectionProblems(good, group), good).toEqual([]);
+  expect(sectionProblems(bad, group).join(" "), bad).toContain(bad);
+});
+
+it.each([
+  ["A total of 360 letters included requests.", "People sent 360 campaign letters."],
+  ["People sent 360 letters in total.", "People sent 360 letters."],
+  ["People sent 160 campaign letters.", "People sent 160 letters."],
+  ["People sent 200 letters they wrote themselves.", "People sent 200 campaign letters."],
+  ["Campaign letters doubled.", "Letters doubled."],
+  ["Campaign letters rose 100%.", "Letters rose 100%."],
+  ["The campaign drew 65 letters.", "People sent 65 sender-written letters."],
+  ["People sent campaign letters about clinics.", "Many people independently raised the issue in campaign letters."],
+  ["Letters people wrote themselves concerned clinics.", "Campaign letters were letters people wrote themselves."],
+  ["People sent 200 sender-written letters and 160 campaign letters.", "People sent 160 sender-written letters and 200 campaign letters."],
+])("requires attribution sentence by sentence in leads and overviews for %s", (good, bad) => {
+  for (const field of ["headline", "dek", "overview"]) {
+    const evaluate = (text: string) => field === "overview" ? sectionProblems(text, "", "")
+      : storyProblems(report(), { headline: "", dek: "", sections: [], briefs: [], [field]: text });
+    expect(evaluate(good), good).toEqual([]);
+    expect(evaluate(bad), bad).not.toEqual([]);
+  }
+});
+
+it("allows a topic once per group, and checks the lead threshold in that group", () => {
+  const section = { heading: "Health", topic: "health", paragraphs: ["Letters concerned clinics."], cite: false };
+  const story: Story = { headline: "Campaign letters focused on Health.", dek: "", briefs: [],
+    sections: [{ ...section, group: "written" }, { ...section, group: "campaign" }] };
+  expect(storyProblems(report(), story)).toEqual([]);
+  const headline = "Sender-written letters focused on Health.";
+  expect(storyProblems(report(), { ...story, headline }).join(" ")).toContain("100 letters");
+  expect(storyProblems(report({ ...stats, topics: [health] }), { ...story, headline })).toEqual([]);
+  expect(storyProblems(report(), { ...story, sections: [...story.sections, story.sections[1]] }).join(" ")).toContain("Merge");
+  expect(sectionProblems("Campaigns focused on clinics. People sent 120 letters.", "written")).not.toEqual([]);
+});
+
+it("keeps topic names available when checking doubling outside a topic section", () => {
+  expect(sectionProblems("Campaign letters doubled.", "", "")).toEqual([]);
+  expect(sectionProblems("Health campaign letters doubled.", "", "")).not.toEqual([]);
+  expect(sectionProblems("Health campaign letters rose 50%.", "", "")).toEqual([]);
+});
+
+it("distinguishes a request for oversight from a claim of independent participation", () => {
+  expect(sectionProblems("Campaign letters asked Congress for an independent review.", "campaign")).toEqual([]);
+  expect(sectionProblems("Campaign letters came from many independent writers.", "campaign")).not.toEqual([]);
+});
+
+it("doesn't take campaign finance for the campaign group", () => {
+  const data = { ...stats, topics: [{ ...health, asks: [{ label: "Limit campaign spending", letters: 35 }] }] };
+  expect(check("In 35 letters, people asked Congress to limit campaign spending.", "", "health", data)).toEqual([]);
+  expect(check("In 35 campaign letters, people asked Congress to limit spending.", "", "health", data)).not.toEqual([]);
+});
+
+// Sentences the model filed in trial runs, with invented counts.
+it.each([
+  ["In the campaign group, 1,150 letters asked for a vote against the defense bill, while letters people wrote themselves most often asked to protect Medicaid funding, at 165.", ["1,150", "165"], ["165", "1,150"]],
+  ["In the campaign group, 1,270 letters fell under Armed Forces and National Security, while in letters people wrote themselves Health led with 415.", ["1,270", "415"], ["145", "105"]],
+  ["In letters people wrote themselves, 60 of the 145 in Armed Forces and National Security sought a war powers resolution on Iran.", ["60", "145"], ["35", "1,270"]],
+  ["In letters people wrote themselves, 85 asked senators to vote against the SAVE Act and 70 asked them to support it.", ["85", "70"], ["70", "95"]],
+] as const)("lets a lead cite a request in its own group: %s", (text, counts, wrong) => {
+  const defense = { ...health, name: "Armed Forces and National Security", slug: "defense", previous: null, change: null };
+  const votes = { ...health, name: "Government Operations and Politics", slug: "government", previous: null, change: null };
+  const data = report({ total: 1705, previous: 0, states: [], topics: [
+    { ...health, letters: 415, asks: [{ label: "Protect Medicaid funding", letters: 165 }] },
+    { ...defense, letters: 145, asks: [{ label: "Pass a war powers resolution on Iran", letters: 60 }] },
+    { ...votes, letters: 240, asks: [{ label: "Vote against the SAVE Act", letters: 85 }, { label: "Support the SAVE Act", letters: 70 }] },
+  ] });
+  data.campaign.topics = [
+    { ...defense, letters: 1270, asks: [{ label: "Vote against the defense bill", letters: 1150 }, { label: "Pass a war powers resolution on Iran", letters: 35 }] },
+    { ...votes, letters: 155, asks: [{ label: "Vote against the SAVE Act", letters: 95 }] }, { ...health, letters: 105 },
+  ];
+  const problems = (dek: string) => storyProblems(data, { headline: "", dek, sections: [], briefs: [] }).filter(p => p.startsWith("Unsupported"));
+  expect(problems(text)).toEqual([]);
+  counts.forEach((count, i) => expect(problems(text.replace(count, wrong[i])), `${count} as ${wrong[i]}`).not.toEqual([]));
+});
+
+it("lets the most common request in a group lead even when its topic is small", () => {
+  const topics = [{ ...health, letters: 60, asks: [{ label: "Protect Medicaid funding", letters: 15 }] },
+    { ...health, slug: "welfare", name: "Social Welfare", letters: 45, asks: [{ label: "Protect Social Security benefits", letters: 25 }, { label: "Expand housing aid", letters: 10 }] }];
+  const lead = (headline: string) => storyProblems(report({ ...stats, topics }), { headline, dek: "", sections: [], briefs: [] });
+  expect(lead("Letters people wrote themselves asked to protect Social Security benefits")).toEqual([]);
+  expect(lead("Letters people wrote themselves asked to expand housing aid").join(" ")).toContain("Social Welfare");
+  expect(lead("Letters people wrote themselves focused on Social Welfare").join(" ")).toContain("Social Welfare");
+});
+
+it("rejects an order of events that monthly counts cannot show", () => {
+  const brief = "The House passed the defense bill.";
+  expect(check("Letters asked for a no vote after the House passed the bill.", brief)).not.toEqual([]);
+  expect(check("Letters asked for a no vote in the same month that the House passed the bill.", brief)).toEqual([]);
+});
+
+it("reads a count in the dek with the bill named in the headline", () => {
+  const data = report({ ...stats, topics: [{ ...health, name: "Elections", letters: 240, asks: [
+    { label: "Vote against the SAVE Act", letters: 85 }, { label: "Support the SAVE Act", letters: 70 }] }] });
+  const lead = (dek: string) => storyProblems(data, { headline: "Letters asked for opposite votes on the SAVE Act", dek, sections: [], briefs: [] });
+  expect(lead("Letters people wrote themselves split on the bill, with 85 asking for a no vote and 70 asking for support.")).toEqual([]);
+  expect(lead("Letters people wrote themselves asked for votes against the SAVE Act (85 letters) and for it (70 letters).")).toEqual([]);
+  expect(lead("Letters people wrote themselves split on the bill, with 80 asking for a no vote.")).not.toEqual([]);
+});
+
+it("pairs opposed and backed with the right request", () => {
+  const data = report({ ...stats, topics: [{ ...health, name: "Elections", letters: 240, asks: [
+    { label: "Vote against the SAVE Act", letters: 85 }, { label: "Support the SAVE Act", letters: 70 }] }] });
+  const lead = (dek: string) => storyProblems(data, { headline: "", dek, sections: [], briefs: [] });
+  expect(lead("Among letters people wrote themselves, 85 opposed the SAVE Act and 70 backed it.")).toEqual([]);
+  expect(lead("Among letters people wrote themselves, 70 opposed the SAVE Act.")).not.toEqual([]);
+  expect(lead("Among letters people wrote themselves, 85 backed the SAVE Act.")).not.toEqual([]);
+});
+
+it("scopes figures on each side of ahead of", () => {
+  const data = report({ ...stats, topics: [{ ...health, letters: 60, asks: [{ label: "Protect Medicaid funding", letters: 15 }] },
+    { ...health, slug: "welfare", name: "Social Welfare", letters: 45, asks: [{ label: "Protect Social Security benefits", letters: 25 }] }] });
+  const lead = (a: number, b: number) => storyProblems(data, { headline: "", sections: [], briefs: [],
+    dek: `In letters people wrote themselves, ${a} sought to protect Social Security benefits, ahead of the ${b} that asked to protect Medicaid funding under Health.` });
+  expect(lead(25, 15)).toEqual([]);
+  expect(lead(15, 25)).not.toEqual([]);
+});
+
+it("rejects claims that a group made only one request", () => {
+  for (const text of ["Campaign letters asked for one thing, a vote against the bill.", "Campaign letters on the bill all opposed it.",
+    "Campaign letters asked only for a vote against the bill.", "Campaign letters made a single request."])
+    expect(sectionProblems(text, "campaign"), text).not.toEqual([]);
+  expect(sectionProblems("Campaign letters most often asked for a vote against the bill.", "campaign")).toEqual([]);
+  expect(sectionProblems("The same request came first in letters people wrote themselves on Health.", "campaign")).toEqual([]);
 });

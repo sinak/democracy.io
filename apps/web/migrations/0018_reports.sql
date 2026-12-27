@@ -35,7 +35,7 @@ CREATE TABLE monthly_reports (
   headline TEXT NOT NULL,
   dek TEXT NOT NULL,
   story TEXT NOT NULL CHECK (json_valid(story)),
-  -- Published values only. Store the rounded shared-text share without its underlying counts.
+  -- Published values only. A private campaign reference lets readers recheck moderation.
   stats TEXT NOT NULL CHECK (json_valid(stats)),
   model TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -45,13 +45,13 @@ CREATE TABLE monthly_reports (
 -- Pick one successful or queued office across all periods, before filtering
 -- by month or week. The correlated lookup uses the batch_id index.
 CREATE VIEW report_offices AS
-SELECT id, batch_id, submitted_at, state_abbreviation, message_body, issue_id
+SELECT id, batch_id, submitted_at, state_abbreviation, message_body, issue_id, campaign_id
 FROM message_submissions
 WHERE lower(delivery_status) NOT IN ('error', 'captcha_needed')
   AND subject NOT LIKE 'TEST - please ignore%';
 
 CREATE VIEW report_submissions AS
-SELECT m.batch_id, m.submitted_at, m.state_abbreviation AS state, m.message_body AS body,
+SELECT m.batch_id, m.submitted_at, m.state_abbreviation AS state, m.message_body AS body, m.campaign_id,
        coalesce(i.policy_area_id, i.id) AS area,
        CASE WHEN i.kind = 'issue' AND i.status = 'active' THEN i.id
             WHEN i.status = 'merged' THEN i.merged_into END AS issue,

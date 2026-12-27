@@ -1,6 +1,6 @@
 import { productionSite, sendOnce, type AlertEnv } from "./alerts.server";
-import { inRange, topicBreakdowns } from "./report-stats.server";
-import { copySentence, copyShareText } from "./report-copy";
+import { inRange, jumpDetails, periodLetters } from "./report-stats.server";
+import { displayCampaigns } from "./reports.server";
 import { publish } from "./trend";
 
 const week = 7 * 86400_000;
@@ -35,22 +35,24 @@ export async function jumpAlerts(env: AlertEnv, now = new Date()) {
   }
   if (!spikes.size) return;
   // Read bodies for the copy test only when an alert is due.
-  const { stats: { topics }, coverage } = await topicBreakdowns(env.DB, since(1), since(0));
-  for (const topic of topics) {
+  const period = await periodLetters(env.DB, since(1), since(0));
+  for (const topic of period.topics.values()) {
     const usual = spikes.get(topic.slug);
     if (usual === undefined) continue;
-    const { read, total } = coverage.get(topic.slug)!;
+    const { read, total, written, campaign, largest, asks, states } = jumpDetails(period, topic);
+    const top = largest && (await displayCampaigns(env.DB, [largest]))[0];
     const text = [
-      `${topic.letters} letters over the last 7 days. Usual weekly count over the previous 12 weeks: ${publish(usual) ?? "under 5"}.`,
+      `${publish(total)} letters over the last 7 days. Usual weekly count over the previous 12 weeks: ${publish(usual) ?? "under 5"}.`,
       ...(since(13) < "2026-12-11T17:28:00.000Z" ? [
         "Before December 11, 2026, we sorted letters by keyword. Better topic sorting alone could explain this jump.",
       ] : []),
-      topic.copyShare === 0 ? copySentence(0) : `Shared text: ${topic.copyShare === null ? "can't tell" : copyShareText(topic.copyShare)}.`,
+      `Written by senders: ${written ?? "under 5"}. Campaign letters: ${campaign ?? "under 5"}.`,
+      ...(top ? [`Largest campaign: ${top.name} · ${top.letters} letters (${top.kind}).`] : []),
       ...(read < total ? [`Requests read for ${read} of ${total} letters so far.`] : []),
-      ...topic.asks.slice(0,5).map(a => `${a.label} · ${a.letters}`),
-      ...topic.states.slice(0,5).map(s => `${s.state} · ${s.letters}`),
+      ...asks.slice(0,5).map(a => `${a.label} · ${a.letters}`),
+      ...states.slice(0,5).map(s => `${s.state} · ${s.letters}`),
       `${env.SITE_URL!.replace(/\/$/, "")}/topics/${topic.slug}`,
     ];
-    await sendOnce(env, "jump-" + topic.slug, `More letters about ${topic.name} · ${topic.letters}`, text.join("\n"), 168, now.getTime());
+    await sendOnce(env, "jump-" + topic.slug, `More letters about ${topic.name} · ${publish(total)}`, text.join("\n"), 168, now.getTime());
   }
 }

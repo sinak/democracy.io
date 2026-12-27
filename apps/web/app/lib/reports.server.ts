@@ -1,10 +1,11 @@
+import { campaignHasImage } from "./og/meta";
 import { redirect } from "react-router";
 import { productionSite, sendOnce, type AlertEnv } from "./alerts.server";
 import { asksPending, checkAskLabel } from "./asks.server";
 import { requireUser } from "./auth.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { isAdmin } from "./issues.server";
-import { countReport, monthStart, pageStats, reviewedStats, type ReportStats } from "./report-stats.server";
+import { countReport, groups, monthStart, publicCampaign, reviewedStats, type CampaignCount, type GroupStats, type ReportStats } from "./report-stats.server";
 import { cleanText, writeStory, type Story, type StoryConfig } from "./report-story.server";
 import { publish } from "./trend";
 
@@ -54,6 +55,38 @@ export function previewToken(secret: string, month: string, preview_id: string, 
   return signValue(secret, { kind: previewKind, month, preview_id }, 14 * 86400, now);
 }
 
+// Campaign titles and slugs never enter a frozen edition, even while approved.
+// Resolve them on the display path only, for both previews and public reads.
+export async function displayCampaigns(db: D1Database, campaigns: CampaignCount[]) {
+  const ids = campaigns.flatMap(c => c.campaignId ? [c.campaignId] : []);
+  const approved = new Map<string, { name: string; href: string }>();
+  if (ids.length) {
+    const { results } = await db.prepare(`SELECT id, title, slug, status, moderation_status AS moderation
+      FROM campaigns WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids))
+      .all<{ id: string; title: string; slug: string; status: string; moderation: string }>();
+    for (const c of results) {
+      if (campaignHasImage(c)) approved.set(c.id, { name: c.title, href: "/c/" + c.slug });
+    }
+  }
+  return campaigns.map(c => ({ ...publicCampaign(c), ...approved.get(c.campaignId ?? "") }));
+}
+
+export async function pageStats(db: D1Database, stats: ReportStats) {
+  const { month, total, hasUnknown, written, campaign } = reviewedStats(stats);
+  function summary({ total, previous, change, topics }: GroupStats) {
+    return {
+      total, previous, change,
+      topics: topics.slice(0, 10).map(({ states, asks, ...topic }) => topic),
+      areas: topics.filter(t => t.asks.length).map(({ slug, name, asks }) => ({ slug, name, asks })),
+    };
+  }
+  return {
+    month, total, hasUnknown,
+    written: { ...summary(written), states: written.states.slice(0, 10) },
+    campaign: { ...summary(campaign), campaigns: await displayCampaigns(db, campaign.campaigns) },
+  };
+}
+
 export async function readReport(env: { DB: D1Database; SESSION_SECRET?: string }, month: string, token: string | null, now = new Date()) {
   let previewId: string | undefined;
   if (token !== null) {
@@ -69,7 +102,7 @@ export async function readReport(env: { DB: D1Database; SESSION_SECRET?: string 
   // Don't serialize the model, validation material or the scheduled release time.
   const { headline, dek, sections, stats } = r;
   const briefs = r.briefs.filter(b => sections.some(s => s.cite && s.topic === b.slug));
-  return { month, headline, dek, sections, stats: pageStats(stats), briefs: briefs.map(({ slug, sources }) => ({ slug, sources })) };
+  return { month, headline, dek, sections, stats: await pageStats(env.DB, stats), briefs: briefs.map(({ slug, sources }) => ({ slug, sources })) };
 }
 
 export function finishedMonth(month: string, now = new Date()) {
@@ -136,11 +169,20 @@ export async function saveReport(db: D1Database, r: Edition, form: FormData) {
     section.paragraphs = section.paragraphs.map((_, j) => field(`paragraph-${i}-${j}`, `${name} paragraph ${j + 1}`, 500));
   }
   if (error) return { error };
-  for (const t of draft.stats.topics) {
+  // Indices refer to the frozen listing, never the live recount or display name.
+  for (const [i, c] of draft.stats.campaign.campaigns.entries()) {
+    if (c.kind !== "Copied letter") continue;
+    const name = form.get(`copy-${i}`);
+    if (name === c.name) continue; // The policy area alone may be a single word.
+    const result = checkAskLabel(name);
+    if ("error" in result) return { error: `Copied letter ${i + 1}. ${result.error}` };
+    c.name = result.label;
+  }
+  for (const group of groups) for (const t of draft.stats[group].topics) {
     const directions = new Map<string, number>();
     const merged = new Map<string, typeof t.asks[number]>();
     for (const [i, ask] of t.asks.entries()) {
-      const result = checkAskLabel(form.get(`ask-${t.slug}-${i}`));
+      const result = checkAskLabel(form.get(`ask-${group}-${t.slug}-${i}`));
       if ("error" in result) return { error: `${t.name} request ${i + 1}. ${result.error}` };
       const { label } = result;
       const key = label.toLowerCase();
@@ -181,7 +223,8 @@ export async function monthlyDraft(env: AlertEnv, cfg: StoryConfig, now = new Da
     report = await getReport(env.DB, month, true);
   }
   if (report?.status !== "draft") return;
-  const lines = report.stats.topics.slice(0, 5).map(t => `${t.name} · ${t.letters} letters`);
+  const lines = groups.flatMap(group => report.stats[group].topics.slice(0, 5)
+    .map(t => `${group === "written" ? "Sender-written" : "Campaign"} · ${t.name} · ${t.letters} letters`));
   await sendOnce(env, "report-" + month, `Democracy.io draft · ${report.headline}`,
     [...lines, "", `${env.SITE_URL!.replace(/\/$/, "")}/admin/reports/${month}`].join("\n"));
 }

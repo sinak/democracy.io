@@ -9,7 +9,7 @@ import { ogImagePath, ogVersion, reportImageLine, siteOrigin, socialMeta } from 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const token = new URL(request.url).searchParams.get("preview");
   const report = await readReport(env, params.month, token);
-  const headers = new Headers({ "Cache-Control": token ? "private, no-store" : cacheReports });
+  const headers = new Headers({ "Cache-Control": token || report.stats.campaign.campaigns.length ? "private, no-store" : cacheReports });
   if (token) headers.set("X-Robots-Tag", "noindex, nofollow");
   return data({ report, preview: !!token }, { headers });
 }

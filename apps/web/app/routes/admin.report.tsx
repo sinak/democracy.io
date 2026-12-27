@@ -8,8 +8,8 @@ import { monthName, ReportArticle } from "~/components/report";
 import { askCoverage } from "~/lib/asks.server";
 import { env, required } from "~/lib/config.server";
 import { llmFromEnv } from "~/lib/moderation.server";
-import { changePublication, draftReport, finishedMonth, getReport, previewToken, releaseTime, requireReportsAdmin, saveReport } from "~/lib/reports.server";
-import { pageStats, reportSuggestions } from "~/lib/report-stats.server";
+import { changePublication, displayCampaigns, draftReport, pageStats, finishedMonth, getReport, previewToken, releaseTime, requireReportsAdmin, saveReport } from "~/lib/reports.server";
+import { liveCounts, reportSuggestions } from "~/lib/report-stats.server";
 import { storyProblems } from "~/lib/report-story.server";
 
 export function meta() {
@@ -32,13 +32,14 @@ export async function loader({ request, params: { month } }: Route.LoaderArgs) {
   const release = releaseTime(month);
   const published = !!report.publish_at && report.publish_at <= new Date().toISOString();
   const token = published ? "" : await previewToken(required("SESSION_SECRET"), month, report.preview_id);
+  const live = await liveCounts(env.DB, month);
   const [suggestions, coverage] = report.status === "draft"
     ? await Promise.all([reportSuggestions(env.DB, month), askCoverage(env.DB, month)]) : [[], null];
   return {
-    report: { ...report, stats: pageStats(report.stats) }, published, schedule: release.getTime() > Date.now() ? eastern(release) : null,
+    report: { ...report, stats: await pageStats(env.DB, report.stats) }, published, schedule: release.getTime() > Date.now() ? eastern(release) : null,
     preview: token && `${new URL(request.url).origin}/reports/${month}?preview=${token}`,
     warnings: storyProblems(report.stats, report),
-    suggestions, coverage,
+    suggestions, coverage, live: { ...live, campaigns: await displayCampaigns(env.DB, live.campaigns) },
   };
 }
 
@@ -49,7 +50,7 @@ export async function action({ request, params: { month } }: Route.ActionArgs) {
   const feedback = (message: string, status = 200, values?: Record<string, string>) => data({ message, values, error: status >= 400 }, { status });
   const values: Record<string, string> = {};
   for (const [key, value] of form) {
-    if (typeof value === "string" && /^(headline$|dek$|heading-|paragraph-|ask-|cite-)/.test(key)) values[key] = value;
+    if (typeof value === "string" && /^(headline$|dek$|heading-|paragraph-|ask-|copy-|cite-)/.test(key)) values[key] = value;
   }
   const conflict = () => feedback("This edition changed. Copy any unsaved edits before you reload to check the current edition.", 409, intent === "save" ? values : undefined);
   const invalid = (message: string) => feedback(message, 400);
@@ -127,6 +128,13 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
             <CopyCode code={d.preview} label="Private reporter link" rows={2} buttonText="Copy link" />
           </div>
         </div> : <Link to={`/reports/${r.month}`}>View published report</Link>}
+        {d.live && <details>
+          <summary className="cursor-pointer font-semibold">Live letter counts · admin only</summary>
+          <p className="mt-2">Written by senders {d.live.written} · Campaigns {d.live.campaign} · Can’t tell {d.live.unknown}</p>
+          <ul className="mt-2 space-y-1 [overflow-wrap:anywhere]">
+            {d.live.campaigns.map((c,i) => <li key={i}>{c.name} · {c.kind} · {c.area} · {c.letters} letters</li>)}
+          </ul>
+        </details>}
         {d.coverage && <section className="space-y-2">
           <h2 className="font-semibold">Current request coverage</h2>
           <p>{d.coverage.read} letters read for requests, including {d.coverage.none} with no specific request and {d.coverage.unusable} with unusable labels.</p>
@@ -140,14 +148,14 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
           <Link to="/admin/issues">Review issues</Link> and start over to include approved issues.
         </details>}
         {draft && <details open={values ? true : undefined}>
-          <summary className="cursor-pointer font-medium text-link">Edit story and requests</summary>
+          <summary className="cursor-pointer font-medium text-link">Edit story, requests and copied letters</summary>
           <Form key={reset + (values ? "-rejected" : "-saved")} method="post" onChange={() => setEditing(r.updated_at)}>
             <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4">
               {revision}
               <label className="grid gap-1">Headline<input required name="headline" className={inputClass} defaultValue={values?.headline ?? r.headline} maxLength={100} /></label>
               <label className="grid gap-1">Dek<textarea required name="dek" className={inputClass} defaultValue={values?.dek ?? r.dek} maxLength={260} /></label>
               {r.sections.map((s,i) => <fieldset key={i} className="grid min-w-0 gap-2">
-                <legend className="mb-2 font-semibold">Section {i + 1}</legend>
+                <legend className="mb-2 font-semibold">Section {i + 1} · {s.group || "Overview"}</legend>
                 {r.briefs.some(b => b.slug === s.topic && b.sources.length) && <label>
                   <input type="checkbox" name={`cite-${i}`} defaultChecked={values ? !!values[`cite-${i}`] : s.cite} /> Keep news links for this section
                 </label>}
@@ -156,13 +164,17 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
                   <textarea required name={`paragraph-${i}-${j}`} defaultValue={values?.[`paragraph-${i}-${j}`] ?? p} maxLength={500} rows={4} className={inputClass} />
                 </label>)}
               </fieldset>)}
-              <p>Matching labels merge within a policy area. Use 2 to 10 words and include the direction of the request. Only this edition changes. Check every label for private details.</p>
-              {r.stats.areas.map(t => <fieldset key={t.slug} className="grid min-w-0 gap-2">
-                <legend className="font-semibold">{t.name}</legend>
+              <p>Matching labels merge within a policy area and group. Use 2 to 10 words and include the direction of the request. Only this edition changes. Check every label for private details.</p>
+              {(["written", "campaign"] as const).map(group => r.stats[group].areas.map(t => <fieldset key={group + t.slug} className="grid min-w-0 gap-2">
+                <legend className="font-semibold">{t.name} · {group === "written" ? "Written by senders" : "Campaigns"}</legend>
                 {t.asks.map((a,i) => <label className="grid gap-1" key={i}>Request {i + 1} · {a.letters} letters
-                  <input required name={`ask-${t.slug}-${i}`} defaultValue={values?.[`ask-${t.slug}-${i}`] ?? a.label} maxLength={90} className={inputClass} />
+                  <input required name={`ask-${group}-${t.slug}-${i}`} defaultValue={values?.[`ask-${group}-${t.slug}-${i}`] ?? a.label} maxLength={90} className={inputClass} />
                 </label>)}
-              </fieldset>)}
+              </fieldset>))}
+              {r.stats.campaign.campaigns.map((c,i) => c.kind === "Copied letter" && <label key={i} className="grid gap-1">
+                Copied letter {i + 1} · {c.area} · {c.letters} letters
+                <input required name={`copy-${i}`} defaultValue={values?.[`copy-${i}`] ?? c.name} maxLength={90} className={inputClass} />
+              </label>)}
               <button className={buttonPrimary} name="intent" value="save" disabled={busy}>Save edits and check numbers</button>
               {unsaved && <button type="button" className={buttonOutline} onClick={discard}>Discard changes</button>}
             </fieldset>

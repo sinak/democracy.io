@@ -1,6 +1,5 @@
 import { stateByCode } from "@dio/core";
-import { MIN_PUBLIC_COUNT } from "./constants";
-import { classifyCopies } from "./copies";
+import { groupLetters, type Campaign } from "./copies";
 import { csvCell } from "./csv";
 import { publish } from "./trend";
 
@@ -9,11 +8,8 @@ export interface AskCount {
   letters: number;
 }
 export interface StateCount { state: string; letters: number }
-interface Breakdown {
+export interface TopicCount {
   states: StateCount[];
-  copyShare: number | null;
-}
-export interface TopicCount extends Breakdown {
   slug: string;
   name: string;
   kind: "policy_area" | "issue";
@@ -23,13 +19,27 @@ export interface TopicCount extends Breakdown {
   change: number | null;
   asks: AskCount[];
 }
-export interface ReportStats extends Breakdown {
-  month: string;
+export const groups = ["written", "campaign"] as const;
+export type Group = typeof groups[number];
+export interface CampaignCount {
+  kind: "Democracy.io campaign" | "Copied letter";
+  name: string;
+  area: string;
+  letters: number;
+  campaignId?: string;
+}
+export interface GroupStats {
   total: number | null;
   previous: number | null;
+  change: number | null;
   topics: TopicCount[];
-  /** The policy area with the most letters without shared text, if a smaller one leads. */
-  unsharedLeader?: string | null;
+}
+export interface ReportStats {
+  month: string;
+  total: number | null;
+  hasUnknown: boolean;
+  written: GroupStats & { states: StateCount[] };
+  campaign: GroupStats & { campaigns: CampaignCount[] };
 }
 
 export function monthStart(month: string, offset = 0) {
@@ -40,6 +50,8 @@ export function monthStart(month: string, offset = 0) {
 
 interface Letter {
   batch_id: string;
+  campaign_id: string | null;
+  current: number;
   read: number;
   waiting: number;
   area: string | null;
@@ -62,14 +74,9 @@ export function percentChange(current: number | null, previous: number | null) {
 export const inRange = `submitted_at >= date(?1,'-1 day') AND submitted_at < date(?2,'+2 days')
   AND julianday(submitted_at) >= julianday(?1) AND julianday(submitted_at) < julianday(?2)`;
 
-interface Unshared { least: number; most: number }
-
-function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[]; unshared: Unshared } {
-  const states = new Map<string, number>();
+function requests(rows: Letter[]) {
   const asks = new Map<string, AskCount>();
-  for (const { state, label } of rows) {
-    const code = state && stateByCode(state)?.code;
-    if (code) states.set(code, (states.get(code) ?? 0) + 1);
+  for (const { label } of rows) {
     if (label) {
       const key = label.toLowerCase();
       const ask = asks.get(key) ?? { label, letters: 0 };
@@ -77,32 +84,29 @@ function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[]; unshared: Un
       asks.set(key, ask);
     }
   }
-  let copyShare = null;
-  // Letters with missing text could go either way.
-  let unshared = { least: 0, most: rows.length };
-  if (rows.length >= 25) {
-    const flags = classifyCopies(rows.map(r => r.body));
-    const known = flags.filter(f => f !== "unknown").length;
-    const least = flags.filter(f => f === "own").length;
-    unshared = { least, most: least + rows.length - known };
-    if (known * 5 >= rows.length * 4) {
-      // Round only the share. Neither underlying count leaves this function.
-      const copies = flags.filter(f => f === "copy").length;
-      copyShare = copies < MIN_PUBLIC_COUNT ? 0 : Math.round(10 * copies / known) * 10;
-    }
+  return [...asks.values()];
+}
+
+function stateCounts(rows: Letter[]) {
+  const states = new Map<string, number>();
+  for (const { state } of rows) {
+    const code = state && stateByCode(state)?.code;
+    if (code) states.set(code, (states.get(code) ?? 0) + 1);
   }
+  return [...states].flatMap(([state, n]) => {
+    const letters = publish(n);
+    return letters ? [{ state, letters }] : [];
+  }).sort((a,b) => byLetters(a,b) || a.state.localeCompare(b.state));
+}
+
+function breakdown(rows: Letter[]) {
   // No remainder buckets. Suppress before sorting.
   return {
-    states: [...states].flatMap(([state, n]) => {
-      const letters = publish(n);
-      return letters ? [{ state, letters }] : [];
-    }).sort((a,b) => byLetters(a,b) || a.state.localeCompare(b.state)),
-    asks: [...asks.values()].flatMap(a => {
+    states: stateCounts(rows),
+    asks: requests(rows).flatMap(a => {
       const letters = publish(a.letters);
       return letters ? [{ ...a, letters }] : [];
     }).sort((a,b) => byLetters(a,b) || a.label.localeCompare(b.label)),
-    copyShare,
-    unshared,
   };
 }
 
@@ -113,114 +117,164 @@ export const askEligible = `julianday(submitted_at) >= julianday((SELECT value F
 
 async function lettersFor(db: D1Database, from: string, to: string) {
   const rows: Letter[] = [];
+  const lookback = new Date(Date.parse(from) - 14 * 86400_000).toISOString();
   // Page the result to keep each D1 response small even for long letters.
   for (;;) {
-    const page = await db.prepare(`SELECT r.batch_id, r.area, r.issue, r.state, r.body, a.label,
+    const page = await db.prepare(`SELECT r.batch_id, r.campaign_id, julianday(r.submitted_at) >= julianday(?4) AS current, r.area, r.issue, r.state, r.body, a.label,
       l.batch_id IS NOT NULL AS read,
       CASE WHEN l.batch_id IS NULL AND ${askEligible} THEN 1 ELSE 0 END AS waiting
       FROM report_submissions r LEFT JOIN letter_asks l ON l.batch_id=r.batch_id
       LEFT JOIN asks a ON a.id=l.ask_id
       WHERE ${inRange} AND r.batch_id > ?3 ORDER BY r.batch_id LIMIT 500`)
-      .bind(from, to, rows.at(-1)?.batch_id ?? "").all<Letter>();
+      .bind(lookback, to, rows.at(-1)?.batch_id ?? "", from).all<Letter>();
     rows.push(...page.results);
     if (page.results.length < 500) return rows;
   }
 }
 
-export async function topicBreakdowns(db: D1Database, from: string, to: string, previous = new Map<string, number>()) {
+type Topic = Pick<TopicCount, "slug" | "name" | "kind"> & { id: string; created_at: string };
+
+export async function periodLetters(db: D1Database, from: string, to: string) {
   const rows = await lettersFor(db, from, to);
-  const total = publish(rows.length);
-  const groups = new Map<string, Letter[]>();
-  for (const row of rows) {
-    for (const id of [row.area, row.issue]) {
-      if (!id) continue;
-      const group = groups.get(id) ?? [];
-      group.push(row);
-      groups.set(id, group);
+  const matches = groupLetters(rows);
+  const written: Letter[] = [];
+  const campaign: Letter[] = [];
+  const unknown: Letter[] = [];
+  const campaigns = new Map<Campaign, Letter[]>();
+  rows.forEach((row, i) => {
+    if (!row.current) return;
+    const match = matches[i];
+    if (match === "unknown") unknown.push(row);
+    else if (match === "written") written.push(row);
+    else {
+      campaign.push(row);
+      const letters = campaigns.get(match) ?? [];
+      letters.push(row);
+      campaigns.set(match, letters);
     }
-  }
-  const active = await db.prepare("SELECT id, slug, name, kind, created_at FROM issues WHERE status='active'")
-    .all<{ id: string; slug: string; name: string; created_at: string; kind: TopicCount["kind"] }>();
-  const topics: TopicCount[] = [];
-  const areas: (Unshared & { name: string; letters: number })[] = [];
-  const coverage = new Map<string, { read: number; total: number }>();
-  const previousStart = Date.parse(monthStart(from.slice(0, 7), -1));
-  for (const { id, created_at, ...topic } of active.results) {
-    const group = groups.get(id);
-    const letters = publish(group?.length ?? 0);
-    if (!letters || !total || !group) continue;
-    const partial = topic.kind === "issue" && Date.parse(created_at) > previousStart;
-    const prior = partial ? null : publish(previous.get(topic.slug) ?? 0);
-    // Compare the actual counts here. Only the leader's name may leave.
-    const { unshared, ...details } = breakdown(group);
-    if (topic.kind === "policy_area") areas.push({ name: topic.name, letters, ...unshared });
-    if (letters < 25) details.states = [];
-    coverage.set(topic.slug, { read: group.filter(r => r.read).length, total: group.length });
-    topics.push({
-      ...topic, letters, share: Math.round(100 * letters / total), previous: prior,
-      change: percentChange(letters, prior),
-      ...details,
-    });
-  }
-  const { states, copyShare } = breakdown(rows);
-  topics.sort((a,b) => byLetters(a,b) || a.name.localeCompare(b.name));
-  const leader = areas.find(a => a.letters >= 100 && areas.every(b => a === b || a.least > b.most));
-  const unsharedLeader = leader && areas.some(a => a.letters > leader.letters) ? leader.name : null;
-  return { stats: { total, states, copyShare, topics, unsharedLeader }, coverage, waiting: rows.filter(r => r.waiting).length };
+  });
+  const active = await db.prepare("SELECT id, slug, name, kind, created_at FROM issues WHERE status='active'").all<Topic>();
+  const topics = new Map(active.results.map(t => [t.id, t]));
+  return { written, campaign, campaigns, unknown, topics };
 }
 
-async function baseline(db: D1Database, month: string) {
+type Period = Awaited<ReturnType<typeof periodLetters>>;
+
+function campaignDetails(period: Period, id: string | null, rows: Letter[]) {
+  const areas = new Map<string, number>();
+  for (const row of rows) {
+    const name = row.area && period.topics.get(row.area)?.name;
+    if (name) areas.set(name, (areas.get(name) ?? 0) + 1);
+  }
+  const area = [...areas].sort(([a,x],[b,y]) => y - x || a.localeCompare(b))[0]?.[0] ?? "Other";
+  // Select the most common label before rounding can tie two different
+  // counts. A label still needs enough letters to be public.
+  const top = requests(rows).sort((a,b) => byLetters(a,b) || a.label.localeCompare(b.label))[0];
+  const name = top && publish(top.letters) ? top.label : area;
+  return id === null ? { kind: "Copied letter" as const, name, area }
+    : { kind: "Democracy.io campaign" as const, name, area, campaignId: id };
+}
+
+function listCampaigns(period: Period) {
+  const campaigns: CampaignCount[] = [];
+  for (const [{ id }, rows] of period.campaigns) {
+    const letters = publish(rows.length, 25);
+    if (letters) campaigns.push({ ...campaignDetails(period, id, rows), letters });
+  }
+  return campaigns.sort((a,b) => byLetters(a,b) || a.name.localeCompare(b.name));
+}
+
+// Only the authenticated reviewer sees the live, unsuppressed counts.
+export async function liveCounts(db: D1Database, month: string) {
+  const p = await periodLetters(db, monthStart(month), monthStart(month, 1));
+  const campaigns = [...p.campaigns].map(([{ id }, rows]) => ({
+    ...campaignDetails(p, id, rows), letters: rows.length,
+  })).sort(byLetters);
+  return { written: p.written.length, campaign: p.campaign.length, unknown: p.unknown.length, campaigns };
+}
+
+function groupStats(p: Period, group: Group, month: string, prior?: GroupStats): GroupStats {
+  const total = publish(p[group].length);
+  const previous = prior?.total ?? null;
+  const byTopic = new Map<string, Letter[]>();
+  for (const row of p[group]) {
+    for (const id of [row.area, row.issue]) {
+      if (!id) continue;
+      const rows = byTopic.get(id) ?? [];
+      rows.push(row);
+      byTopic.set(id, rows);
+    }
+  }
+  const baseline = new Map(prior?.topics.map(t => [t.slug, t.letters]));
+  const previousStart = Date.parse(monthStart(month, -1));
+  const topics: TopicCount[] = [];
+  for (const [id, rows] of byTopic) {
+    const meta = p.topics.get(id);
+    const letters = publish(rows.length);
+    if (!meta || !letters || !total) continue;
+    const { slug, name, kind } = meta;
+    const partial = kind === "issue" && Date.parse(meta.created_at) > previousStart;
+    const prev = month < "2027-02" || partial ? null : baseline.get(slug) ?? null;
+    const { states, asks } = breakdown(rows);
+    topics.push({
+      slug, name, kind, letters, share: Math.round(100 * letters / total),
+      previous: prev, change: percentChange(letters, prev),
+      states: letters >= 25 ? states : [], asks: kind === "policy_area" ? asks : [],
+    });
+  }
+  topics.sort((a,b) => byLetters(a,b) || a.name.localeCompare(b.name));
+  return { total, previous, change: percentChange(total, previous), topics };
+}
+
+async function baseline(db: D1Database, month: string): Promise<Record<Group, GroupStats>> {
   const start = monthStart(month, -1);
+  const prior = start.slice(0, 7);
   const approved = await db.prepare("SELECT stats FROM monthly_reports WHERE month=? AND status='approved'")
-    .bind(start.slice(0, 7)).first<string>("stats");
-  const previous = new Map<string, number>();
-  if (approved) {
-    const snapshot: ReportStats = JSON.parse(approved);
-    if (month >= "2027-02") for (const t of snapshot.topics) previous.set(t.slug, t.letters);
-    return { total: snapshot.total, previous };
-  }
-  const prior = await db.prepare(`SELECT area.slug AS area, issue.slug AS issue, count(*) AS n
-    FROM report_submissions r LEFT JOIN issues area ON area.id=r.area LEFT JOIN issues issue ON issue.id=r.issue
-    WHERE ${inRange} GROUP BY r.area, r.issue`).bind(start, monthStart(month)).all<{ area: string; issue: string; n: number }>();
-  let last = 0;
-  for (const r of prior.results) {
-    last += r.n;
-    if (month < "2027-02") continue;
-    for (const slug of [r.area, r.issue]) if (slug) previous.set(slug, (previous.get(slug) ?? 0) + r.n);
-  }
-  return { total: publish(last), previous };
+    .bind(prior).first<string>("stats");
+  if (approved) return JSON.parse(approved);
+  const p = await periodLetters(db, start, monthStart(month));
+  return { written: groupStats(p, "written", prior), campaign: groupStats(p, "campaign", prior) };
 }
 
 export async function countReport(db: D1Database, month: string) {
   const prior = await baseline(db, month);
-  const { stats, waiting } = await topicBreakdowns(db, monthStart(month), monthStart(month, 1), prior.previous);
-  return { stats: reviewedStats({ month, previous: prior.total, ...stats }), waiting };
+  const p = await periodLetters(db, monthStart(month), monthStart(month, 1));
+  const written = { ...groupStats(p, "written", month, prior.written), states: stateCounts(p.written) };
+  const campaign = { ...groupStats(p, "campaign", month, prior.campaign), campaigns: listCampaigns(p) };
+  const total = written.total && campaign.total ? publish(p.written.length + p.campaign.length) : null;
+  const waiting = groups.reduce((n, group) => n + p[group].filter(r => r.waiting).length, 0);
+  return { stats: reviewedStats({ month, written, campaign, total, hasUnknown: !!p.unknown.length }), waiting };
 }
 
-// Only the requests a reviewer sees may enter a story or survive a merge.
 // Keep the full published topic and state series for the CSV and next month.
+// Only the requests a reviewer sees may enter a story or survive a merge.
 export function reviewedStats(stats: ReportStats): ReportStats {
-  let areas = 0;
-  const topics = stats.topics.map(t => {
-    if (t.kind !== "policy_area" || !t.asks.length || areas >= 4) return { ...t, asks: [] };
-    areas++;
-    return { ...t, asks: t.asks.slice(0, 5) };
-  });
-  return { ...stats, topics };
+  function reviewedTopics(group: Group) {
+    let areas = 0;
+    return stats[group].topics.map(t => {
+      if (t.kind !== "policy_area" || !t.asks.length || areas >= 4) return { ...t, asks: [] };
+      areas++;
+      return { ...t, asks: t.asks.slice(0, 5) };
+    });
+  }
+  return {
+    ...stats, written: { ...stats.written, topics: reviewedTopics("written") },
+    campaign: { ...stats.campaign, topics: reviewedTopics("campaign") },
+  };
 }
 
-export function pageStats(stats: ReportStats) {
-  const { topics, states, ...summary } = reviewedStats(stats);
-  return {
-    ...summary,
-    topics: topics.slice(0, 10).map(({ states, asks, ...topic }) => topic),
-    areas: topics.filter(t => t.asks.length).map(({ slug, name, copyShare, asks }) => ({ slug, name, copyShare, asks })),
-    states: states.slice(0, 10),
-  };
+export function publicCampaign({ kind, name, area, letters }: CampaignCount) {
+  return { kind, name, area, letters };
 }
 
 export async function reportStats(db: D1Database, month: string): Promise<ReportStats> {
   return (await countReport(db, month)).stats;
+}
+
+export function reportCsv(stats: ReportStats) {
+  const rows = groups.flatMap(group => stats[group].topics.flatMap(t => t.states.map(s =>
+    [t.name, t.kind === "issue" ? "specific issue" : "policy area", group, s.state, s.letters])));
+  return [["topic", "type", "group", "state", "letters"], ...rows].map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 export async function reportSuggestions(db: D1Database, month: string) {
@@ -233,7 +287,18 @@ export async function reportSuggestions(db: D1Database, month: string) {
   }).sort(byLetters).slice(0, 6);
 }
 
-export function reportCsv(stats: ReportStats) {
-  const rows = stats.topics.flatMap(t => t.states.map(s => [t.name, t.kind === "issue" ? "specific issue" : "policy area", s.state, s.letters]));
-  return [["topic", "type", "state", "letters"], ...rows].map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+export function jumpDetails(period: Period, topic: Topic) {
+  const matches = (r: Letter) => r.area === topic.id || r.issue === topic.id;
+  const written = period.written.filter(matches);
+  const campaign = period.campaign.filter(matches);
+  const all = [...written, ...campaign, ...period.unknown.filter(matches)];
+  const largest = [...period.campaigns].flatMap(([{ id }, rows]) => {
+    const subset = rows.filter(matches);
+    const letters = publish(subset.length, 25);
+    return letters ? [{ ...campaignDetails(period, id, subset), letters }] : [];
+  }).sort(byLetters)[0];
+  return {
+    ...breakdown(all), written: publish(written.length), campaign: publish(campaign.length), largest,
+    read: all.filter(r => r.read).length, total: all.length,
+  };
 }

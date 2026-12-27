@@ -12,6 +12,7 @@
 //            CONGRESS_API_BASE=http://localhost:8799/v3 CONGRESS_API_KEY=dev
 //            HERE_BASE_URL=http://localhost:8799 HERE_API_KEY=dev
 //            RELAY_SECRET=<32+ chars> SESSION_SECRET=<32+ chars> EMAIL_MODE=log
+import { reportReply } from "./report-replies.mjs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -178,6 +179,8 @@ createServer(async (req, res) => {
     const req = JSON.parse(body);
     const system = req.messages[0].content;
     const user = JSON.parse(req.messages[1].content);
+    const report = reportReply(req.response_format?.json_schema?.name, user);
+    if (report) return json(res, 200, { choices: [{ message: { content: JSON.stringify(report) } }] });
     let content;
     if (system.includes("ask 2 or 3")) {
       const match = (user.news ?? []).find((n) => /counsel|school/i.test(user.notes) && /educat|counsel/i.test(n.topic)) ?? null;

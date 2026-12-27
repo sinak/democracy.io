@@ -88,27 +88,28 @@ export async function openRouterSpend(
   return { usage: periodUsage ?? d.usage ?? 0, limit: d.limit, reset: d.limit_reset ?? null };
 }
 
-async function sendAlert(env: AlertEnv, subject: string, text: string) {
+export function productionSite(env: AlertEnv) {
+  return /^https:\/\/(www\.)?democracy\.io\/?$/.test(env.SITE_URL ?? "");
+}
+
+export async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number, now = Date.now()): Promise<boolean> {
   if (!env.ADMIN_EMAIL || !env.EMAIL) return false;
+  const at = new Date(now).toISOString();
+  const before = repeatAfterHours === undefined ? null : new Date(now - repeatAfterHours * 3600_000).toISOString();
+  // Claim before sending. Two overlapping cron invocations can't both win.
+  const claim = await env.DB.prepare(`INSERT INTO alert_log (key, sent_at) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at WHERE alert_log.sent_at <= ?`)
+    .bind(key, at, before).run();
+  if (!claim.meta.changes) return false;
   await env.EMAIL.send({
     to: env.ADMIN_EMAIL,
     from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"),
     subject,
     text,
+  }).catch(async (error) => {
+    await env.DB.prepare("DELETE FROM alert_log WHERE key=? AND sent_at=?").bind(key, at).run();
+    throw error;
   });
-  return true;
-}
-
-async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number, failedSince?: string): Promise<boolean> {
-  const last = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(key).first<{ sent_at: string }>();
-  if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
-  if (!(await sendAlert(env, subject, text))) return false;
-  const record = env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
-    .bind(key, new Date().toISOString());
-  // Only a letter written since the latest failures can show the route works again.
-  if (failedSince) {
-    await env.DB.batch([record, env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at").bind(`${key}-since`, failedSince)]);
-  } else await record.run();
   return true;
 }
 
@@ -204,23 +205,25 @@ async function routeAlerts(env: AlertEnv) {
     if (!rows.length) continue;
     const label = ROUTES[route];
     const key = `delivery-${route}`;
+    const active = `${key}-since`;
     const problem = routeProblem(route, rows, windows);
     if (problem) {
-      const subject = `Democracy.io: ${label} is failing`;
-      if (await sendOnce(env, key, subject, `${label}\n${problem.text}`, ALERT_RULES.repeatHours, problem.start)) sent = true;
-      // Still failing between emails: an earlier letter's success isn't a recovery.
-      else await env.DB.prepare("UPDATE alert_log SET sent_at = ? WHERE key = ?").bind(problem.start, `${key}-since`).run();
+      // Only a letter written since the latest failures can show the route works again.
+      if (await sendOnce(env, key, `Democracy.io: ${label} is failing`, `${label}\n${problem.text}`, ALERT_RULES.repeatHours)) {
+        await env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
+          .bind(active, problem.start).run();
+        sent = true;
+      } else await env.DB.prepare("UPDATE alert_log SET sent_at = ? WHERE key = ?").bind(problem.start, active).run();
       continue;
     }
 
-    const active = `${key}-since`;
     const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
-    if (start && rows.some(r => r.status === "success" && r.at >= start)) {
-      if (await sendAlert(env, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`)) {
-        // Forget the last alert too, so a new outage is reported at once.
-        await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
-        sent = true;
-      }
+    if (!start || !rows.some(r => r.status === "success" && r.at >= start)) continue;
+    // Half an hour is long enough to stop an overlapping run and short enough for the next hour's.
+    if (await sendOnce(env, `${key}-recovered`, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`, 0.5)) {
+      // Forget this outage, so a new one is reported at once.
+      await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
+      sent = true;
     }
   }
   return sent;
@@ -236,7 +239,7 @@ function periodKey(reset: string | null, now = new Date()): string {
 
 export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch): Promise<{ spend: boolean; delivery: boolean }> {
   const site = env.SITE_URL ?? "";
-  const production = /^https:\/\/(www\.)?democracy\.io\/?$/.test(site);
+  const production = productionSite(env);
   let spend = false;
   const s = await openRouterSpend(env, fetchImpl).catch(() => null);
   if (s && s.usage >= ALERT_RULES.spendShare * s.limit) {

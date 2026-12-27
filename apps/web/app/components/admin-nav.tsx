@@ -1,6 +1,7 @@
 import { NavLink } from "react-router";
 
 const PAGES = [
+  { to: "/admin/reports", label: "Reports" },
   { to: "/admin/sends", label: "Sends" },
   { to: "/admin/feedback", label: "Feedback and errors" },
   { to: "/admin/issues", label: "Suggested topics" },

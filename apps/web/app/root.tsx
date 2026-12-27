@@ -18,6 +18,7 @@ import "./fonts.css";
 import publicSansLatin from "./fonts/public-sans-normal-latin.woff2?url";
 import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
+import { hasReports } from "~/lib/reports.server";
 import { getUser } from "~/lib/auth.server";
 import { EARLY_ERROR_SCRIPT, installErrorReporter, reportError } from "~/lib/report-error";
 import { startSentry } from "~/lib/diag-client";
@@ -37,9 +38,12 @@ export async function loader({ request }: Route.LoaderArgs) {
   const site = new URL(request.url).origin;
   // Embedded pages never act as (or reveal) a signed-in visitor.
   if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site };
-  const user = await getUser(env.DB, request).catch(() => null);
+  const [user, reports] = await Promise.all([
+    getUser(env.DB, request).catch(() => null),
+    hasReports(env.DB).catch(() => false),
+  ]);
   // Only whether someone is signed in reaches every page; never the email.
-  return { user: user ? { signedIn: true } : null, sentry, site };
+  return { reports, user: user ? { signedIn: true } : null, sentry, site };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {

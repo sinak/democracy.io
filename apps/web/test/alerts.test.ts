@@ -193,6 +193,38 @@ describe("checkAlerts", () => {
     expect(await deliveryHealth(t.db)).toEqual({ attempts: 0, failures: 0, stuck: 0 });
   });
 
+  it("sends one alert and one recovery when two hourly runs overlap", async () => {
+    const a = env("https://democracy.io");
+    const both = () => Promise.all([checkAlerts(a.env, spendAt(0)), checkAlerts(a.env, spendAt(0))]);
+    hour(1);
+    await houseFailures();
+    await both();
+    expect(a.sent.map(m => m.subject)).toEqual([expect.stringContaining("House delivery via Phantom is failing")]);
+    hour(2);
+    await letter("X000001", "success");
+    await both();
+    expect(a.sent.slice(1).map(m => m.subject)).toEqual([expect.stringContaining("working again")]);
+  });
+
+  it("tries a failed alert or recovery email again the next hour", async () => {
+    const a = env("https://democracy.io");
+    const down = { ...a.env, EMAIL: { send: async () => { throw new Error("email down"); } } };
+    const since = () => t.db.prepare("SELECT sent_at FROM alert_log WHERE key = 'delivery-house-since'").first();
+    hour(1);
+    await houseFailures();
+    await expect(checkAlerts(down, spendAt(0))).rejects.toThrow("email down");
+    expect(await since()).toBeNull();
+    hour(2);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.map(m => m.subject)).toEqual([expect.stringContaining("is failing")]);
+    await letter("X000001", "success");
+    await expect(checkAlerts(down, spendAt(0))).rejects.toThrow("email down");
+    expect(await since()).not.toBeNull();
+    hour(3);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.slice(1).map(m => m.subject)).toEqual([expect.stringContaining("working again")]);
+  });
+
   it("reports a new outage soon after a recovery", async () => {
     const a = env("https://democracy.io");
     hour(1);

@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { stateByCode } from "@dio/core";
 import { buttonPrimary } from "./site";
-import { copySentence, copyShareText } from "~/lib/report-copy";
+import { copySentence, copyShareText, discloses, sentences } from "~/lib/report-copy";
 import type { readReport } from "~/lib/reports.server";
 
 type Report = Awaited<ReturnType<typeof readReport>>;
@@ -50,6 +50,9 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
   const s = r.stats;
   const largest = s.topics[0];
   const withAsks = s.areas;
+  // One line under the dek. The charts below repeat both shares.
+  const lead = (largest?.copyShare ?? 0) >= 50 ? copySentence(largest.copyShare!, largest.name)
+    : (s.copyShare ?? 0) >= 50 && copySentence(s.copyShare!);
   return (
     <article className="mx-auto max-w-3xl [overflow-wrap:anywhere]">
       <header className="border-t-2 border-ink pt-4">
@@ -59,20 +62,18 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         </p>
         <Title className="mt-7 font-display text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.07] font-bold text-balance">{r.headline}</Title>
         <p className="mt-5 text-xl leading-relaxed text-body sm:text-2xl">{r.dek}</p>
-        {largest?.copyShare != null && largest.copyShare >= 50 &&
-          <p className="mt-3 font-medium">{copySentence(largest.copyShare, largest.name)}</p>}
-        {s.copyShare !== null && s.copyShare >= 50 &&
-          <p className="mt-3 font-medium">{copySentence(s.copyShare)}</p>}
+        {lead && <p className="mt-3 font-medium">{lead}</p>}
       </header>
       {r.sections.map((section, i) => {
         const topic = s.topics.find(t => t.slug === section.topic);
         const sources = section.cite && r.briefs.find(b => b.slug === section.topic)?.sources;
+        const share = topic?.copyShare ?? 0;
+        const stated = [section.heading, ...section.paragraphs].flatMap(sentences).some(line => discloses(line, share));
         return (
           <section key={i} className="mt-9 max-w-[65ch]">
             <Heading className={heading}>{section.heading}</Heading>
             {section.paragraphs.map((p, j) => <p key={j} className="mt-3 text-lg leading-relaxed text-body">{p}</p>)}
-            {topic?.copyShare != null && topic.copyShare >= 40 &&
-              <p className="mt-3 font-medium">{copySentence(topic.copyShare, topic.name)}</p>}
+            {topic && share >= 40 && !stated && <p className="mt-3 font-medium">{copySentence(share, topic.name)}</p>}
             {sources && <ul aria-label="Sources" className="mt-3 space-y-1 text-sm">
               {sources.map(source => <li key={source.url}><a href={source.url} rel="noreferrer">{source.title}</a></li>)}
             </ul>}

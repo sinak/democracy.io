@@ -1,7 +1,7 @@
 import { billNumber } from "./asks.server";
 import { currentBriefs, type Source } from "./news.server";
 import { arr, chatJson, InvalidJsonError, obj, str, type LlmConfig } from "./openrouter.server";
-import { copySentence, copyShareText } from "./report-copy";
+import { copySentence, copyShareText, discloses, normalizeNumber, numberPattern, numbers, sentences, shared, sharedClause } from "./report-copy";
 import { monthStart, reviewedStats, type ReportStats, type TopicCount } from "./report-stats.server";
 
 export interface Brief { slug: string; summary: string; sources: Source[] }
@@ -65,10 +65,6 @@ function parseStory(raw: unknown, briefs: Brief[]): Story | null {
   }
   return { headline, dek, sections, briefs: briefs.filter(b => sections.some(s => s.cite && s.topic === b.slug)) };
 }
-
-const numberPattern = /\d+(?:,\d{3})*(?:\.\d+)?(?:\s*%|\s+percent\b)?/gi;
-const normalizeNumber = (n: string) => n.replaceAll(",", "").replace(/\s*(%|percent)$/i, "%");
-const numbers = (s: string) => (s.normalize("NFKC").match(numberPattern) ?? []).map(normalizeNumber);
 
 function evidence(stats: ReportStats, topics: TopicCount[], section = "") {
   const counts = new Set([stats.total, stats.previous]);
@@ -193,7 +189,6 @@ const quantities = new Set((
   "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety dozen hundred thousand million billion half quarter twice triple"
 ).split(" "));
 const oneQuantity = /\bone(?=[ -](?:letter|thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|percent|per cent)\b|\s*%| (?:out of|in|of|per|to) (?:every )?\d)/gi;
-const shared = /\b(?:shared (?:text|wording|language)|copies|copied|same (?:text|wording)|template)\b/i;
 const event = /\b(?:voted|passed|defeated|introduced|enacted|signed into law|held a hearing|advanced|adopted|rejected|approved)\b/gi;
 const institution = /\b(?:congress|house|senate|committee|president)\b/i;
 const action = /\b(?:scheduled a vote|blocked|vetoed|signed|repealed|confirmed)\b/i;
@@ -272,22 +267,6 @@ function checkWording(text: string, e: Evidence, cited: boolean, problem: Proble
   if (none) problem(none[0], 'For a rounded zero say "few or no letters used shared text".');
 }
 
-const abbreviations = new Set(["u.s.", "h.r.", "s.", "h.", "res.", "j.", "con.", "sen.", "rep.", "dr.", "sec."]);
-
-function sentences(text: string) {
-  const parts: string[] = [];
-  let start = 0;
-  for (const end of text.matchAll(/[.!?]\s+/g)) {
-    const part = text.slice(start, end.index + 1);
-    const last = part.slice(part.lastIndexOf(" ") + 1).toLowerCase();
-    if (abbreviations.has(last)) continue;
-    parts.push(part);
-    start = end.index + end[0].length;
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
-
 function features(text: string, topic: TopicCount) {
   const bills = (text.match(billNumber) ?? []).map(normalizeName);
   for (const name of [topic.name, ...topic.asks.map(a => a.label)]) {
@@ -299,20 +278,6 @@ function features(text: string, topic: TopicCount) {
     if (/ (act|bill|resolution)$/i.test(title) && mentions(text, title)) return true;
   }
   return false;
-}
-
-function sharedClause(sentence: string) {
-  return sentence.split(/[,;]|\b(?:and|but)\b/i).find(part => shared.test(part));
-}
-
-function discloses(sentence: string, share: number) {
-  const clause = sharedClause(sentence);
-  if (!clause) return false;
-  const [before, after] = clause.split(shared);
-  const verb = before.replace(/\b(?:use[ds]?|based on|written from|rely on|include[ds]?|contain(?:ed|s)?)\s+(?:a |the |any )?$/i, "");
-  if (/\b(?:not|never|no|didn['’]t|weren['’]t|wasn['’]t)\s*$/i.test(verb)) return false;
-  if (/^\s+(?:was|were|is|are) (?:not|never) (?:used|found|present)\b/i.test(after)) return false;
-  return numbers(sentence).includes(share + "%") || (share === 100 && /\bnearly all\b/i.test(sentence));
 }
 
 export function storyProblems(stats: ReportStats, story: Story) {

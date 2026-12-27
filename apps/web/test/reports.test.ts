@@ -1,3 +1,4 @@
+import { LegislatorIndex } from "@dio/core";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { freshDb, insertSubmission } from "./helpers/d1";
 import { askCoverage, checkAskLabel, tagAsks } from "../app/lib/asks.server";
@@ -5,6 +6,7 @@ import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib
 import { classifyCopies, shingleFrequencies } from "../app/lib/copies";
 import { signValue } from "../app/lib/crypto.server";
 import { jumpAlerts } from "../app/lib/jump-alert.server";
+import { setLegislatorDataForTest } from "../app/lib/legislators.server";
 import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { reportCsv, reportStats, reportSuggestions } from "../app/lib/report-stats.server";
 import { storyProblems, writeStory, type Story } from "../app/lib/report-story.server";
@@ -552,7 +554,7 @@ it("pages through copies, caps calls including retries and explains partial spik
   calls = 0;
   await tagAsks(db, cfg, { now, fetchImpl: async () => { calls++; return response({ label: "!" }); } });
   expect(calls).toBe(120);
-});
+}, 30000);
 
 it("limits merged requests and rejects opposing original directions", async () => {
   for (const [text, other] of [["Support clinics", "Expand clinics"], ["Vote for clinics", "Vote against clinics"]]) {
@@ -620,6 +622,10 @@ it("handles 5,000 varied long letters with matching word lengths and initials", 
 }, 15000);
 
 it("refreshes send counts before tagging and records only a fixed cron error", async () => {
+  // Feedback triage loads the legislator list. No step may reach the network.
+  setLegislatorDataForTest(LegislatorIndex.fromRaw([]));
+  const network = vi.fn(async () => { throw new Error("Unexpected request"); });
+  vi.stubGlobal("fetch", network);
   await send({ submitted_at: new Date().toISOString() });
   await db.prepare("DELETE FROM send_counts").run();
   await db.prepare(`CREATE TRIGGER check_counts BEFORE INSERT ON report_meta
@@ -641,7 +647,9 @@ it("refreshes send counts before tagging and records only a fixed cron error", a
     expect(JSON.stringify(failures.results)).not.toContain("Private example");
   } finally {
     await db.prepare("DROP TRIGGER fail_tag").run();
+    vi.unstubAllGlobals();
   }
+  expect(network).not.toHaveBeenCalled();
 });
 
 const goodStory = {

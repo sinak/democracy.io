@@ -93,7 +93,8 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
     void navigate(".", { replace: true, preventScrollReset: true });
   }
   const status = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { status.current?.focus(); }, [actionData]);
+  // A save changes the revision, which remounts the status line below.
+  useEffect(() => { status.current?.focus(); }, [actionData, r.updated_at]);
   const values = actionData?.values;
   const unsaved = editing === r.updated_at || !!values;
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>

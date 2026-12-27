@@ -112,3 +112,20 @@ it("gives manual copy instructions a full row below the link", () => {
   const html = render(<Review {...{ loaderData } as React.ComponentProps<typeof Review>} />);
   expect(html).not.toContain("7.5rem");
 });
+
+it("gives one lead line and adds a section note only when the section leaves the share out", () => {
+  const defense = { ...topic, slug: "defense", name: "Defense", letters: 100, copyShare: 90 };
+  const stats = { ...report.stats, total: 200, copyShare: 50, topics: [defense] };
+  const note = "About 90% of Defense letters used shared text.";
+  const page = (paragraph: string) => render(<ReportArticle report={{ ...report, stats,
+    sections: [{ heading: "Defense bill", paragraphs: [paragraph], topic: "defense", cite: false }] }} />);
+  const header = (html: string) => html.slice(0, html.indexOf("</header>"));
+  const stated = page("Defense led the month. About 90% used shared text.");
+  expect(header(stated).match(/used shared text/g)).toHaveLength(1);
+  expect(header(stated)).toContain(note);
+  expect(stated.split(note)).toHaveLength(2);
+  for (const text of ["Defense made up 90% of letters.", "About 40% used shared text."])
+    expect(page(text).split(note), text).toHaveLength(3);
+  const overall = render(<ReportArticle report={{ ...report, stats: { ...stats, topics: [{ ...defense, copyShare: 10 }] } }} />);
+  expect(header(overall)).toContain("About 50% of letters used shared text.");
+});

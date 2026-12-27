@@ -2,6 +2,7 @@ import { cleanFormField } from "@dio/core";
 import { fingerprint } from "./crypto.server";
 import { heldStatusSql } from "./held-letters.server";
 import { cleanSigner } from "./letter";
+import { relayOutage } from "./message-copy";
 import { logSendError, saveWithRetry, type SendOutcome, type SendRequest } from "./send.server";
 
 const CLAIM_MS = 3600_000;
@@ -10,6 +11,12 @@ const ATTEMPT_MS = 220_000;
 const FIRST_POLL_MS = 500;
 const MAX_POLL_MS = 2_000;
 const MAX_CLAIM_TRIES = 4;
+
+// Allow a day for queue retries, then stop blocking a fresh send if the job was lost.
+export const EXPIRED_CLAIM = `send_claims.expires_at <= ?1
+  AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued'
+                  AND julianday(submitted_at) > julianday(?1) - 1)
+  AND NOT EXISTS (SELECT 1 FROM held_letters WHERE submission_id = send_claims.submission_id AND state != 'notifying')`;
 
 export interface SendGuard {
   secret: string;
@@ -53,6 +60,7 @@ function savedOutcome(userId: SendRequest["userId"], previous: SendOutcome, row:
     outcome = { ...previous, status, captchaUrl: row.delivery_url ?? undefined };
   } else if (status === "success" || status === "queued" || status === "queued_an" || status === "held") {
     outcome = { ...previous, status };
+    if ((status === "held" || status === "queued") && relayOutage(row.delivery_error)) outcome.outage = true;
   } else if (waited || status === "submitted_unconfirmed") {
     outcome = { ...previous, status: "error", error: row.delivery_error ?? undefined };
   } else {
@@ -132,13 +140,15 @@ export async function claimSend(
   let waitDeadline: number | undefined;
   let pendingUntil = 0;
   for (let n = 0; n < MAX_CLAIM_TRIES; n++) {
-    const claim = await take(() => db.prepare(
-      `INSERT INTO send_claims (key, submission_id, expires_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET submission_id = excluded.submission_id, expires_at = excluded.expires_at
-       WHERE send_claims.expires_at <= ?`,
-    ).bind(key, ours.submissionId, expires(now()), new Date(now()).toISOString()));
+    let claim = await take(() => db.prepare("INSERT OR IGNORE INTO send_claims (key, submission_id, expires_at) VALUES (?, ?, ?)")
+      .bind(key, ours.submissionId, expires(now())));
     // A missing table or unavailable D1 shouldn't prevent delivery.
     if (!claim) return {};
+    if (Date.parse(claim.expires_at) <= now()) {
+      claim = await take(() => db.prepare(`UPDATE send_claims SET submission_id = ?2, expires_at = ?3 WHERE key = ?4 AND ${EXPIRED_CLAIM}`)
+        .bind(new Date(now()).toISOString(), ours.submissionId, expires(now()), key));
+      if (!claim) continue;
+    }
     if (claim.submission_id === ours.submissionId) return { key };
 
     previous = { ...ours, submissionId: claim.submission_id };

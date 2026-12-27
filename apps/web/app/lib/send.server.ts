@@ -6,7 +6,7 @@ import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSender
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
-import { holdable, holdStatement } from "./held-letters.server";
+import { CANCELLED_PREFIX, holdable, holdStatement } from "./held-letters.server";
 import { cleanSigner, letterBody, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
 
@@ -57,8 +57,9 @@ export interface SendOutcome {
   submissionId: string;
   bioguideId: string;
   recipientName: string;
-  /** held: the office's form rejected it; it's kept and sent again once the form works (lib/held-letters.server.ts). */
+  /** Held letters wait for another try after a form error or outage. */
   status: DeliveryResult["status"] | "queued" | "held";
+  outage?: boolean;
   captchaUrl?: string;
   error?: string;
   /** The office may have it, but we couldn't record it: there's nothing to copy, claim or list in history. */
@@ -80,12 +81,9 @@ export interface SendDeps {
    * (Phantom answers "Missing parameters ($TOPIC)"). One more try is made with it.
    */
   topicFor?: TopicPicker;
-  /**
-   * Keep letters an office's form rejected, to send again once it's fixed. The secret
-   * encrypts the sender's details while they wait. Unset: a rejection is final.
-   */
+  /** Encrypt the sender's details while a letter waits for another try. */
   hold?: { secret: string };
-  /** Reuse the outcome of the same letter to this office for an hour. */
+  /** Reuse the result for an hour and while delivery is pending in the queue or on hold. */
   guard?: SendGuard;
 }
 
@@ -182,13 +180,13 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       let potc = build();
       const via = ownSenderOffice(r.bioguideId, deps.relay.ownOffices) ? "sender" : undefined;
       // What the row says if this letter can't be queued after all.
-      let unavailable = "";
+      let unavailable: RelayUnavailableError | undefined;
       const attempt = async (): Promise<DeliveryResult | { status: "queued" }> => {
         try {
           return await fillOutForm(deps.relay, potc, submissionId, deps.fetchImpl);
         } catch (err) {
           if (err instanceof RelayUnavailableError && err.retryable && deps.queue) {
-            unavailable = err.message;
+            unavailable = err;
             return { status: "queued" };
           }
           return { status: "error", error: (err as Error).message };
@@ -252,7 +250,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
               result.status,
               "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
               "uid" in result ? (result.uid ?? null) : null,
-              "error" in result ? (result.error ?? null) : null,
+              unavailable?.outage ? unavailable.message : ("error" in result ? result.error ?? null : null),
               req.userId ?? null,
               req.campaign?.campaignId ?? null,
               req.campaign?.letterVersionId ?? null,
@@ -277,9 +275,10 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           try {
             if (!saved) throw new Error("not saved");
             await deps.queue!.send({ kind: "deliver", submissionId, potc, via }, { delaySeconds: 60 });
+            if (unavailable?.outage) outcome.outage = true;
           } catch (err) {
             // Our sender may have submitted it before we lost its answer: keep that, so the person isn't told it failed.
-            const error = via && senderOutcome(unavailable) ? unavailable : `queue_failed: ${(err as Error).message}`.slice(0, 300);
+            const error = via && unavailable && senderOutcome(unavailable.message) ? unavailable.message : `queue_failed: ${(err as Error).message}`.slice(0, 300);
             result = { status: "error", error };
             if (saved) {
               await saveWithRetry(NOT_SAVED, r.bioguideId, () =>
@@ -398,11 +397,13 @@ export async function processQueuedDelivery(
   // A topic an earlier attempt picked is on the row (the queue message itself can't change).
   const f = job.potc.fields;
   const potc = !f.$TOPIC && current?.topic ? { ...job.potc, fields: { ...f, $TOPIC: current.topic } } : job.potc;
+  let outage = false;
   const fill = async (msg: POTCMessage): Promise<DeliveryResult | "retry"> => {
     try {
       return await fillOutForm(relay, msg, job.submissionId, deps.fetchImpl);
     } catch (err) {
       if (err instanceof RelayUnavailableError && err.retryable && attempt < MAX_QUEUE_ATTEMPTS) return "retry";
+      outage = err instanceof RelayUnavailableError && !!err.outage;
       return { status: "error", error: (err as Error).message };
     }
   };
@@ -433,16 +434,25 @@ export async function processQueuedDelivery(
   // sender can be told to use the office's own form.
   const status = result.status === "captcha_needed" ? "error" : result.status;
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
-  // One write for the outcome (and the hold, if the form rejected it), so it can't be half-recorded.
-  const update = deps.db
-    // Only while still queued: a repeated queue delivery mustn't overwrite what another one (or the sender's cancel) recorded.
-    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ? AND delivery_status = 'queued'")
-    .bind(status, error, topic ?? null, job.submissionId);
-  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices)) {
-    const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
-    await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent, Date.now(), own ? "sender" : undefined)]);
-  } else {
-    await update.run();
-  }
+  // Retry the write, never the POST. An overlapping failure may already have made a hold.
+  const stop = status === "success" || status === "queued_an" || error === "submitted_unconfirmed";
+  const hold = !stop && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage) ? deps.hold.secret : null;
+  const saved = await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
+    const update = deps.db.prepare(
+      `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic)
+       WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND (delivery_error LIKE ? OR EXISTS
+         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state != 'notifying'))))`,
+    ).bind(status, error, topic ?? null, job.submissionId, stop ? 1 : 0, `${CANCELLED_PREFIX}%`);
+    if (stop) {
+      await deps.db.batch([update, deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND changes() = 1").bind(job.submissionId)]);
+    } else if (hold) {
+      const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
+      await deps.db.batch([update, await holdStatement(deps.db, hold, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
+    } else {
+      await update.run();
+    }
+  });
+  // Only a letter we'd hold is known to have failed, so only that one can safely run again.
+  if (!saved && hold) throw new Error(NOT_SAVED);
   return "done";
 }

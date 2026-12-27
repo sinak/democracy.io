@@ -1,7 +1,4 @@
-// Letters an office's contact form rejected, kept so we can send them again once the
-// form is fixed (Sina, 2026-12-13). The sender is told on /sent that we usually fix
-// broken forms within a day or two and that we'll email them when it's delivered.
-//
+// Letters kept after a form rejection or a delivery outage.
 // How a held letter goes out again:
 // - The hourly cron picks one letter per office as a probe when one is due (6h, 12h,
 //   then daily; a failed probe pushes back the whole office), or sooner when someone
@@ -16,14 +13,10 @@
 //   now has a CAPTCHA, we stop and email the sender how to reach the office.
 // - The outcome is recorded before the email; the row (and the sender's details) is
 //   deleted once the email has gone, and a failed email is tried again hourly.
-//
-// Only "error has occurred while filling out the remote form" is held: the
-// answer a broken Senate form gives. Anything else (a missing field, our relay, a
-// CAPTCHA) stays a final failure, and TEST sends are never held.
 import { RECAPTCHA_OFFICES, ownSenderOffice, phantomHandsOff, noFormOffice, type POTCMessage } from "@dio/core";
 import { HOLD_DAYS } from "./constants";
 import { openValue, randomToken, sealValue } from "./crypto.server";
-import { unconfirmedNote } from "./message-copy";
+import { relayOutage, unconfirmedNote } from "./message-copy";
 import { simpleHtml } from "./email-html";
 import { AN_ASSUMED_PREFIX, FORM_FILL_ERROR, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { missingTopic } from "./send.server";
@@ -46,16 +39,19 @@ const NOTIFY_LEASE_MINUTES = 10;
 const NOTIFY_GRACE_DAYS = 3;
 
 const TEST_SUBJECT = /^\s*TEST - please ignore/i;
+const FORM_ERROR_TEXT = "An error has occurred while filling out the remote form.";
 
 /** Whether a failed delivery should be kept and sent again later. */
-export function holdable(bioguideId: string, error: string | undefined | null, subject?: string | null, ownOffices?: ReadonlySet<string>): boolean {
-  if (noFormOffice(bioguideId) || phantomHandsOff(bioguideId, ownOffices)) return false;
+export function holdable(bioguideId: string, error: string | undefined | null, subject?: string | null, ownOffices?: ReadonlySet<string>, outage = false): boolean {
+  if (noFormOffice(bioguideId)) return false;
   if (subject && TEST_SUBJECT.test(subject)) return false;
-  return FORM_FILL_ERROR.test(error ?? "");
+  return outage || (!phantomHandsOff(bioguideId, ownOffices) && FORM_FILL_ERROR.test(error ?? ""));
 }
 
 export interface HeldPayload {
   potc: POTCMessage;
+  /** A successful send clears delivery_error before we can retry a failed email. */
+  outage?: boolean;
 }
 
 export interface QueuedResend {
@@ -82,20 +78,21 @@ export function nextTryAfter(attempts: number, now: number): string {
  * The statement that holds a letter, run in the same batch as (and after) the write to
  * its message_submissions row. It holds nothing if that row doesn't exist.
  */
-export async function holdStatement(db: D1Database, secret: string, submissionId: string, potc: POTCMessage, now = Date.now(), via?: "sender") {
-  const payload = await sealValue(secret, PURPOSE, { potc } satisfies HeldPayload, submissionId);
+export async function holdStatement(db: D1Database, secret: string, submissionId: string, potc: POTCMessage, now = Date.now(), via?: "sender", queuedError?: string | null) {
+  const payload = await sealValue(secret, PURPOSE, { potc, outage: relayOutage(queuedError) || undefined } satisfies HeldPayload, submissionId);
   return db
     .prepare(
       `INSERT INTO held_letters (submission_id, bioguide_id, payload, state, attempts, next_try_at, created_at, expires_at, via)
        SELECT ?1, ?2, ?3, 'waiting', 0,
               -- Not before the office's own next try: a new letter mustn't cut its backoff short.
               max(?4, coalesce((SELECT max(next_try_at) FROM held_letters WHERE bioguide_id = ?2 AND state = 'waiting'), ?4)), ?5, ?6, ?7
-       -- Only for a failed message the sender hasn't cancelled (a repeated queue delivery can't bring one back).
-       WHERE EXISTS (SELECT 1 FROM message_submissions WHERE id = ?1 AND delivery_status = 'error'
+       -- Only the job that changed the queued row can create a hold.
+       WHERE (?8 = 0 OR changes() = 1)
+         AND EXISTS (SELECT 1 FROM message_submissions WHERE id = ?1 AND delivery_status = 'error'
                      AND coalesce(delivery_error, '') != 'submitted_unconfirmed' AND coalesce(delivery_error, '') NOT LIKE '${CANCELLED_PREFIX}%')
        ON CONFLICT (submission_id) DO NOTHING`,
     )
-    .bind(submissionId, potc.bio_id, payload, nextTryAfter(0, now), iso(now), iso(now + HOLD_DAYS * 86400_000), via ?? null);
+    .bind(submissionId, potc.bio_id, payload, nextTryAfter(0, now), iso(now), iso(now + HOLD_DAYS * 86400_000), via ?? null, queuedError === undefined ? 0 : 1);
 }
 
 export interface Office {
@@ -143,17 +140,19 @@ function mail(to: string, subject: string, paragraphs: string[], button?: { labe
 }
 
 /** Never words the sender typed (anyone can type anyone's email), only who it went to and when. */
-export function deliveredEmail(to: string, recipient: string, sentAt: string): OutgoingEmail {
+export function deliveredEmail(to: string, recipient: string, sentAt: string, outage = false): OutgoingEmail {
   return mail(to, `Your message to ${recipient} was delivered`, [
     `Good news: your message to ${recipient} has been delivered.`,
-    `You wrote it on Democracy.io on ${day(sentAt)}, when we couldn't get it through the office's contact form. That works again, so we sent your message for you. You don't need to do anything else.`,
+    outage ? `Our delivery service was down when you wrote on ${day(sentAt)}. We saved your message and sent it later.`
+      : `You wrote it on Democracy.io on ${day(sentAt)}, when we couldn't get it through the office's contact form. That works again, so we sent your message for you. You don't need to do anything else.`,
     "Thank you for speaking up.",
   ]);
 }
 
-export function queuedAnEmail(to: string, recipient: string, sentAt: string): OutgoingEmail {
+export function queuedAnEmail(to: string, recipient: string, sentAt: string, outage = false): OutgoingEmail {
   return mail(to, `Your message to ${recipient} is on its way`, [
-    `The message you wrote on Democracy.io on ${day(sentAt)} to ${recipient} couldn't go through the office's contact form right away.`,
+    outage ? `Our delivery service was down when you wrote on ${day(sentAt)}. We saved your message and tried again.`
+      : `The message you wrote on Democracy.io on ${day(sentAt)} to ${recipient} couldn't go through the office's contact form right away.`,
     "We've handed it to Action Network, the service that delivers your message to the office. It usually arrives within about 6 hours. We don't get a confirmation when it arrives.",
     "You don't need to do anything else. We've deleted the contact details we kept to send it.",
     "Thank you for speaking up.",
@@ -166,9 +165,10 @@ export function gaveUpEmail(
   sentAt: string,
   office: Office | null,
   why: GaveUpReason,
+  outage = false,
 ): OutgoingEmail {
   const reasons: Record<typeof why, string> = {
-    expired: `Democracy.io still couldn't get it through the office's contact form after ${HOLD_DAYS} days of trying, so we've stopped.`,
+    expired: outage ? `We stopped trying after ${HOLD_DAYS} days.` : `Democracy.io still couldn't get it through the office's contact form after ${HOLD_DAYS} days of trying, so we've stopped.`,
     no_form: "The office no longer has a contact form we can send to.",
     captcha: "The office's contact form now asks people to prove they're a person, which we can't do for you.",
   };
@@ -185,7 +185,8 @@ export function gaveUpEmail(
     to,
     `We couldn't deliver your message to ${recipient}`,
     [
-      `We're sorry: we couldn't deliver the message you wrote on Democracy.io on ${day(sentAt)} to ${recipient}. ${reasons[why]}`,
+      outage ? `Our delivery service was down when you wrote to ${recipient} on ${day(sentAt)}. ${reasons[why]}`
+        : `We're sorry: we couldn't deliver the message you wrote on Democracy.io on ${day(sentAt)} to ${recipient}. ${reasons[why]}`,
       reach,
       "We've deleted the contact details we kept to send it.",
     ],
@@ -205,11 +206,12 @@ interface HeldRow {
   recipient_name: string | null;
   submitted_at: string | null;
   delivery_status: string | null;
+  delivery_error: string | null;
 }
 
 // LEFT JOIN: a held row whose message record is gone must still be swept.
 const ROW_SQL = `SELECT h.submission_id, h.bioguide_id, h.via, h.payload, h.attempts, h.expires_at, h.notify, h.outcome_at, h.created_at,
-    m.recipient_name, m.submitted_at, m.delivery_status
+    m.recipient_name, m.submitted_at, m.delivery_status, m.delivery_error
   FROM held_letters h LEFT JOIN message_submissions m ON m.id = h.submission_id`;
 
 async function open(deps: HeldDeps, row: HeldRow) {
@@ -227,23 +229,25 @@ const lease = (deps: HeldDeps) => iso(nowOf(deps) + NOTIFY_LEASE_MINUTES * 60_00
 async function notify(deps: HeldDeps, row: HeldRow) {
   const payload = await open(deps, row);
   const to = payload?.potc.fields.$EMAIL;
+  const outage = payload?.outage || relayOutage(row.delivery_error);
   const recipient = row.recipient_name ?? row.bioguide_id;
   const sentAt = row.submitted_at ?? row.created_at;
   if (deps.send && to && row.notify) {
     try {
-      if (row.notify === "delivered") await deps.send(deliveredEmail(to, recipient, sentAt));
-      else if (row.notify === "queued_an") await deps.send(queuedAnEmail(to, recipient, sentAt));
+      if (row.notify === "delivered") await deps.send(deliveredEmail(to, recipient, sentAt, outage));
+      else if (row.notify === "queued_an") await deps.send(queuedAnEmail(to, recipient, sentAt, outage));
       else {
         // No link to the letter: the address was typed, not proven, and they may not have asked for a copy.
         const office = (await deps.office?.(row.bioguide_id).catch(() => null)) ?? null;
         if (row.notify === "submitted_unconfirmed") {
           await deps.send(mail(to, `An update on your message to ${recipient}`, [
-            `When you wrote to ${recipient} on Democracy.io on ${day(sentAt)}, the office's form wasn't working. We saved your message and tried again.`,
+            outage ? `Our delivery service was down when you wrote to ${recipient} on ${day(sentAt)}. We saved your message and tried again.`
+              : `When you wrote to ${recipient} on Democracy.io on ${day(sentAt)}, the office's form wasn't working. We saved your message and tried again.`,
             unconfirmedNote(office?.phone),
             "We've deleted the contact details we kept to send it.",
           ]));
         } else {
-          await deps.send(gaveUpEmail(to, recipient, sentAt, office, row.notify));
+          await deps.send(gaveUpEmail(to, recipient, sentAt, office, row.notify, outage));
         }
       }
     } catch (err) {
@@ -306,18 +310,18 @@ async function claimAndQueue(deps: HeldDeps, submissionId: string, { delaySecond
 }
 
 /**
- * Only form-fill errors were ever held. For verified offices, assume Action Network
- * queued the job. Revoke any in-flight claim in the same batch as the handoff
- * so a late Phantom response can't replace it. The hourly job leases the email.
+ * Only a form-fill error is evidence of a handoff. Revoke the claim in the same
+ * batch so a late response cannot replace it.
  */
 async function retireRecaptchaHolds(db: D1Database, ts: string, ownOffices?: ReadonlySet<string>) {
   const ids = JSON.stringify(RECAPTCHA_OFFICES.filter((id) => !noFormOffice(id) && phantomHandsOff(id, ownOffices)));
   const held = "via IS NULL AND bioguide_id IN (SELECT value FROM json_each(?)) AND state IN ('waiting', 'queued', 'sending') AND notify IS NULL";
   await db.batch([
-    db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ? || coalesce(delivery_error, '')
-                WHERE delivery_status = 'error' AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(AN_ASSUMED_PREFIX, ids),
+    db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ?
+                WHERE delivery_status = 'error' AND instr(lower(delivery_error), ?) > 0
+                  AND id IN (SELECT submission_id FROM held_letters WHERE ${held})`).bind(AN_ASSUMED_PREFIX + FORM_ERROR_TEXT, FORM_FILL_ERROR.source, ids),
     db.prepare(`UPDATE held_letters SET state = 'notifying', notify = 'queued_an', outcome_at = ?, claim = NULL, next_try_at = ?
-                WHERE ${held}`).bind(ts, ts, ids),
+                WHERE ${held} AND EXISTS (SELECT 1 FROM message_submissions WHERE id = held_letters.submission_id AND delivery_status = 'queued_an')`).bind(ts, ts, ids),
   ]);
 }
 
@@ -391,9 +395,10 @@ export async function runHeldLetters(deps: HeldDeps): Promise<{ probed: string[]
   return { probed, gaveUp };
 }
 
-/** Admin "Try again now" after a form fix: queues one probe for the office now, unless one is already out. */
+/** Admin "Try again now" queues one probe unless one is already out. */
 export async function retryOfficeNow(deps: HeldDeps, bioguideId: string): Promise<"queued" | "busy" | "none"> {
-  const route = phantomHandsOff(bioguideId, deps.relay.ownOffices) ? "AND via = 'sender'" : "";
+  const route = phantomHandsOff(bioguideId, deps.relay.ownOffices)
+    ? "AND (via = 'sender' OR EXISTS (SELECT 1 FROM message_submissions WHERE id = held_letters.submission_id AND delivery_error LIKE 'Relay %'))" : "";
   const ts = iso(nowOf(deps));
   const busy = await deps.db.prepare(`SELECT 1 AS x FROM held_letters WHERE bioguide_id = ? AND state IN ('queued', 'sending') ${route} LIMIT 1`).bind(bioguideId).first();
   if (busy) return "busy";
@@ -430,7 +435,7 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
   }
   const relay = row.via === "sender" ? pinSender(deps.relay, row.bioguide_id) : deps.relay;
   // A probe already in the queue before the list changed can arrive before cron.
-  if (phantomHandsOff(row.bioguide_id, relay.ownOffices)) {
+  if (phantomHandsOff(row.bioguide_id, relay.ownOffices) && FORM_FILL_ERROR.test(row.delivery_error ?? "")) {
     await retireRecaptchaHolds(deps.db, iso(now), deps.relay.ownOffices);
     return;
   }
@@ -461,8 +466,9 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     try {
       return await fillOutForm(relay, msg, row.submission_id, deps.fetchImpl);
     } catch (err) {
-      if (err instanceof RelayUnavailableError) return "unreachable";
-      throw err;
+      if (!(err instanceof RelayUnavailableError)) throw err;
+      if (err.outage === "unreachable" || ownSenderOffice(row.bioguide_id, relay.ownOffices)) return "unreachable";
+      return { status: "error", error: err.message };
     }
   };
   let result = await fill(potc);
@@ -479,17 +485,18 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     return;
   }
   if (result === "unreachable") {
-    // Our relay or Phantom is down: says nothing about the form. Try again in an hour, without using up a try.
+    // Phantom never got the request. Our own sender also deduplicates by submission ID.
     await deps.db
       .prepare(`UPDATE held_letters SET state = 'waiting', claim = NULL, next_try_at = ? WHERE ${mine}`)
       .bind(iso(now + 3600_000), row.submission_id, job.claim)
       .run();
     return;
   }
-  if (result.status === "success" || result.error === "submitted_unconfirmed") {
+  if (result.status === "success" || result.status === "queued_an" || result.error === "submitted_unconfirmed") {
     // A submit may have reached the office. Never retry the letter, even if the email fails.
     const delivered = result.status === "success";
-    const notice = delivered ? "delivered" : "submitted_unconfirmed";
+    const notice = delivered ? "delivered" : result.status === "queued_an" ? "queued_an" : "submitted_unconfirmed";
+    const error = notice === "queued_an" ? AN_ASSUMED_PREFIX + FORM_ERROR_TEXT : result.error ?? null;
     const record = () =>
       deps.db.batch([
         deps.db
@@ -500,12 +507,13 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
             `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, delivery_url = NULL, topic = coalesce(?, topic)
              WHERE id = ? AND EXISTS (SELECT 1 FROM held_letters WHERE submission_id = ? AND state = 'notifying' AND notify = ?)`,
           )
-          .bind(delivered ? "success" : "error", delivered ? null : notice, potc.fields.$TOPIC ?? null, row.submission_id, row.submission_id, notice),
+          .bind(result.status, error, potc.fields.$TOPIC ?? null, row.submission_id, row.submission_id, notice),
       ]);
     const r = await record().catch(() => record());
     if (!r[0].meta.changes) return;
     await notify(deps, { ...row, notify: notice, outcome_at: iso(nowOf(deps)) });
-    if (delivered && job.probe) await releaseOffice(deps, row.bioguide_id);
+    // A handoff also shows the outage is over.
+    if (notice !== "submitted_unconfirmed" && job.probe) await releaseOffice(deps, row.bioguide_id);
     return;
   }
   if (result.status === "captcha_needed" || result.error === "captcha_required") {
@@ -513,14 +521,22 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     await finish(deps, row, "captcha", job.claim);
     return;
   }
-  // Still broken. Push back the whole office, not just this letter, so it's tried on the schedule.
-  // The office's round, not this letter's: probes rotate through its letters.
+  // A 5xx can follow a submission. Back off for the whole office, just as for a form error.
+  // Probes rotate through the office's letters.
   const round = (await deps.db.prepare("SELECT max(attempts) AS n FROM held_letters WHERE bioguide_id = ?").bind(row.bioguide_id).first<{ n: number | null }>())?.n ?? 0;
   const next = nextTryAfter(round + 1, now);
-  await deps.db.batch([
+  const backoff = [
     deps.db.prepare(`UPDATE held_letters SET state = 'waiting', claim = NULL, next_try_at = ?, attempts = attempts + 1 WHERE ${mine}`).bind(next, row.submission_id, job.claim),
     deps.db.prepare("UPDATE held_letters SET next_try_at = max(next_try_at, ?) WHERE bioguide_id = ? AND state = 'waiting'").bind(next, row.bioguide_id),
-  ]);
+  ];
+  // A later reCAPTCHA listing can turn this answer into a handoff. The payload remembers the outage.
+  if (relayOutage(row.delivery_error) && FORM_FILL_ERROR.test(result.error ?? "")) {
+    backoff.unshift(deps.db.prepare(
+      `UPDATE message_submissions SET delivery_error = ? WHERE id = ? AND delivery_status = 'error'
+       AND EXISTS (SELECT 1 FROM held_letters WHERE ${mine} AND via IS NULL)`,
+    ).bind(FORM_ERROR_TEXT, row.submission_id, row.submission_id, job.claim));
+  }
+  await deps.db.batch(backoff);
 }
 
 /** An office's form delivered its probe: queue the rest of its letters now, 15 seconds apart. */

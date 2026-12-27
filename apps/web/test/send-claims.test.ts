@@ -504,6 +504,18 @@ async function rejectWrite(operation: string, run: () => Promise<void>) {
   }
 }
 
+it("acknowledges the queue after a successful submit even if D1 rejects the result", async () => {
+  const { deps } = service(busy);
+  const jobs: QueuedDelivery[] = [];
+  deps.queue = { send: async job => void jobs.push(job) };
+  await sendMessages(letter(crypto.randomUUID()), deps);
+  const retry = service();
+  await rejectWrite("UPDATE", async () => {
+    expect(await processQueuedDelivery(retry.deps, jobs[0], 1)).toBe("done");
+  });
+  expect(retry.calls).toHaveLength(1);
+});
+
 it.each(["failure", "hold", "captcha"])("releases an unsaved %s for a fresh attempt", async kind => {
   const req = letter("Please support smaller classes. " + kind);
   const { deps } = service(kind === "hold" ? broken : kind === "captcha" ? captcha : () => failure());
@@ -671,4 +683,48 @@ it("contacts another office while waiting and counts a reused result as started"
   expect(outcomes[1]).toMatchObject(other);
   expect(calls).toHaveLength(1);
   await expect(sendMessages({ ...req, recipients: [invalid] }, deps)).rejects.toThrow("cannot prepare");
+});
+
+it.each(["cleanup", "send"])("expires a lost queue job after 24 hours on %s", async path => {
+  const req = letter(crypto.randomUUID());
+  const { deps } = service(busy);
+  deps.guard = { secret, now: () => Date.now() - 26 * 3600_000 };
+  deps.queue = { send: async () => {} };
+  const [first] = await sendMessages(req, deps);
+  const age = (hours: number) => db.prepare("UPDATE message_submissions SET submitted_at = ? WHERE id = ?")
+    .bind(new Date(Date.now() - hours * 3600_000).toISOString(), first.submissionId).run();
+  await age(23);
+  const retry = service();
+  expect((await sendMessages(req, retry.deps))[0].submissionId).toBe(first.submissionId);
+  await age(24);
+  if (path === "cleanup") {
+    await runScheduledJobs({ DB: db }, "0 * * * *");
+    expect(await claimFor(first.submissionId) === null).toBe(true);
+  }
+  expect((await sendMessages(req, retry.deps))[0].status).toBe("success");
+  expect(retry.calls).toHaveLength(1);
+});
+
+it("keeps the same claim through queue retries, an outage hold and cleanup until cancellation on /sent", async () => {
+  const req = letter(crypto.randomUUID());
+  const { deps, calls } = service(busy);
+  const jobs: QueuedDelivery[] = [];
+  deps.hold = { secret };
+  deps.queue = { send: async job => void jobs.push(job) };
+  deps.guard = { secret, now: () => Date.now() - 3 * 3600_000 };
+  const [first] = await sendMessages(req, deps);
+  deps.guard = { secret };
+  await runScheduledJobs({ DB: db }, "0 * * * *");
+  expect(await sendMessages(req, deps)).toMatchObject([{ status: "queued", submissionId: first.submissionId }]);
+  await processQueuedDelivery(deps, jobs[0], 8);
+  await runScheduledJobs({ DB: db }, "0 * * * *");
+  expect(await sendMessages(req, deps)).toMatchObject([{ status: "held", submissionId: first.submissionId }]);
+  expect(calls).toHaveLength(2);
+  const r = await newReceipt([first], null, false);
+  const request = new Request("https://site.test/sent", { method: "POST", body: new URLSearchParams({ r, id: first.submissionId, intent: "cancel-held" }) });
+  await expect(sentAction({ request } as never)).rejects.toMatchObject({ status: 302 });
+  expect((await receiptFor([first]))[0].status).toBe("cancelled");
+  const [next] = await sendMessages(req, service().deps);
+  expect(next.status).toBe("success");
+  expect(next.submissionId).not.toBe(first.submissionId);
 });

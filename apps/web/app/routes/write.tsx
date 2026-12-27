@@ -312,6 +312,7 @@ export async function action({ request }: Route.ActionArgs) {
         const { status, recipientName: name } = kept[index];
         return notSentStatus(status) ? [{ name, status, index, phone: l.phone, contactUrl: user ? l.contactUrl ?? l.website : undefined }] : [];
       }),
+      delayed: kept.flatMap((o, index) => o.outage ? [index] : []),
       queuedWithAn: kept.filter((o) => o.status === "queued_an").map((o) => o.recipientName),
       recipients: offices.map((l) => officeFields(l).MEMBER), submissionIds: kept.map((o) => o.submissionId),
     }).catch(() => {});

@@ -7,7 +7,7 @@ vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
 import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
-import { formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
+import { MAX_QUEUE_ATTEMPTS, formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
   deliveredEmail,
@@ -23,6 +23,7 @@ import {
   type QueuedResend,
 } from "../app/lib/held-letters.server";
 import { messageHistory } from "../app/lib/account.server";
+import { deleteAccount } from "../app/lib/auth.server";
 import { openValue, sealValue } from "../app/lib/crypto.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
@@ -490,7 +491,7 @@ describe("sending held letters again", () => {
     expect(sent).toHaveLength(0);
     expect((await status(a.submissionId))!.delivery_status).toBe("error");
 
-    const down = deps({ answer: () => new Response("bad gateway", { status: 502 }) });
+    const down = deps({ answer: () => unreachable("ECONNREFUSED") });
     await retryOfficeNow(down.d, "S001194");
     await processResend(down.d, down.queued[0].body);
     row = await heldRow(a.submissionId);
@@ -727,5 +728,261 @@ describe("emails", () => {
     expect(await openValue(s.length ? "k".repeat(32) : "", "p", s, "id1")).toEqual({ a: 1 });
     expect(await openValue("k".repeat(32), "q", s, "id1")).toBeNull();
     expect(await openValue("k".repeat(32), "p", `${s.slice(0, -2)}AA`, "id1")).toBeNull();
+  });
+});
+
+const unreachable = (code: string) => json({ error: "upstream_unreachable", code }, 502);
+const down = () => json({}, 500);
+
+async function queueLetter(office = hirono, answer = down, test = false) {
+  const jobs: QueuedDelivery[] = [];
+  const input = req([office]);
+  if (test) input.subject = "TEST - please ignore";
+  const consumer = { db, relay, hold: { secret: HOLD_SECRET }, fetchImpl: fakeRelay(answer) };
+  const [out] = await sendMessages(input, {
+    ...consumer, defaultCampaignTag: "d", queue: { send: async job => void jobs.push(job) },
+  });
+  expect(out.status).toBe("queued");
+  return { consumer, job: jobs[0], id: out.submissionId };
+}
+
+describe("delivery outages", () => {
+  it.each([
+    ["success", null, { status: "success" }],
+    ["queued_an", `an_assumed: ${FORM_ERROR}`, { status: "error", message: FORM_ERROR }],
+    ["error", "submitted_unconfirmed", { status: "error", message: "submitted_unconfirmed" }],
+  ] as const)("stops a hold when an overlapping delivery reports %s (%s)", async (delivery_status, delivery_error, answer) => {
+    const office = delivery_status === "queued_an" ? { ...hirono, bioguideId: "B001243" } : hirono;
+    const { consumer, job, id } = await queueLetter(office);
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      return json(answer);
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, 1);
+    expect(held).toBe("waiting");
+    expect(await status(id)).toEqual({ delivery_status, delivery_error });
+    expect(await retryOfficeNow(deps().d, office.bioguideId)).toBe("none");
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("doesn't restore a hold deleted with the account when both deliveries fail alike", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      await deleteAccount(db, id);
+      return down();
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS);
+    expect(held).toBe("waiting");
+    expect((await status(id))?.delivery_error).toBe("Relay returned 500");
+    expect((await heldRow(id))?.state).toBeUndefined();
+  });
+
+  it("doesn't send or hold a letter still in the queue when the account is deleted", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    await deleteAccount(db, id);
+    let calls = 0;
+    const fetchImpl = fakeRelay(() => (calls++, down()));
+    expect(await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS)).toBe("done");
+    expect(calls).toBe(0);
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("records a letter that went out while its account was being deleted", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    const fetchImpl = fakeRelay(async () => {
+      await deleteAccount(db, id);
+      return json({ status: "success" });
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, 1);
+    expect(await status(id)).toEqual({ delivery_status: "success", delivery_error: null });
+  });
+
+  it("doesn't run the job again after an answer we can't read, even if it couldn't be recorded", async () => {
+    const { consumer, job } = await queueLetter();
+    const broken = new Proxy(db, {
+      get: (d, k) => k === "prepare" ? (sql: string) => {
+        if (sql.trim().startsWith("UPDATE")) throw new Error("D1 down");
+        return d.prepare(sql);
+      } : (d as any)[k].bind(d),
+    });
+    const fetchImpl = fakeRelay(() => new Response('{"status":"success"'));
+    expect(await processQueuedDelivery({ ...consumer, db: broken, fetchImpl }, job, 1)).toBe("done");
+  });
+
+  it("runs the job again when a failed letter couldn't be put on hold", async () => {
+    const { consumer, job, id } = await queueLetter();
+    const broken = new Proxy(db, {
+      get: (d, k) => k === "batch" ? async () => { throw new Error("D1 down"); } : (d as any)[k].bind(d),
+    });
+    await expect(processQueuedDelivery({ ...consumer, db: broken }, job, MAX_QUEUE_ATTEMPTS)).rejects.toThrow();
+    expect((await status(id))?.delivery_status).toBe("queued");
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS + 1);
+    expect((await heldRow(id))?.state).toBe("waiting");
+  });
+
+  it("releases the rest of a reCAPTCHA office's letters after one is handed over", async () => {
+    const office = { ...hirono, bioguideId: "B001243" };
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { consumer, job, id } = await queueLetter(office);
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      ids.push(id);
+    }
+    const { d, queued } = deps({ answer: () => json({ status: "error", message: FORM_ERROR }) });
+    expect(await retryOfficeNow(d, office.bioguideId)).toBe("queued");
+    await processResend(d, queued[0].body);
+    expect(queued.map(q => q.body.submissionId).sort()).toEqual(ids.sort());
+  });
+
+  it("keeps the letter after the last 500, then releases the office only on success", async () => {
+    const { job, consumer, id } = await queueLetter();
+    expect(await processQueuedDelivery(consumer, job, 1)).toBe("retry");
+    expect(await heldRow(id)).toBeNull();
+    expect(await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS)).toBe("done");
+    expect(await status(id)).toEqual({ delivery_status: "error", delivery_error: "Relay returned 500" });
+    const row = await heldRow(id);
+    expect(row?.state).toBe("waiting");
+    const start = Date.parse(row.created_at);
+    expect(Date.parse(row.expires_at) - start).toBe(14 * 86400_000);
+    expect(Date.parse(row.next_try_at) - start).toBe(6 * 3600_000);
+    const other = await queueLetter();
+    await processQueuedDelivery(consumer, other.job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, seen, sent } = deps({ answer: () => json({ status: "success" }), now: () => start + 7 * 3600_000 });
+    await runHeldLetters(d);
+    expect(queued.map(q => q.body.submissionId)).toEqual([id]);
+    await processResend({ ...d, send: async () => { throw new Error(); } }, queued[0].body);
+    expect(queued.map(q => q.body.submissionId)).toEqual([id, other.id]);
+    expect((await status(id))?.delivery_status).toBe("success");
+    await runHeldLetters({ ...d, now: () => start + 9 * 3600_000 });
+    expect(seen).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].html).not.toMatch(/contact form|works again/);
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it.each([500, 502, 503])("counts a %i on a held resend and backs off for the office", async code => {
+    const { submissionId } = await holdOne();
+    await holdOne();
+    const { d, queued } = deps({ answer: () => new Response(null, { status: code }) });
+    let now = Date.now() + 7 * 3600_000;
+    for (const hours of [12, 24]) {
+      await runHeldLetters({ ...d, now: () => now });
+      await processResend({ ...d, now: () => now }, queued.shift()!.body);
+      const rows = (await db.prepare("SELECT next_try_at FROM held_letters").all()).results;
+      expect(rows.map(r => Date.parse(String(r.next_try_at)) - now)).toEqual([hours * 3600_000, hours * 3600_000]);
+      now += hours * 3600_000;
+    }
+    expect((await heldRow(submissionId)).attempts).toBe(1);
+  });
+
+  it.each(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "530"])("retries hourly when Phantom wasn't reached (%s)", async code => {
+    const answer = () => code === "530" ? json({}, 530) : unreachable(code);
+    const { consumer, job, id } = await queueLetter(hirono, answer);
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const now = Date.now() + 7 * 3600_000;
+    const { d, queued } = deps({ answer, now: () => now });
+    await runHeldLetters(d);
+    expect(queued).toHaveLength(1);
+    await processResend(d, queued[0].body);
+    expect(await heldRow(id)).toMatchObject({ state: "waiting", attempts: 0, next_try_at: new Date(now + 3600_000).toISOString() });
+  });
+
+  it("retires an outage hold if the form fails before the office joins the reCAPTCHA list", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, sent, seen } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
+    await retryOfficeNow(d, hirono.bioguideId);
+    await processResend(d, queued[0].body);
+    expect((await status(id))?.delivery_error).toBe(FORM_ERROR);
+    RECAPTCHA_OFFICES.push(hirono.bioguideId);
+    try {
+      await runHeldLetters(d);
+    } finally {
+      RECAPTCHA_OFFICES.pop();
+    }
+    expect((await status(id))?.delivery_status).toBe("queued_an");
+    expect(await heldRow(id)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).toContain("Action Network");
+  });
+
+  it("sends a reCAPTCHA office's outage hold and stops only after Phantom's handoff", async () => {
+    const office = { ...hirono, bioguideId: "B001243" };
+    const { consumer, job, id } = await queueLetter(office);
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, seen, queued, sent } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
+    await runHeldLetters(d);
+    expect(sent).toHaveLength(0);
+    expect(await retryOfficeNow(d, office.bioguideId)).toBe("queued");
+    await runHeldLetters(d);
+    await processResend(d, queued[0].body);
+    await processResend(d, queued[0].body);
+    expect(seen).toHaveLength(1);
+    expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
+    expect(await heldRow(id)).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).toContain("Action Network");
+    expect(sent[0].text).not.toMatch(/contact form|was delivered/);
+  });
+
+  it("emails other ways to reach the office after 14 days without blaming the form", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, sent } = deps({ now: () => Date.now() + 14 * 86400_000 });
+    expect((await runHeldLetters(d)).gaveUp).toBe(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).toMatch(/14 days/);
+    expect(sent[0].text).not.toMatch(/through the office's contact form/);
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("ends a timed-out resend without releasing another letter", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const other = await queueLetter();
+    await processQueuedDelivery(consumer, other.job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, sent } = deps({ answer: () => unreachable("TIMEOUT") });
+    await retryOfficeNow(d, hirono.bioguideId);
+    await processResend(d, queued[0].body);
+    expect((await status(id))?.delivery_error).toBe("submitted_unconfirmed");
+    expect(await heldRow(id)).toBeNull();
+    expect(queued).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).not.toContain("form wasn't working");
+    expect(sent[0].text).toContain("We won't try again");
+  });
+
+  it("doesn't hold a late 500 after another copy of the job recorded a final rejection", async () => {
+    const { consumer, job, id } = await queueLetter();
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery({ ...consumer, fetchImpl: fakeRelay(() => json({}, 400)) }, job, MAX_QUEUE_ATTEMPTS);
+      return down();
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS);
+    expect((await status(id))?.delivery_error).toBe("HTTP 400");
+    expect((await heldRow(id))?.state).toBeUndefined();
+  });
+
+  it("excludes tests, no-form offices, bad requests and configuration errors", async () => {
+    const { consumer, job } = await queueLetter(hirono, down, true);
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const listed = await queueLetter({ ...hirono, bioguideId: "Z000001" });
+    await processQueuedDelivery(consumer, listed.job, MAX_QUEUE_ATTEMPTS);
+    expect((await status(listed.id))?.delivery_error).toBe("no_contact_form");
+    for (const last of [{ relay: {} }, { fetchImpl: fakeRelay(() => json({ message: "Relay returned 500" }, 401)) }]) {
+      const next = await queueLetter();
+      expect(await processQueuedDelivery({ ...consumer, ...last }, next.job, MAX_QUEUE_ATTEMPTS)).toBe("done");
+    }
+    expect(await db.prepare("SELECT count(*) FROM held_letters").first("count(*)")).toBe(0);
   });
 });

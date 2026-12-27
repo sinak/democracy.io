@@ -21,15 +21,18 @@ export function messageHistory(db: D1Database, userId: string) {
                 WHEN 'over_limit' THEN ' (not sent because the message is too long)'
                 WHEN 'subject_over_limit' THEN ' (not sent because the subject is too long)'
                 WHEN 'submitted_unconfirmed' THEN ' (the office didn''t confirm it arrived)'
-                WHEN 'error' THEN ' (didn''t go through)'
-                WHEN 'held' THEN ' (waiting for a form fix)'
+                WHEN 'error' THEN CASE WHEN outage
+                                       THEN ' (didn''t go through because the delivery service was down)' ELSE ' (didn''t go through)' END
+                WHEN 'held' THEN CASE WHEN outage THEN ' (waiting because the delivery service was down)'
+                                      ELSE ' (waiting for a form fix)' END
                 WHEN 'cancelled' THEN ' (not sent: you cancelled it)'
-                WHEN 'queued' THEN ' (sending)'
+                WHEN 'queued' THEN CASE WHEN outage THEN ' (retrying because the delivery service was down)' ELSE ' (sending)' END
                 WHEN 'queued_an' THEN ' (' || ? || ')'
                 WHEN 'captcha_needed' THEN ' (not sent: the office''s "are you a person" check wasn''t finished)'
                 ELSE '' END, ', ') AS recipients,
               max(is_public) AS is_public
-       FROM (SELECT m.*, ${heldStatusSql("m.")} AS status
+       FROM (SELECT m.*, ${heldStatusSql("m.")} AS status,
+                    delivery_error GLOB 'Relay returned 5[0-9][0-9]*' OR delivery_error GLOB 'Relay unreachable:*' AS outage
              FROM message_submissions m WHERE m.user_id = ? ORDER BY m.batch_id, coalesce(m.recipient_name, m.bioguide_id))
        GROUP BY batch_id ORDER BY at DESC LIMIT 50`,
     )

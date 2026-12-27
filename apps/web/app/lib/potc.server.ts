@@ -38,10 +38,10 @@ function timedOut(err: unknown) {
   return name === "TimeoutError" || name === "AbortError";
 }
 
-async function readReply(res: Response, checkTimeout = true) {
+async function readReply(res: Response) {
   return res.json().catch(err => {
-    if (checkTimeout && timedOut(err)) throw err;
-    return null;
+    // A broken connection leaves the outcome unknown even after the headers arrived.
+    return err instanceof SyntaxError ? null : undefined;
   });
 }
 
@@ -285,7 +285,9 @@ function errorText(raw: { message?: unknown; error?: unknown } | null) {
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
   const own = ownSenderOffice(bioguideId, ownOffices);
-  const raw = ((await readReply(res, !own)) ?? {}) as Parameters<typeof toResult>[0];
+  const reply = await readReply(res);
+  if (!own && reply === undefined) return { status: "error", error: "submitted_unconfirmed" };
+  const raw = (reply ?? {}) as Parameters<typeof toResult>[0];
   if (own) {
     if (raw?.status === "success") return { status: "success" };
     const message = raw?.message;
@@ -319,9 +321,10 @@ export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submission
       // A gateway gave up waiting: the letter may have been submitted.
       if (res.status === 504 || res.status === 524) return { status: "error", error: "submitted_unconfirmed" };
       // Phantom can return its own 502. Only a connection failure proves it never got the letter.
-      const reply = res.status === 502 ? await readReply(res) as { code?: string } | null : null;
-      if (reply?.code === "TIMEOUT") return { status: "error", error: "submitted_unconfirmed" };
-      const unreachable = res.status === 530 || CONNECT_ERRORS.has(reply?.code ?? "");
+      const reply = await readReply(res) as { code?: string } | null | undefined;
+      const code = res.status === 502 ? reply?.code : undefined;
+      const unreachable = res.status === 530 || CONNECT_ERRORS.has(code ?? "");
+      if (reply === undefined || (code != null && !unreachable)) return { status: "error", error: "submitted_unconfirmed" };
       throw new RelayUnavailableError(`Relay returned ${res.status}`, true, unreachable ? "unreachable" : "server");
     }
     return await deliveryResult(res, msg.bio_id, cfg.ownOffices);

@@ -58,9 +58,9 @@ export default function Privacy() {
         <li>
           If the delivery service is down, we try again for a few hours. If it still fails, or an office's form rejects your message,
           we may hold it for up to {HOLD_DAYS} days to try again. We encrypt the message and the details needed to send it
-          (your name, address, email and phone number). You can cancel a waiting message on your receipt, which deletes that
-          encrypted copy right away. Otherwise, we delete it after we email you the outcome. If the email fails, we keep the copy
-          for up to three more days to retry the email.
+          (your name, address, email and phone number). You can cancel a waiting message on the page you see right after sending.
+          That receipt lasts a few hours. Cancelling deletes the encrypted copy right away. Otherwise, we delete it after we
+          email you the outcome. If the email fails, we keep the copy for about three more days to retry the email.
         </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.

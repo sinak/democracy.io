@@ -23,6 +23,7 @@ import {
   type QueuedResend,
 } from "../app/lib/held-letters.server";
 import { messageHistory } from "../app/lib/account.server";
+import { deleteAccount } from "../app/lib/auth.server";
 import { openValue, sealValue } from "../app/lib/crypto.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
@@ -746,6 +747,42 @@ async function queueLetter(office = hirono, answer = down, test = false) {
 }
 
 describe("delivery outages", () => {
+  it.each([
+    ["success", null, { status: "success" }],
+    ["queued_an", `an_assumed: ${FORM_ERROR}`, { status: "error", message: FORM_ERROR }],
+    ["error", "submitted_unconfirmed", { status: "error", message: "submitted_unconfirmed" }],
+  ] as const)("stops a hold when an overlapping delivery reports %s (%s)", async (delivery_status, delivery_error, answer) => {
+    const office = delivery_status === "queued_an" ? { ...hirono, bioguideId: "B001243" } : hirono;
+    const { consumer, job, id } = await queueLetter(office);
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      return json(answer);
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, 1);
+    expect(held).toBe("waiting");
+    expect(await status(id)).toEqual({ delivery_status, delivery_error });
+    expect(await retryOfficeNow(deps().d, office.bioguideId)).toBe("none");
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("doesn't restore a hold deleted with the account when both deliveries fail alike", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      await deleteAccount(db, id);
+      return down();
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS);
+    expect(held).toBe("waiting");
+    expect((await status(id))?.delivery_error).toBe("Relay returned 500");
+    expect((await heldRow(id))?.state).toBeUndefined();
+  });
+
   it("keeps the letter after the last 500, then releases the office only on success", async () => {
     const { job, consumer, id } = await queueLetter();
     expect(await processQueuedDelivery(consumer, job, 1)).toBe("retry");
@@ -799,11 +836,31 @@ describe("delivery outages", () => {
     expect(await heldRow(id)).toMatchObject({ state: "waiting", attempts: 0, next_try_at: new Date(now + 3600_000).toISOString() });
   });
 
+  it("retires an outage hold if the form fails before the office joins the reCAPTCHA list", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, sent, seen } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
+    await retryOfficeNow(d, hirono.bioguideId);
+    await processResend(d, queued[0].body);
+    expect((await status(id))?.delivery_error).toBe(FORM_ERROR);
+    RECAPTCHA_OFFICES.push(hirono.bioguideId);
+    try {
+      await runHeldLetters(d);
+    } finally {
+      RECAPTCHA_OFFICES.pop();
+    }
+    expect((await status(id))?.delivery_status).toBe("queued_an");
+    expect(await heldRow(id)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).toContain("Action Network");
+  });
+
   it("sends a reCAPTCHA office's outage hold and stops only after Phantom's handoff", async () => {
     const office = { ...hirono, bioguideId: "B001243" };
     const { consumer, job, id } = await queueLetter(office);
     await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
-    const { d, seen, queued, sent } = deps();
+    const { d, seen, queued, sent } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
     await runHeldLetters(d);
     expect(sent).toHaveLength(0);
     expect(await retryOfficeNow(d, office.bioguideId)).toBe("queued");

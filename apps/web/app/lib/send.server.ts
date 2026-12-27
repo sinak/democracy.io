@@ -431,16 +431,22 @@ export async function processQueuedDelivery(
   // sender can be told to use the office's own form.
   const status = result.status === "captcha_needed" ? "error" : result.status;
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
-  // Record the outcome and any hold together.
-  const update = deps.db
-    // Only while still queued: a repeated queue delivery mustn't overwrite what another one (or the sender's cancel) recorded.
-    .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic) WHERE id = ? AND delivery_status = 'queued'")
-    .bind(status, error, topic ?? null, job.submissionId);
-  if (status === "error" && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage)) {
-    const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
-    await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
-  } else {
-    await update.run();
-  }
+  // Retry the write, never the POST. An overlapping failure may already have made a hold.
+  const stop = status === "success" || status === "queued_an" || error === "submitted_unconfirmed";
+  await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
+    const update = deps.db.prepare(
+      `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic)
+       WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND EXISTS
+         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state != 'notifying')))`,
+    ).bind(status, error, topic ?? null, job.submissionId, stop ? 1 : 0);
+    if (stop) {
+      await deps.db.batch([update, deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND changes() = 1").bind(job.submissionId)]);
+    } else if (deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage)) {
+      const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
+      await deps.db.batch([update, await holdStatement(deps.db, deps.hold.secret, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
+    } else {
+      await update.run();
+    }
+  });
   return "done";
 }

@@ -11,9 +11,10 @@ const FIRST_POLL_MS = 500;
 const MAX_POLL_MS = 2_000;
 const MAX_CLAIM_TRIES = 4;
 
-// Queue retries can outlast the hour. Keep the claim through the switch to a hold.
-export const EXPIRED_CLAIM = `send_claims.expires_at <= ?
-  AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued')
+// Allow a day for queue retries, then stop blocking a fresh send if the job was lost.
+export const EXPIRED_CLAIM = `send_claims.expires_at <= ?1
+  AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued'
+                  AND julianday(submitted_at) > julianday(?1) - 1)
   AND NOT EXISTS (SELECT 1 FROM held_letters WHERE submission_id = send_claims.submission_id AND state != 'notifying')`;
 
 export interface SendGuard {
@@ -142,8 +143,8 @@ export async function claimSend(
     // A missing table or unavailable D1 shouldn't prevent delivery.
     if (!claim) return {};
     if (Date.parse(claim.expires_at) <= now()) {
-      claim = await take(() => db.prepare(`UPDATE send_claims SET submission_id = ?, expires_at = ? WHERE key = ? AND ${EXPIRED_CLAIM}`)
-        .bind(ours.submissionId, expires(now()), key, new Date(now()).toISOString()));
+      claim = await take(() => db.prepare(`UPDATE send_claims SET submission_id = ?2, expires_at = ?3 WHERE key = ?4 AND ${EXPIRED_CLAIM}`)
+        .bind(new Date(now()).toISOString(), ours.submissionId, expires(now()), key));
       if (!claim) continue;
     }
     if (claim.submission_id === ours.submissionId) return { key };

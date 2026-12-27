@@ -22,6 +22,7 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { legislatorCardText } from "~/lib/legislator-page";
 import {
   SITE_CARDS,
+  reportImageLine,
   campaignHasImage,
   campaignImageFields,
   campaignImageVersion,
@@ -58,8 +59,8 @@ async function findCard(kind: string, key: string): Promise<Found> {
       if (!report) return null;
       const { headline, dek } = report;
       return {
-        key, version: ogVersion(key, headline, dek), cacheControl: SHORT,
-        draw: async () => ({ card: createElement(SiteCard, { eyebrow: "Monthly report · " + monthName(key), headline, sub: dek }) }),
+        key, version: ogVersion(key, headline, reportImageLine(dek)), cacheControl: SHORT,
+        draw: async () => ({ card: createElement(SiteCard, { report: true, eyebrow: "Monthly report · " + monthName(key), headline, sub: reportImageLine(dek) }) }),
       };
     }
     case "site": {

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { expect, it, vi } from "vitest";
+import { SiteCard } from "../app/lib/og/cards";
 import Review from "../app/routes/admin.report";
 import Reports from "../app/routes/admin.reports";
 import { ReportArticle } from "../app/components/report";
@@ -13,7 +14,7 @@ const report = {
   month: "2027-01", headline: "Letters about school meals", dek: "People wrote about schools.",
   sections: [], briefs: [], status: "draft", updated_at: "revision",
   stats: { month: "2027-01", total: 10, previous: null, copyShare: null, states: [],
-    topics: [topic, { ...topic, kind: "issue" as const, name: "School meals", slug: "school-meals" }] },
+    areas: [topic], topics: [topic, { ...topic, kind: "issue" as const, name: "School meals", slug: "school-meals" }] },
 };
 function render(element: React.ReactElement) {
   const router = createMemoryRouter([{ path: "/", element }]);
@@ -41,12 +42,73 @@ it("heads the review page with the edition, offers a copy button and shows priva
 
 it("renders rejected edits in the open form and keeps approval disabled", () => {
   const loaderData = { report, warnings: [], suggestions: [], preview: "https://example.invalid/link" };
-  const actionData = { message: "Education request 1. Remove quotation marks.",
+  const actionData = { error: true, message: "Education request 1. Remove quotation marks.",
     values: { headline: "Edited headline", "ask-education-0": "Protect 'schools'" } };
   const html = render(<Review {...{ loaderData, actionData } as React.ComponentProps<typeof Review>} />);
   expect(html).toMatch(/<details open/);
   expect(html).toContain('value="Edited headline"');
   expect(html).toContain('value="Protect &#x27;schools&#x27;"');
   expect(html).toMatch(/<button[^>]*disabled[^>]*>Publish now/);
-  expect(html).toMatch(/<p role="status" tabindex="-1">Education request 1/i);
+  expect(html).toMatch(/<p role="alert"[^>]*>Education request 1/i);
+});
+
+it("prints independent shared-text lines at the lead and section thresholds", () => {
+  const sections = [{ heading: "Defense", paragraphs: ["People wrote about funding."], topic: "defense", cite: false }];
+  const defense = { ...topic, slug: "defense", name: "Armed Forces and National Security", letters: 100 };
+  for (const [copyShare, lines] of [[90, 2], [50, 2], [40, 1], [30, 0]] as const) {
+    const stats = { ...report.stats, total: 100, topics: [{ ...defense, copyShare }] };
+    const html = render(<ReportArticle report={{ ...report, sections, stats }} />);
+    expect(html.split(`About ${copyShare}% of Armed Forces and National Security letters used shared text.`).length - 1).toBe(lines);
+  }
+  const stats = { ...report.stats, copyShare: 100, topics: [{ ...topic, copyShare: 0 }] };
+  const html = render(<ReportArticle report={{ ...report, stats }} />);
+  expect(html).toMatch(/<header.*Nearly all.*shared text.*<\/header>/);
+  expect(html).toContain("Few or no letters used shared text.");
+  expect(html).not.toMatch(/under 5%/i);
+  expect(html).not.toMatch(/About (0|100)%/i);
+  expect(html).toContain("A person reviews every edition before it is published.");
+  expect(html).toMatch(/<a[^>]*class="[^"]*underline[^"]*"[^>]*>Education/);
+});
+
+it("distinguishes live coverage from the private waiting count and explains preview revocation", () => {
+  const loaderData = { report: { ...report, waiting: 7 }, warnings: [], suggestions: [], preview: "https://example.invalid/link",
+    coverage: { read: 10, none: 0, unusable: 0, waiting: 0, excluded: 0 } };
+  const html = render(<Review {...{ loaderData } as React.ComponentProps<typeof Review>} />);
+  expect(html).toContain("7 letters were waiting when this draft was made. Start over to include them.");
+  expect(html).toMatch(/Start over.*Unpublish/);
+  expect(html.match(/id="content"/g)).toHaveLength(1);
+  const approved = { ...loaderData, report: { ...report, status: "approved" }, published: true };
+  const publicReview = render(<Review {...{ loaderData: approved } as React.ComponentProps<typeof Review>} />);
+  expect(publicReview).toMatch(/15 minutes.*up to an hour/);
+});
+
+it("omits empty topic lists and lets editors discard changes and remove news links", () => {
+  const empty = { ...report, stats: { ...report.stats, topics: [], areas: [] } };
+  expect(render(<ReportArticle report={empty} />)).not.toContain("<ol");
+  const loaderData = { report: { ...report, sections: [
+    { heading: "Schools", topic: "education", paragraphs: ["Funding."], cite: true },
+    { heading: "Total", topic: "", paragraphs: ["Letters."], cite: false }],
+    briefs: [{ slug: "education", sources: [{ title: "Calendar", url: "https://example.invalid/calendar" }] }] },
+    warnings: [], suggestions: [], preview: "" };
+  const show = (values?: Record<string, string>) => render(<Review {...{ loaderData,
+    actionData: values && { message: "Invalid headline", error: true, values } } as React.ComponentProps<typeof Review>} />);
+  expect(show().match(/<input[^>]*name="cite-0"[^>]*>/)?.[0]).toContain("checked");
+  const error = show({ headline: "" });
+  expect(error).toContain("Discard changes");
+  expect(error.match(/<input[^>]*name="cite-0"[^>]*>/)?.[0]).not.toContain("checked");
+  expect(error).not.toContain('name="cite-1"');
+  expect(error).toMatch(/role="alert"[^>]*text-danger/);
+});
+
+
+it("softens seat dots for a report without changing regular site cards", () => {
+  const props = { eyebrow: "Monthly report", headline: "Letters about school funding and the proposed changes to school meals", sub: "School meals" };
+  expect(renderToStaticMarkup(<SiteCard {...props} report />)).toContain("opacity:0.22");
+  expect(renderToStaticMarkup(<SiteCard {...props} />)).toContain("opacity:0.9");
+});
+
+it("gives manual copy instructions a full row below the link", () => {
+  const loaderData = { report, warnings: [], suggestions: [], preview: "https://example.invalid/link" };
+  const html = render(<Review {...{ loaderData } as React.ComponentProps<typeof Review>} />);
+  expect(html).not.toContain("7.5rem");
 });

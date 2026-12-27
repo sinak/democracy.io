@@ -71,10 +71,6 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   }
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
-  if (cron !== WEEKLY_DIGEST_CRON) {
-    const cfg = llmFromEnv(env);
-    await tagAsks(env.DB, cfg).catch(() => console.error("Ask tagging failed"));
-  }
   // Retire old reCAPTCHA holds before this hour's counts and form-health checks.
   await runHeld().catch((e) => {
     captureException(e, { tags: { source: "cron", step: "heldLetters" } });
@@ -86,8 +82,22 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
   if (cron !== WEEKLY_DIGEST_CRON) {
-    await monthlyDraft(env, llmFromEnv(env)).catch(() => console.error("Monthly report failed"));
-    await jumpAlerts(env).catch(() => console.error("Topic jump alerts failed"));
+    const cfg = llmFromEnv(env);
+    const steps = {
+      tagAsks: () => tagAsks(env.DB, cfg),
+      monthlyDraft: () => monthlyDraft(env, cfg),
+      jumpAlerts: () => jumpAlerts(env),
+    };
+    for (const [step, run] of Object.entries(steps)) {
+      try {
+        await run();
+      } catch {
+        // Never forward a provider error that could contain letter text.
+        const error = new Error(`${step} failed`);
+        captureException(error, { tags: { source: "cron", step } });
+        await recordError(env.DB, { source: "cron", name: error.name, message: error.message, stack: error.stack });
+      }
+    }
   }
   // Up to three topics an hour, each about once a day (about $0.03 each with search):
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.

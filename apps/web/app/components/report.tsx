@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { stateByCode } from "@dio/core";
 import { buttonPrimary } from "./site";
+import { copySentence, copyShareText } from "~/lib/report-copy";
 import type { readReport } from "~/lib/reports.server";
 
 type Report = Awaited<ReturnType<typeof readReport>>;
@@ -20,6 +21,7 @@ interface Bar {
 }
 
 function Bars({ rows }: { rows: Bar[] }) {
+  if (!rows.length) return null;
   const max = Math.max(...rows.map(r => r.letters));
   return (
     <ol className="mt-5 space-y-4">
@@ -27,7 +29,7 @@ function Bars({ rows }: { rows: Bar[] }) {
         <li key={i}>
           <div className="flex items-baseline justify-between gap-4">
             <div>
-              {slug ? <Link to={`/topics/${slug}`} className="font-medium text-ink">{label}</Link> : label}
+              {slug ? <Link to={`/topics/${slug}`} className="font-medium text-ink underline underline-offset-2">{label}</Link> : label}
             </div>
             <span className="font-semibold tabular-nums">{fmt(letters)}<span className="sr-only"> letters</span></span>
           </div>
@@ -46,7 +48,8 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
   const Heading = nested ? "h3" : "h2";
   const Subheading = nested ? "h4" : "h3";
   const s = r.stats;
-  const withAsks = s.topics.filter(t => t.kind === "policy_area" && t.asks.length).slice(0, 4);
+  const largest = s.topics[0];
+  const withAsks = s.areas;
   return (
     <article className="mx-auto max-w-3xl [overflow-wrap:anywhere]">
       <header className="border-t-2 border-ink pt-4">
@@ -56,13 +59,20 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         </p>
         <Title className="mt-7 font-display text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.07] font-bold text-balance">{r.headline}</Title>
         <p className="mt-5 text-xl leading-relaxed text-body sm:text-2xl">{r.dek}</p>
+        {largest?.copyShare != null && largest.copyShare >= 50 &&
+          <p className="mt-3 font-medium">{copySentence(largest.copyShare, largest.name)}</p>}
+        {s.copyShare !== null && s.copyShare >= 50 &&
+          <p className="mt-3 font-medium">{copySentence(s.copyShare)}</p>}
       </header>
       {r.sections.map((section, i) => {
+        const topic = s.topics.find(t => t.slug === section.topic);
         const sources = section.cite && r.briefs.find(b => b.slug === section.topic)?.sources;
         return (
           <section key={i} className="mt-9 max-w-[65ch]">
             <Heading className={heading}>{section.heading}</Heading>
             {section.paragraphs.map((p, j) => <p key={j} className="mt-3 text-lg leading-relaxed text-body">{p}</p>)}
+            {topic?.copyShare != null && topic.copyShare >= 40 &&
+              <p className="mt-3 font-medium">{copySentence(topic.copyShare, topic.name)}</p>}
             {sources && <ul aria-label="Sources" className="mt-3 space-y-1 text-sm">
               {sources.map(source => <li key={source.url}><a href={source.url} rel="noreferrer">{source.title}</a></li>)}
             </ul>}
@@ -73,14 +83,14 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         <Heading className={heading}>What people wrote about</Heading>
         <p className="mt-3 text-body">
           {s.total ? <><strong>{fmt(s.total)} letters</strong> in {monthName(s.month)}{s.previous && `, compared with ${fmt(s.previous)} the month before`}.</> : "Fewer than 5 letters this month."}
-          {s.copyShare !== null && ` About ${s.copyShare}% of letters with text used shared wording.`}
+          {s.copyShare !== null && " " + copySentence(s.copyShare)}
         </p>
         {s.topics.length > 0 && <p className="mt-2 text-sm text-muted">Policy areas include their specific issues. A letter can appear in both rows.</p>}
-        <Bars rows={s.topics.slice(0, 10).map(t => ({
+        <Bars rows={s.topics.map(t => ({
           slug: t.slug, label: t.name, letters: t.letters,
           detail: [
             t.kind === "issue" ? "Specific issue" : "Policy area", `${t.share}% of all letters`,
-            t.copyShare !== null && `about ${t.copyShare}% shared text`,
+            t.copyShare === 0 ? copySentence(0) : t.copyShare !== null && `${copyShareText(t.copyShare)} shared text`,
             t.change !== null && `${t.change > 0 ? "+" : ""}${fmt(t.change)}% from last month`,
           ].filter(Boolean).join(" · "),
         }))} />
@@ -90,21 +100,21 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         <p className="mt-2 text-body">These are the most common requests we could identify. Some letters have no specific request or have yet to be classified.</p>
         {withAsks.map(t => <div className="mt-7" key={t.slug}>
           <Subheading className="font-display text-xl font-semibold">{t.name}</Subheading>
-          {t.copyShare !== null && <p className="mt-1 text-sm text-muted">About {t.copyShare}% used shared text.</p>}
-          <Bars rows={t.asks.slice(0, 5)} />
+          {t.copyShare !== null && <p className="mt-1 text-sm text-muted">{copySentence(t.copyShare)}</p>}
+          <Bars rows={t.asks} />
         </div>)}
       </section>}
       {s.states.length > 0 && <section className={rule}>
         <Heading className={heading}>States with the most letters</Heading>
-        <Bars rows={s.states.slice(0, 10).map(t => ({ label: stateByCode(t.state)?.name ?? t.state, letters: t.letters }))} />
+        <Bars rows={s.states.map(t => ({ label: stateByCode(t.state)?.name ?? t.state, letters: t.letters }))} />
       </section>}
       <section className={rule + " space-y-3 text-body"}>
         <Heading className={heading + " text-ink"}>How we count</Heading>
-        <p>People chose to write through Democracy.io. This is not a poll. A letter to several offices counts once. We count letters delivered or queued during the month in UTC. States with more people usually send more letters.</p>
-        <p>We hide counts under 5 and round the rest to the nearest 5. We calculate percentages from rounded counts, so totals may differ.</p>
+        <p>People chose to write through Democracy.io. This is not a poll. A letter to several offices counts once. We count a letter in the UTC month of its first delivered or queued submission. States with more people usually send more letters.</p>
+        <p>We hide counts under 5 and round the rest to the nearest 5. We show state counts within a topic only if its rounded total is at least 25 letters. We calculate percentages from rounded counts, so totals may differ.</p>
         <p>Organized campaigns can move the numbers. We compare wording on our own servers. A letter uses shared text if at least half its eight-word phrases appear in five or more letters. For letters under 20 words we look for exact matches after removing greetings, punctuation and spacing differences.</p>
-        <p>We show approximate shares to the nearest 10 percentage points for groups of at least 25 letters when at least 80% have text and enough share wording. Missing text is excluded.</p>
-        <p>AI sorted letters by topic and request and helped draft the story. A person reviewed the report. Labels can miss context.</p>
+        <p>We show approximate shares to the nearest 10 percentage points for groups of at least 25 letters when at least 80% have text. Missing text is excluded. We say “few or no letters used shared text” when the count is hidden or the share rounds to zero.</p>
+        <p>AI sorted letters by topic and request and helped draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
         {csv && <p><a href={csv} download>Download letters by topic and state (CSV)</a></p>}
       </section>
       <Link to="/#start" className={buttonPrimary + " mt-9"}>Write to your legislators</Link>

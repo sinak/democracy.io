@@ -170,3 +170,7 @@ export function stateImageLine(s: { delegateOnly?: boolean }, senators: number, 
 export function stateImagePath(s: { slug: string; name: string; delegateOnly?: boolean }, senators: number, house: number): string {
   return ogImagePath("state", s.slug, ogVersion(s.name, stateImageLine(s, senators, house)));
 }
+
+export function reportImageLine(dek: string) {
+  return dek.length <= 115 ? dek : "What people wrote to Congress through Democracy.io";
+}

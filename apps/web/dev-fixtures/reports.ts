@@ -29,17 +29,17 @@ try {
   await db.prepare(`INSERT OR IGNORE INTO issues(id,slug,name,kind,status,policy_area_id) VALUES
     ('fixture-meals','school-meals','School meals','issue','active','pa-education'),
     ('fixture-clinics','rural-clinics','Rural clinics','issue','suggested','pa-health')`).run();
-  await db.prepare(`INSERT OR IGNORE INTO topic_briefs(issue_id,summary,sources,generated_at)
-    VALUES ('pa-health','A committee reviewed clinic funding.',?,?)`)
+  await db.prepare(`INSERT OR REPLACE INTO topic_briefs(issue_id,summary,sources,generated_at)
+    VALUES ('pa-health','A committee scheduled a vote on clinic funding.',?,?)`)
     .bind(JSON.stringify([{ title: "Sample committee calendar", url: "https://example.invalid/calendar" }]), now.toISOString()).run();
   const states = ["CA","CA","TX","TX","FL","WA","NY","PA","OH","IL","OR","MA"];
   const shared = "Please vote against the defense bill until a full review of the proposed budget is available to Congress and everyone who lives here.";
   const rows = Array.from({ length: 420 }, (_, i) => {
     const area = i < 250 ? "pa-armed-forces-and-national-security" : i < 325 ? "pa-health" : i < 360 ? "fixture-clinics" : "fixture-meals";
-    const body = i < 205 ? shared : i < 250 ? `Amend defense funding plan ${i}` :
-      i < 325 ? `Restore Medicaid funding proposal ${i}` : i < 360 ? `Expand rural clinic grant ${i}` : `Support school meals proposal ${i}`;
+    const body = i < 225 ? shared : i < 250 ? `Amend defense funding plan ${i}` :
+      i < 325 ? `Restore Medicaid funding proposal ${i}` : i < 360 ? `Expand rural clinic grant ${i}` : "Support school meals";
     const id = `fixture-${month}-${i}`;
-    const day = i < 205 ? 6 + i % 3 : i % 28;
+    const day = i < 225 ? 6 + i % 3 : i % 28;
     return db.prepare(`INSERT OR IGNORE INTO message_submissions(id,batch_id,submitted_at,endpoint,bioguide_id,
       subject,message_body,subject_length,message_length,state_abbreviation,delivery_status,issue_id,issue_checked)
       VALUES (?1,?1,?2,'report-fixture','TEST','Sample',?3,6,length(?3),?4,'success',?5,1)`)
@@ -49,8 +49,12 @@ try {
   while (await tagAsks(db, cfg, { now, fetchImpl })) { /* drain the fixture queue */ }
   await draftReport(db, month, cfg, { now, fetchImpl, revision: existing?.updated_at });
   const result = await getReport(db, month, true);
-  if (result?.model !== "fixture" || !result.stats.topics.some(t =>
-    t.kind === "policy_area" && t.asks.some(a => a.label === "Expand school meal funding" && a.letters === 60))) throw new Error("Fixture failed validation");
+  if (result?.model !== "fixture" || result.waiting !== 0 ||
+    !result.sections.some(s => s.topic === "health" && s.cite && s.paragraphs.includes("Few or no letters used shared text.")) ||
+    !result.stats.topics.some(t => t.slug === "health" && t.copyShare === 0) ||
+    !result.stats.topics.some(t => t.slug === "armed-forces-and-national-security" && t.copyShare === 90) ||
+    !result.stats.topics.some(t => t.slug === "education" && t.copyShare === 100 &&
+      t.kind === "policy_area" && t.asks.some(a => a.label === "Expand school meal funding" && a.letters === 60))) throw new Error("Fixture failed validation");
   console.log(`Local draft ready at /admin/reports/${month}`);
 } finally {
   await proxy.dispose();

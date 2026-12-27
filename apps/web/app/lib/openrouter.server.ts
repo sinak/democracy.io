@@ -16,7 +16,7 @@ export interface JsonSchema {
 
 type ChatOptions = {
   timeoutMs?: number;
-  /** A single schema-constrained request. The caller owns retries and fallback. */
+  /** Leave malformed JSON retries to the caller. Still negotiate schema support. */
   strictOnce?: boolean;
   maxTokens?: number;
   temperature?: number;
@@ -41,16 +41,15 @@ export const obj = (properties: Record<string, Record<string, unknown>>) => ({
  * models occasionally return one; a second failure is the caller's to handle.
  */
 export async function chatJson<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions = {}): Promise<T> {
-  if (opts.strictOnce) return chatJsonRequest<T>(cfg, system, user, opts, true);
   try {
     return await chatJsonOnce<T>(cfg, system, user, opts);
   } catch (e) {
-    if (e instanceof InvalidJsonError) return chatJsonOnce<T>(cfg, system, user, opts);
+    if (!opts.strictOnce && e instanceof InvalidJsonError) return chatJsonOnce<T>(cfg, system, user, opts);
     throw e;
   }
 }
 
-class InvalidJsonError extends LlmUnavailableError {}
+export class InvalidJsonError extends LlmUnavailableError {}
 
 async function chatJsonOnce<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions): Promise<T> {
   if (!opts.schema) return chatJsonRequest<T>(cfg, system, user, opts, false);

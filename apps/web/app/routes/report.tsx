@@ -4,7 +4,7 @@ import { Page, SITE_URL } from "~/components/site";
 import { ReportArticle } from "~/components/report";
 import { env } from "~/lib/config.server";
 import { cacheReports, readReport } from "~/lib/reports.server";
-import { ogImagePath, ogVersion, siteOrigin, socialMeta } from "~/lib/og/meta";
+import { ogImagePath, ogVersion, reportImageLine, siteOrigin, socialMeta } from "~/lib/og/meta";
 
 export async function loader({ request, params }: Route.LoaderArgs) {
   const token = new URL(request.url).searchParams.get("preview");
@@ -26,13 +26,13 @@ export function meta({ loaderData: d, matches }: Route.MetaArgs) {
     { title: headline + " · Democracy.io" }, { name: "description", content: dek },
     { tagName: "link", rel: "canonical", href: SITE_URL + path },
     ...socialMeta({ origin: siteOrigin(matches), path, type: "article", title: headline, description: dek,
-      image: ogImagePath("report", month, ogVersion(month, headline, dek)) }),
+      image: ogImagePath("report", month, ogVersion(month, headline, reportImageLine(dek))) }),
   ];
 }
 
 export default function Report({ loaderData: { report, preview } }: Route.ComponentProps) {
   return <Page>
-    <main id="content" tabIndex={-1} className="mx-auto max-w-4xl px-5 pt-10 pb-20 sm:px-8">
+    <main tabIndex={-1} className="mx-auto max-w-4xl px-5 pt-10 pb-20 sm:px-8">
       {preview && <p className="mx-auto mb-6 max-w-3xl bg-tint p-4 font-semibold">Preview, not yet published</p>}
       <ReportArticle report={report} csv={preview ? undefined : `/reports/${report.month}.csv`} />
     </main>

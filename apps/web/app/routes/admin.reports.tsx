@@ -29,7 +29,7 @@ export async function action({ request }: Route.ActionArgs) {
 export default function Reports({ loaderData: d, actionData }: Route.ComponentProps) {
   const nav = useNavigation();
   return <Page>
-    <main id="content" className="mx-auto max-w-4xl px-6 py-12">
+    <main className="mx-auto max-w-4xl px-6 py-12">
       <AdminNav />
       <h1 className="mt-5 font-display text-4xl font-bold">Monthly reports</h1>
       <Form method="post" className="my-8 flex flex-wrap items-end gap-3">
@@ -38,7 +38,7 @@ export default function Reports({ loaderData: d, actionData }: Route.ComponentPr
         </label>
         <button className={buttonPrimary} disabled={nav.state !== "idle"}>{nav.state === "idle" ? "Create or open draft" : "Opening…"}</button>
       </Form>
-      {actionData && <p role="alert">{actionData.error}</p>}
+      {actionData && <p role="alert" className="bg-alert-tint p-3 font-medium text-danger">{actionData.error}</p>}
       <ul className="divide-y divide-line">
         {d.reports.map(r => <li className="py-4" key={r.month}>
           <p className="text-muted">{monthName(r.month)} · {!r.publish_at ? "Draft" : r.publish_at > d.now ? "Scheduled" : "Published"}</p>

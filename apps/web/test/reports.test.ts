@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { freshDb, insertSubmission } from "./helpers/d1";
-import { tagAsks } from "../app/lib/asks.server";
+import { askCoverage, checkAskLabel, tagAsks } from "../app/lib/asks.server";
 import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
-import { classifyCopies } from "../app/lib/copies";
+import { classifyCopies, shingleFrequencies } from "../app/lib/copies";
 import { signValue } from "../app/lib/crypto.server";
 import { jumpAlerts } from "../app/lib/jump-alert.server";
-import { reportCsv, reportStats } from "../app/lib/report-stats.server";
+import { runScheduledJobs } from "../app/lib/scheduled.server";
+import { reportCsv, reportStats, reportSuggestions } from "../app/lib/report-stats.server";
 import { storyProblems, writeStory, type Story } from "../app/lib/report-story.server";
 import {
   changePublication, draftReport, getReport, listReports, monthlyDraft, previewToken, readReport, releaseTime, saveReport,
@@ -23,7 +24,7 @@ let dispose: () => Promise<void>;
 const month = "2027-01";
 const now = new Date("2027-02-01T00:00:00Z");
 const since = new Date("2027-01-01T00:00:00Z");
-const cfg = { apiKey: "fake", strongModel: "strong" };
+const cfg = { baseUrl: "https://example.invalid", apiKey: "fake", strongModel: "strong" };
 const response = (out: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(out) } }] });
 const send = (fields = {}) => insertSubmission(db, {
   submitted_at: since.toISOString(), issue_id: "pa-health", state_abbreviation: "CA", message_body: "Restore funding please", ...fields,
@@ -145,7 +146,7 @@ it("counts batches, suppresses small states, asks and issues, and compares Janua
       { name: "Clinics", asks: [], letters: 5, share: 33, previous: null, change: null },
     ] });
   expect(JSON.stringify(r)).not.toMatch(/Hidden name|WY|ME"|Very rare|Change the program|Energy|multi|Restore funding please/);
-  expect(reportCsv(r.stats)).toBe("topic,state,letters\r\nHealth,CA,5\r\nClinics,CA,5\r\n");
+  expect(reportCsv(r.stats)).toBe("topic,type,state,letters\r\n");
   const feb = await reportStats(db, "2027-02");
   expect(feb.topics[0]).toMatchObject({ letters: 10, previous: 10, change: 0 });
 });
@@ -201,7 +202,7 @@ it("checks numbers in the cited section only, shared text and causal language, t
   expect(calls[1]).toContain("shared text in the Health section");
   expect(calls.join("")).not.toMatch(/Restore funding please|Subject /);
   expect(result.model).toBe("template");
-  expect(result.sections[1].paragraphs[0]).toContain("100%");
+  expect(result.sections[1].paragraphs[0]).toContain("Nearly all");
 });
 
 it("guards the page, CSV, index and preview, honors DST and prevents rewrites after approval", async () => {
@@ -209,13 +210,13 @@ it("guards the page, CSV, index and preview, honors DST and prevents rewrites af
   const args = { request: new Request("https://example.invalid/reports/" + month), params: { month } };
   await expect(page(args as never)).rejects.toMatchObject({ status: 404 });
   await expect(csv(args as never)).rejects.toMatchObject({ status: 404 });
-  const token = await previewToken(env.SESSION_SECRET!, month, now.getTime());
+  const r = (await getReport(db, month, true))!;
+  const token = await previewToken(env.SESSION_SECRET!, month, r.preview_id, now.getTime());
   expect(await readReport(env, month, token, now)).toMatchObject({ month });
   await expect(readReport(env, month, token, new Date("2027-02-16"))).rejects.toMatchObject({ status: 404 });
-  const wrong = await signValue(env.SESSION_SECRET!, { kind: "other", month }, 86400, now.getTime());
+  const wrong = await signValue(env.SESSION_SECRET!, { kind: "other", month, preview_id: r.preview_id }, 86400, now.getTime());
   await expect(readReport(env, month, wrong, now)).rejects.toMatchObject({ status: 404 });
   expect(releaseTime("2027-06").toISOString()).toBe("2027-07-06T13:00:00.000Z");
-  const r = (await getReport(db, month, true))!;
   expect(await changePublication(db, r, "schedule", now)).toBe(true);
   const scheduled = (await getReport(db, month, true))!;
   expect(await draftReport(db, month, {}, { revision: scheduled.updated_at, now })).toBe(false);
@@ -229,15 +230,19 @@ it("guards the page, CSV, index and preview, honors DST and prevents rewrites af
   expect(redirect.headers.get("Location")).toBe("/reports/2027-01");
   expect(redirect.headers.get("Cache-Control")).toContain("no-store");
   expect(await changePublication(db, scheduled, "unpublish", release)).toBe(true);
+  await expect(readReport(env, month, token, release)).rejects.toMatchObject({ status: 404 });
   await expect(readReport(env, month, null, release)).rejects.toMatchObject({ status: 404 });
 });
 
-it("returns 404 for both admin pages with a real non-admin session or no session", async () => {
+it("redirects signed-out reviewers back to their page and hides both pages from non-admins", async () => {
   const user = await consumeSignInToken(db, await createSignInToken(db, "reader@example.invalid", null));
-  for (const cookie of ["", await sessionCookie.serialize(user!.sessionToken)]) {
-    const args = { request: new Request("https://example.invalid/admin/reports", { headers: { cookie } }), params: { month } };
-    await expect(admin(args as never)).rejects.toMatchObject({ status: 404 });
-    await expect(index(args as never)).rejects.toMatchObject({ status: 404 });
+  const cookie = await sessionCookie.serialize(user!.sessionToken);
+  for (const [load, path] of [[admin, "/admin/reports/2027-01"], [index, "/admin/reports"]] as const) {
+    const args = (cookie = "") => ({ request: new Request("https://example.invalid" + path, { headers: { cookie } }), params: { month } } as never);
+    await expect(load(args(cookie))).rejects.toMatchObject({ status: 404 });
+    const login = await load(args()).catch(e => e);
+    expect(login.status).toBe(302);
+    expect(login.headers.get("location")).toBe("/sign-in?next=" + encodeURIComponent(path));
   }
 });
 
@@ -279,7 +284,7 @@ it("alerts once for 1,415 vs 55, but not 100 vs 60 or in staging", async () => {
   await jumpAlerts(prod, new Date(now.getTime() + 3600_000));
   expect(prod.sent).toHaveLength(1);
   expect(prod.sent[0]).toMatch(/1415 letters.*55/);
-  expect(prod.sent[0]).toContain("100%");
+  expect(prod.sent[0]).toContain("Shared text: nearly all.");
   expect(prod.sent[0]).toMatch(/keyword/i);
   expect(prod.sent[0]).toContain("/topics/health");
   expect(prod.sent[0]).not.toMatch(/Private|Energy/);
@@ -303,11 +308,11 @@ it("merges edits from published counts only, groups by label alone and rechecks 
     s.paragraphs.forEach((p, j) => form.set(`paragraph-${i}-${j}`, p));
   });
   expect(r.stats.topics[0].asks).toEqual([{ label: "Expand Medicaid coverage", letters: 10 }, { label: "Expand rural clinic funding", letters: 5 }]);
-  for (let i = 0; i < 2; i++) form.set("ask-health-" + i, i ? "Medicaid funding bill" : "Medicaid Funding Bill");
+  for (let i = 0; i < 2; i++) form.set("ask-health-" + i, i ? "Fund medicaid coverage" : "Fund Medicaid coverage");
   expect(await saveReport(db, r, form)).toBe(true);
   const saved = (await getReport(db, month, true))!;
-  expect(saved.stats.topics[0].asks).toEqual([{ label: "Medicaid Funding Bill", letters: 15 }]);
-  expect(storyProblems(saved.stats, saved)).toContain("Unsupported number 937.");
+  expect(saved.stats.topics[0].asks).toEqual([{ label: "Fund Medicaid coverage", letters: 15 }]);
+  expect(storyProblems(saved.stats, saved)).toEqual(expect.arrayContaining([expect.stringContaining("Unsupported number 937.")]));
   expect(await changePublication(db, r, "now")).toBe(false);
   expect(await changePublication(db, saved, "now")).toBe(true);
   expect(await saveReport(db, saved, form)).toBe(false);
@@ -347,11 +352,11 @@ it("authorizes legal references by name without turning their numbers into count
   for (let i = 0; i < 5; i++) await send();
   const stats = await reportStats(db, month);
   const check = (headline: string) => storyProblems(stats, { headline, dek: "", sections: [], briefs: [] });
-  expect(check("Section 230")).toContain("Unsupported number 230.");
+  expect(check("Section 230")).toEqual([expect.stringContaining("Unsupported number 230.")]);
   expect(storyProblems(stats, {
     headline: "Health", dek: "", sections: [{ topic: "health", heading: "Health", cite: true, paragraphs: ["Section 230"] }],
     briefs: [{ slug: "health", summary: "The vote was 230 to 200.", sources: [] }],
-  })).toContain("Unsupported number 230.");
+  })).toEqual([expect.stringContaining("Unsupported number 230.")]);
   stats.topics[0].name = "Section 230";
   stats.topics[0].asks = [{ label: "Support H.R. 12345", letters: 5 }, { label: "Repeal Public Law 117-2", letters: 5 }];
   expect(check("Section 230")).toEqual([]);
@@ -359,7 +364,7 @@ it("authorizes legal references by name without turning their numbers into count
   stats.topics[0].asks.push({ label: "Repeal Section 230", letters: 5 }, { label: "Protect the Clean Water Act of 1972", letters: 5 });
   expect(check("Repeal Section 230.")).toEqual([]);
   expect(check("Letters mentioned the Clean Water Act of 1972.")).toEqual([]);
-  expect(check("Letters mentioned the Clean Air Act of 1972.")).toContain("Unsupported number 1972.");
+  expect(check("Letters mentioned the Clean Air Act of 1972.")).toEqual([expect.stringContaining("Unsupported number 1972.")]);
   expect(check("Letters asked to repeal Public Law 117-2 and support H.R. 12345.")).toEqual([]);
   for (const text of ["230 letters", "Section 12345", "Support S. 12345", "Repeal Public Law 117-3", "Section 5"])
     expect(check(text), text).not.toEqual([]);
@@ -389,8 +394,15 @@ it("counts coverage for this month once per eligible batch and keeps it off the 
   await draftReport(db, month, {}, { now });
   const d = await admin(await editorRequest());
   expect(d.coverage).toEqual({ read: 3, none: 1, unusable: 1, waiting: 1, excluded: 2 });
-  const preview = await readReport(env, month, await previewToken(env.SESSION_SECRET!, month));
-  expect(JSON.stringify(preview)).not.toMatch(/coverage|unusable|waiting|excluded/);
+  const preview = await readReport(env, month, await previewToken(env.SESSION_SECRET!, month, d.report.preview_id));
+  expect(JSON.stringify(preview)).not.toMatch(/coverage|unusable|waiting|excluded|preview_id/);
+  await tagAsks(db, cfg, { now, fetchImpl: async () => response({ label: null }) });
+  const later = await admin(await editorRequest());
+  expect(later.coverage?.waiting).toBe(0);
+  expect(later.report.waiting).toBe(1);
+  expect(later.report.stats).not.toHaveProperty("waiting");
+  expect(await draftReport(db, month, {}, { now, revision: later.report.updated_at })).toBe(true);
+  expect((await admin(await editorRequest())).report.waiting).toBe(0);
 });
 
 it("reports field errors with edits intact and separates unfinished months from stale revisions", async () => {
@@ -422,7 +434,8 @@ it("reports field errors with edits intact and separates unfinished months from 
     vi.useRealTimers();
   }
   form.set("revision", "old");
-  expect(await submit()).toMatchObject({ init: { status: 409 }, data: { message: expect.stringMatching(/reload/i) } });
+  form.set("intent", "save");
+  expect(await submit()).toMatchObject({ init: { status: 409 }, data: { message: expect.stringMatching(/reload/i), values: { headline: "Changed headline", "ask-health-0": "Send to 12345" } } });
 });
 
 it.each([
@@ -451,8 +464,418 @@ it("corrects the most recent story on the second retry", async () => {
   });
   expect(answer.model).toBe("strong");
   expect(answer.headline).toBe("People wrote");
+  const system = JSON.parse(calls[0]).messages[0].content;
+  expect(system).toContain("down 8%");
+  expect(system).toContain("a change of -8%");
+  expect(system).toContain("state names in full");
+  expect(system).toContain("one section only");
+  expect(system).toContain("few or no letters used shared text");
+  expect(system).not.toMatch(/under 5%/i);
   expect(calls[1]).toContain("Unsupported number 999");
   expect(calls[2]).toContain("Voters wrote");
   expect(calls[2]).toContain("Refer to people");
   expect(calls[2]).not.toContain("Unsupported 999");
+});
+
+it("keeps identifiers and private contact details out of request labels", () => {
+  for (const value of ["Repeal Section 230", "Support H.R. 4312", "Fund Route 66 repairs", "Reopen the First Street clinic"])
+    expect(checkAskLabel(value)).toEqual({ label: value });
+  for (const value of ["555-0100", "202.555.0100", "202 555 0100", "+1 (202) 555-0100", "12345-6789", "ABC1234",
+    ..."Street St Road Rd Avenue Ave Lane Ln Drive Dr Boulevard Blvd Court Way".split(" ").map(s => "123 North Fiction " + s)])
+    expect(checkAskLabel("Check " + value), value).toHaveProperty("error");
+  expect(checkAskLabel("Protect children’s health")).toEqual({ label: "Protect children's health" });
+});
+
+it("publishes state rows only at 25 published letters and distinguishes overlapping issues", async () => {
+  for (let i = 0; i < 22; i++) await send({ issue_id: "active" });
+  const small = await reportStats(db, month);
+  expect(small.topics.map(t => t.states)).toEqual([[], []]);
+  await send({ issue_id: "active" });
+  expect(reportCsv(await reportStats(db, month))).toBe("topic,type,state,letters\r\nClinics,specific issue,CA,25\r\nHealth,policy area,CA,25\r\n");
+});
+
+it("assigns the first eligible office to exactly one month and weekly window", async () => {
+  const prod = mailbox();
+  await tagAsks(db, {}, { now: since });
+  for (let i = 0; i < 5; i++) {
+    const fields = { batch_id: "edge" + i, issue_id: "suggested" };
+    await send({ ...fields, submitted_at: now.toISOString(), message_body: "Later" });
+    await send({ ...fields, submitted_at: "2027-01-31T23:59:59Z" });
+    await send({ ...fields, delivery_status: "error", submitted_at: "2026-12-31T23:59:59Z" });
+  }
+  expect(await reportStats(db, "2027-02")).toMatchObject({ previous: 5, total: null });
+  expect(await askCoverage(db, "2027-02")).toMatchObject({ waiting: 0 });
+  expect(await reportSuggestions(db, "2027-02")).toEqual([]);
+  expect(await reportSuggestions(db, month)).toEqual([{ name: "Hidden name", letters: 5 }]);
+  const messages: string[] = [];
+  await tagAsks(db, cfg, { now, fetchImpl: async (_, opts) => {
+    messages.push(JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).message);
+    return response({ label: null });
+  } });
+  expect(messages).toEqual(["Restore funding please"]);
+  await bulkSend(95, "2027-02-02");
+  await jumpAlerts(prod, new Date("2027-02-08"));
+  expect(prod.sent).toEqual([]);
+  await bulkSend(5, "2027-02-03");
+  await jumpAlerts(prod, new Date("2027-02-08"));
+  expect(prod.sent[0]).toContain("100 letters");
+});
+
+async function bulkSend(n: number, at: string) {
+  await db.prepare(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<?1)
+    INSERT INTO message_submissions(id,batch_id,issue_id,submitted_at,endpoint,bioguide_id,subject,message_body,subject_length,message_length,delivery_status)
+    SELECT ?2||n, ?2||n, 'pa-health', ?2, 'test','test','Sample','Sample',6,6,'queued' FROM nums`).bind(n, at).run();
+}
+
+it("compares with an approved edition even after late deliveries", async () => {
+  await bulkSend(10, "2027-01-03");
+  await draftReport(db, month, {}, { now });
+  await changePublication(db, (await getReport(db, month, true))!, "schedule", now);
+  await bulkSend(5, "2027-01-04");
+  await bulkSend(20, "2027-02-04");
+  expect(await reportStats(db, "2027-02")).toMatchObject({ previous: 10, topics: [{ previous: 10, change: 100 }] });
+});
+
+it("pages through copies, caps calls including retries and explains partial spike coverage", async () => {
+  await bulkSend(1415, "2027-01-31");
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return response({ label: "Support clinic funding" }); };
+  expect(await tagAsks(db, cfg, { now: since, fetchImpl })).toBe(1000);
+  expect(calls).toBe(1);
+  const prod = mailbox();
+  await jumpAlerts(prod, now);
+  expect(prod.sent[0]).toContain("Requests read for 1000 of 1415 letters so far.\nSupport clinic funding · 1000");
+  expect(await tagAsks(db, cfg, { now, fetchImpl })).toBe(415);
+  expect(calls).toBe(1);
+  await db.prepare("UPDATE message_submissions SET message_body=id").run();
+  await db.prepare("DELETE FROM letter_asks").run();
+  calls = 0;
+  await tagAsks(db, cfg, { now, fetchImpl: async () => { calls++; return response({ label: "!" }); } });
+  expect(calls).toBe(120);
+});
+
+it("limits merged requests and rejects opposing original directions", async () => {
+  for (const [text, other] of [["Support clinics", "Expand clinics"], ["Vote for clinics", "Vote against clinics"]]) {
+    await db.prepare("DELETE FROM message_submissions").run();
+    await db.prepare("DELETE FROM monthly_reports").run();
+    for (let i = 0; i < 16; i++) await send({ message_body: i < 8 ? text : other });
+    await tagAsks(db, cfg, { now: since, fetchImpl: async (_, opts) =>
+      response({ label: JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).message }) });
+    await draftReport(db, month, {}, { now });
+    const r = (await getReport(db, month, true))!;
+    const form = editForm(r);
+    form.set("ask-health-0", "Fund more clinics");
+    form.set("ask-health-1", "Fund more clinics");
+    const saved = await saveReport(db, r, form);
+    if (text.startsWith("Vote")) expect(saved).toMatchObject({ error: expect.stringMatching(/oppos/i) });
+    else {
+      expect(saved).toBe(true);
+      expect((await getReport(db, month, true))!.stats.topics[0].asks).toEqual([{ label: "Fund more clinics", letters: 15 }]);
+    }
+  }
+});
+
+function editForm(r: Story) {
+  const form = new FormData();
+  form.set("headline", "Edited headline");
+  form.set("dek", r.dek);
+  r.sections.forEach((s, i) => {
+    form.set(`heading-${i}`, s.heading);
+    s.paragraphs.forEach((p, j) => form.set(`paragraph-${i}-${j}`, p));
+  });
+  return form;
+}
+
+it("keeps a preview through edits and revokes it on a rewrite", async () => {
+  await draftReport(db, month, {}, { now });
+  const r = (await getReport(db, month, true))!;
+  const token = await previewToken(env.SESSION_SECRET!, month, r.preview_id);
+  expect(await saveReport(db, r, editForm(r))).toBe(true);
+  expect((await readReport(env, month, token)).headline).toBe("Edited headline");
+  const edited = (await getReport(db, month, true))!;
+  expect(await draftReport(db, month, {}, { now, revision: edited.updated_at })).toBe(true);
+  await expect(readReport(env, month, token)).rejects.toMatchObject({ status: 404 });
+});
+
+it("uses the published request count in the fallback", async () => {
+  await bulkSend(5, "2027-01-02");
+  await tagAsks(db, cfg, { now: since, fetchImpl: async () => response({ label: "Fund schools" }) });
+  await bulkSend(1410, "2027-01-03");
+  const result = await writeStory(db, await reportStats(db, month), {}, now);
+  expect(result.sections[1].paragraphs[0]).toContain("The most common request we identified, in about 5 letters, was to fund schools.");
+});
+
+it("handles 5,000 varied long letters with matching word lengths and initials", () => {
+  let seed = 23;
+  const letters = Array.from({ length: 5000 }, () => Array.from({ length: 300 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return "w" + seed.toString(36).padStart(7, "0");
+  }).join(" "));
+  const start = performance.now();
+  const results = classifyCopies(letters);
+  expect(results.filter(f => f === "own")).toHaveLength(5000);
+  expect(performance.now() - start).toBeLessThan(5000);
+  // Unique phrases with matching initials should rarely reach the exact index.
+  expect(shingleFrequencies(letters.slice(0, 500)).size).toBeLessThan(1000);
+}, 15000);
+
+it("refreshes send counts before tagging and records only a fixed cron error", async () => {
+  await send({ submitted_at: new Date().toISOString() });
+  await db.prepare("DELETE FROM send_counts").run();
+  await db.prepare(`CREATE TRIGGER check_counts BEFORE INSERT ON report_meta
+    WHEN NOT EXISTS (SELECT 1 FROM send_counts WHERE scope='issue' AND key='pa-health')
+    BEGIN SELECT RAISE(ABORT, 'Missing counts'); END`).run();
+  try {
+    await runScheduledJobs({ DB: db }, "0 * * * *");
+    expect(await db.prepare("SELECT value FROM report_meta WHERE key='asks_since'").first()).not.toBeNull();
+  } finally {
+    await db.prepare("DROP TRIGGER check_counts").run();
+  }
+  await db.prepare("DELETE FROM report_meta").run();
+  await db.prepare(`CREATE TRIGGER fail_tag BEFORE INSERT ON report_meta
+    BEGIN SELECT RAISE(ABORT, 'Private example'); END`).run();
+  try {
+    await runScheduledJobs({ DB: db }, "0 * * * *");
+    const failures = await db.prepare("SELECT message, stack FROM error_groups WHERE source='cron'").all();
+    expect(failures.results).toContainEqual(expect.objectContaining({ message: "tagAsks failed" }));
+    expect(JSON.stringify(failures.results)).not.toContain("Private example");
+  } finally {
+    await db.prepare("DROP TRIGGER fail_tag").run();
+  }
+});
+
+const goodStory = {
+  headline: "Letters about health", dek: "Letters covered funding.",
+  sections: ["Health", "Requests", "States"].map(heading => ({ heading, topic: "", cite: false, paragraphs: ["Letters covered funding."] })),
+};
+
+it("reports few or no copies with full or threshold coverage, including in alerts and the fallback", async () => {
+  await bulkSend(300, "2027-01-31");
+  await db.prepare("UPDATE message_submissions SET message_body=id").run();
+  const stats = await reportStats(db, month);
+  expect(stats).toMatchObject({ copyShare: 0, topics: [{ copyShare: 0 }] });
+  const prod = mailbox();
+  await jumpAlerts(prod, now);
+  expect(prod.sent[0]).toMatch(/few or no letters used shared text/i);
+  for (const label of ["Protect net zero targets", "Cut insulin costs in half", "End double taxation"]) {
+    stats.topics[0].asks = [{ label, letters: 15 }];
+    const fallback = await writeStory(db, stats, {}, now);
+    expect(fallback.sections[1].paragraphs[0]).toContain("Few or no letters used shared text.");
+    expect(storyProblems(stats, fallback)).toEqual([]);
+  }
+  await db.prepare("DELETE FROM message_submissions").run();
+  for (let i = 0; i < 25; i++) await send({ message_body: i < 5 ? "" : "Unique " + i });
+  expect((await reportStats(db, month)).copyShare).toBe(0);
+  await send({ message_body: "" });
+  expect((await reportStats(db, month)).copyShare).toBeNull();
+});
+
+it("uses a single sentence for the dek even around abbreviated titles and bill names", async () => {
+  const stats = await reportStats(db, month);
+  for (const dek of ["Letters asked the U.S. Senate for a hearing.", "Letters mentioned Sen. Example and Dr. Example.",
+    "The U.S. Senate received letters. More arrived later."]) {
+    const story = await writeStory(db, stats, cfg, now, async () => response({ ...goodStory, dek }));
+    expect(story.model, dek).toBe(dek.includes("later") ? "template" : "strong");
+  }
+});
+
+it("freezes the brief window at the earlier of now and two days after month end", async () => {
+  await bulkSend(5, "2027-01-02");
+  const stats = await reportStats(db, month);
+  const sources = [{ title: "Committee calendar", url: "https://example.invalid/hearing" }];
+  const input = async (at: string, asOf: string) => {
+    await db.prepare("INSERT OR REPLACE INTO topic_briefs(issue_id,summary,sources,generated_at) VALUES ('pa-health','The Senate voted.',?,?)")
+      .bind(JSON.stringify(sources), at).run();
+    let briefs;
+    await writeStory(db, stats, cfg, new Date(asOf), async (_, opts) => {
+      briefs = JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).briefs;
+      return response(goodStory);
+    });
+    return briefs;
+  };
+  expect(await input("2027-02-15T00:00:00.000Z", "2027-02-16")).toEqual([]);
+  expect(await input("2027-02-03T00:00:00.000Z", "2027-02-16")).toHaveLength(1);
+  expect(await input("2027-02-03T00:00:00.001Z", "2027-02-16")).toEqual([]);
+  expect(await input("2027-01-29T00:00:00.000Z", "2027-02-16")).toEqual([]);
+  expect(await input("2027-01-29T00:00:00.000Z", "2027-02-01")).toHaveLength(1);
+  expect(await input("2027-02-02T00:00:00.000Z", "2027-02-01")).toEqual([]);
+});
+
+it("omits incomplete issue baselines without hiding full months or policy areas", async () => {
+  for (const [at, n] of [["2027-01-20", 5], ["2027-02-20", 10]] as const)
+    for (let i = 0; i < n; i++) await send({ submitted_at: at, issue_id: "active" });
+  await db.prepare("UPDATE issues SET created_at='2027-01-01T00:00:00.001Z' WHERE id='active'").run();
+  const topics = async () => (await reportStats(db, "2027-02")).topics;
+  expect(await topics()).toMatchObject([{ name: "Clinics", previous: null, change: null }, { name: "Health", previous: 5, change: 100 }]);
+  await db.prepare("UPDATE issues SET created_at='2027-01-01T00:00:00.000Z' WHERE id='active'").run();
+  expect((await topics())[0]).toMatchObject({ previous: 5, change: 100 });
+});
+
+it("limits serialized preview and public data, and keeps undisplayed labels out of story input and CSV", async () => {
+  await draftReport(db, month, {}, { now });
+  const r = (await getReport(db, month, true))!;
+  const states = ["CA","NY","NJ","WA","PA","OR","TX","IL","OH","CO","WY"].map(state => ({ state, letters: 50 }));
+  r.stats = { ...r.stats, total: 550, states, topics: Array.from({ length: 11 }, (_, i) => ({
+    name: "Area " + i, slug: "area-" + i, kind: "policy_area", letters: 50, share: 9, previous: null, change: null,
+    states: [{ state: "FL", letters: 25 }], copyShare: null,
+    asks: Array.from({ length: 6 }, (_, j) => ({ label: i >= 4 || j >= 5 ? "Unreviewed label" : "Fund programs " + i + "-" + j, letters: 5 })),
+  })) };
+  await db.prepare("UPDATE monthly_reports SET stats=?").bind(JSON.stringify(r.stats)).run();
+  const token = await previewToken(env.SESSION_SECRET!, month, r.preview_id);
+  for (const preview of [true, false]) {
+    if (!preview) await changePublication(db, r, "now", new Date("2020-01-01"));
+    const request = new Request("https://example.invalid/reports/" + month + (preview ? "?preview=" + token : ""));
+    const { data } = await page({ request, params: { month } } as never);
+    const json = JSON.stringify(data);
+    expect(json).not.toMatch(/Unreviewed|Area 10|FL|WY|preview_id|waiting/);
+    expect(json).toContain("Fund programs 3-4");
+    expect(data.report.stats.topics).toHaveLength(10);
+    expect(data.report.stats.states).toHaveLength(10);
+  }
+  const download = await (await csv({ params: { month } } as never)).text();
+  expect(download).toContain("Area 10,policy area,FL,25");
+  expect(download).not.toMatch(/Unreviewed|Fund programs/);
+  const calls: string[] = [];
+  await writeStory(db, r.stats, cfg, now, async (_, opts) => { calls.push(String(opts!.body)); return response(goodStory); });
+  expect(calls[0]).toContain("Fund programs 3-4");
+  expect(calls.join("")).not.toContain("Unreviewed");
+});
+
+async function seedLabelMenu() {
+  await db.prepare(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<61)
+    INSERT INTO asks(id,policy_area_id,label,created_at) SELECT n,'pa-health','Fund program '||n, date('2026-01-01','+'||n||' days') FROM nums`).run();
+  await db.prepare("INSERT INTO letter_asks(batch_id,ask_id,outcome) SELECT id,id,'ask' FROM asks").run();
+}
+
+it("keeps frequent labels ahead of newer one-offs and trims the oldest ties even during tagging", async () => {
+  await seedLabelMenu();
+  await db.prepare(`WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<499)
+    INSERT INTO letter_asks(batch_id,ask_id,outcome) SELECT 'extra'||n,'1','ask' FROM nums`).run();
+  for (let i = 0; i < 12; i++) await send({ message_body: "Fresh " + i });
+  const menus: string[][] = [];
+  await tagAsks(db, cfg, { now: since, fetchImpl: async (_, opts) => {
+    menus.push(JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).existing);
+    return response({ label: "Protect new funding" });
+  } });
+  expect(menus).toHaveLength(12);
+  for (const menu of menus) {
+    expect(menu).toHaveLength(60);
+    expect(menu[0]).toBe("Fund program 1");
+    expect(menu).toContain("Fund program 61");
+    expect(menu).not.toContain("Fund program 2");
+  }
+  expect(menus[0].slice(0, 3)).toEqual(["Fund program 1", "Fund program 61", "Fund program 60"]);
+  expect(menus.at(-1)?.slice(0, 3)).toEqual(["Fund program 1", "Protect new funding", "Fund program 61"]);
+});
+
+it("limits hourly tags to the last 62 days with an inclusive lower bound", async () => {
+  await tagAsks(db, {}, { now: new Date("2026-01-01") });
+  await send({ submitted_at: "2026-11-30T23:59:59.999Z", message_body: "Expired" });
+  await send({ submitted_at: "2026-12-01T00:00:00.000Z", message_body: "In range" });
+  const seen: string[] = [];
+  await tagAsks(db, cfg, { now, fetchImpl: async (_, opts) => {
+    seen.push(JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).message);
+    return response({ label: null });
+  } });
+  expect(seen).toEqual(["In range"]);
+});
+
+it("falls back to JSON on a schema 404 but does not retry malformed JSON in strictOnce mode", async () => {
+  await send();
+  for (const valid of [false, true]) {
+    const formats: string[] = [];
+    const checked = await tagAsks(db, cfg, { now: since, fetchImpl: async (_, opts) => {
+      const format = JSON.parse(String(opts!.body)).response_format.type;
+      formats.push(format);
+      if (format === "json_schema") return new Response(null, { status: 404 });
+      return valid ? response({ label: "Fund clinics" }) : Response.json({ choices: [{ message: { content: "{" } }] });
+    } });
+    expect(formats).toEqual(["json_schema", "json_object"]);
+    expect(checked).toBe(valid ? 1 : 0);
+  }
+});
+
+it("defers an unreachable model until recovery, but never past day two at 06:00 UTC", async () => {
+  const prod = mailbox();
+  const offline = async () => new Response(null, { status: 503 });
+  for (const time of [now, new Date("2027-02-02T05:59:59Z")]) {
+    await monthlyDraft(prod, cfg, time, offline);
+    expect(await getReport(db, month, true)).toBeNull();
+    expect(prod.sent).toEqual([]);
+  }
+  await monthlyDraft(prod, cfg, new Date("2027-02-02T06:00:00Z"), offline);
+  expect((await getReport(db, month, true))?.model).toBe("template");
+  expect(prod.sent).toHaveLength(1);
+});
+
+it("emails only the recovered story, while manual drafts and validation failures still use templates immediately", async () => {
+  const prod = mailbox();
+  const offline = async () => { throw new Error("offline"); };
+  await monthlyDraft(prod, cfg, now, offline);
+  await monthlyDraft(prod, cfg, new Date("2027-02-01T01:00:00Z"), async () => response(goodStory));
+  expect((await getReport(db, month, true))?.model).toBe("strong");
+  expect(prod.sent).toHaveLength(1);
+  await db.prepare("DELETE FROM monthly_reports").run();
+  await monthlyDraft(prod, cfg, now, async () => response({ ...goodStory, headline: "Voters wrote" }));
+  expect((await getReport(db, month, true))?.model).toBe("template");
+  await db.prepare("DELETE FROM monthly_reports").run();
+  expect(await draftReport(db, month, cfg, { now, fetchImpl: offline })).toBe(true);
+  expect((await getReport(db, month, true))?.model).toBe("template");
+});
+
+it("lets a reviewer remove a section's citations and rechecks the unsourced event", async () => {
+  await draftReport(db, month, {}, { now });
+  const r = (await getReport(db, month, true))!;
+  r.sections[0] = { heading: "Health", topic: "health", cite: true, paragraphs: ["The Senate voted."] };
+  r.briefs = [{ slug: "health", summary: "The Senate voted.", sources: [{ title: "Calendar", url: "https://example.invalid/calendar" }] }];
+  const form = editForm(r);
+  expect(await saveReport(db, r, form)).toBe(true);
+  const edited = (await getReport(db, month, true))!;
+  expect(edited.sections[0].cite).toBe(false);
+  expect(storyProblems(edited.stats, edited).join(" ")).toContain("voted");
+  const token = await previewToken(env.SESSION_SECRET!, month, edited.preview_id);
+  expect(JSON.stringify(await readReport(env, month, token))).not.toContain("calendar");
+  form.set("cite-0", "on");
+  expect(await saveReport(db, edited, form)).toBe(true);
+  const restored = await readReport(env, month, token);
+  expect(restored.sections[0].cite).toBe(true);
+  expect(restored.briefs[0].sources[0].title).toBe("Calendar");
+});
+
+it("charges schema negotiation against the tagger's network request cap", async () => {
+  for (let i = 0; i < 10; i++) await send({ message_body: "Distinct request " + i });
+  let requests = 0;
+  await tagAsks(db, cfg, { now: since, limit: 6, fetchImpl: async (_, opts) => {
+    requests++;
+    return JSON.parse(String(opts!.body)).response_format.type === "json_schema"
+      ? new Response(null, { status: 404 }) : response({ label: null });
+  } });
+  expect(requests).toBe(6);
+});
+
+it("generates a story in plain JSON mode with abbreviated bills in the dek", async () => {
+  await bulkSend(10, "2027-01-12");
+  const stats = await reportStats(db, month);
+  stats.topics[0].asks = [{ label: "Pass S. Res. 12", letters: 5 }, { label: "Support H.R. 1234", letters: 5 }];
+  const dek = "Letters to the U.S. Senate mentioned H.R. 1234 and S. Res. 12.";
+  const formats: string[] = [];
+  const story = await writeStory(db, stats, cfg, now, async (_, opts) => {
+    const format = JSON.parse(String(opts!.body)).response_format.type;
+    formats.push(format);
+    return format === "json_schema" ? new Response(null, { status: 404 }) : response({ ...goodStory, dek });
+  });
+  expect(formats).toEqual(["json_schema", "json_object"]);
+  expect(story.dek).toBe(dek);
+});
+
+it("promotes a reused label from outside the initial 60 once its count grows", async () => {
+  await seedLabelMenu();
+  for (let i = 0; i < 6; i++) await send({ message_body: "Request " + i });
+  const offers: string[][] = [];
+  await tagAsks(db, cfg, { now: since, fetchImpl: async (_, opts) => {
+    offers.push(JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).existing);
+    return response({ label: "Fund program 1" });
+  } });
+  expect(offers[0]).not.toContain("Fund program 1");
+  expect(offers[5][0]).toBe("Fund program 1");
 });

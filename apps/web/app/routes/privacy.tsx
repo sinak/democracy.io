@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 23, 2026">
+    <ProsePage title="Privacy policy" updated="December 27, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -42,7 +42,8 @@ export default function Privacy() {
         <li>
           So that pressing Send again doesn't deliver the same letter twice, we make a one-way fingerprint of each letter from
           the office, your name, email, street address, subject and message. It can't be turned back into those details. We keep
-          only the fingerprint and a random message ID, use them for an hour and delete the fingerprint within about two hours.
+          the fingerprint and a random message ID for an hour, or longer if your message is still queued or on hold.
+          We delete expired fingerprints hourly.
         </li>
         <li>
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
@@ -55,10 +56,11 @@ export default function Privacy() {
         </li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>
-          If an office's contact form is broken when you send, we keep your message and the details the office needs (your name, address, email
-          and phone), encrypted, so we can send it once the form is fixed. We email you when it's delivered. If it still can't be delivered
-          after {HOLD_DAYS} days, we stop and email you other ways to reach the office. Either way, we delete those details once we've emailed
-          you. You can also cancel it on the page you see right after sending, which deletes them at once.
+          If the delivery service is down, we try again for a few hours. If it still fails, or an office's form rejects your message,
+          we may hold it for up to {HOLD_DAYS} days to try again. We encrypt the message and the details needed to send it
+          (your name, address, email and phone number). You can cancel a waiting message on your receipt, which deletes that
+          encrypted copy right away. Otherwise, we delete it after we email you the outcome. If the email fails, we keep the copy
+          for up to three more days to retry the email.
         </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
@@ -93,7 +95,7 @@ export default function Privacy() {
         <li>
           We don't link guest messages to an account unless you choose to save them from the receipt in the same browser.
           A cookie keeps a random reference and the message IDs for each send. After saving, your account ID replaces the
-          message IDs in the cookie. If you send the same letter again within an hour, the cookie also keeps a keyed
+          message IDs in the cookie. If we recognize a repeat send, the cookie also keeps a keyed
           fingerprint of the email address on it, so only an account with that address can save it. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
           plus an hour to finish signing in. When you save a message this way, the sign-in email and our sign-in records
           carry only that random reference, not the message IDs.

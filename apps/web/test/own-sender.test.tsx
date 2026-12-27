@@ -20,6 +20,7 @@ import { topicAfterMissing } from "../app/lib/topics.server";
 import { newReceipt, readReceipt } from "../app/lib/receipts.server";
 import { signValue } from "../app/lib/crypto.server";
 import Sent, { loader as sentLoader } from "../app/routes/sent";
+import Privacy from "../app/routes/privacy";
 import Copy, { loader as copyLoader } from "../app/routes/copy";
 import { loader as health } from "../app/routes/health";
 
@@ -231,6 +232,8 @@ it.each([["sender.test", ours], ["relay.test", theirs]])("stays with %s on netwo
     expect(await processQueuedDelivery(deps, jobs[0], 1)).toBe("retry");
     expect(await processQueuedDelivery(deps, jobs[0], 8)).toBe("done");
     const name = id === ours ? "Sender" : "Relay";
+    const held = await db.prepare("SELECT state FROM held_letters WHERE submission_id = ?").bind(result.submissionId).first("state");
+    expect(held).toBe(id === ours ? null : "waiting");
     expect(await outcome(result.submissionId)).toEqual({ delivery_status: "error", delivery_error: answer === busy ? `${name} returned 503` : `${name} unreachable: TypeError` });
     expect(calls.map((c) => c.host)).toEqual([host, host, host]);
   }
@@ -478,10 +481,12 @@ it("lists only the other delivered or pending offices in a mixed copy", async ()
   expect(await copyPage(ids)).toContain("Fourth and Fifth get the same letter");
 });
 
-it("keeps the original other-office note for a Phantom-only copy", async () => {
+it("does not say an office got the same letter after a delivery outage", async () => {
   const first = await insertSubmission(db, { recipient_name: "First" });
   const second = await insertSubmission(db, { recipient_name: "Second", delivery_status: "error", delivery_error: "Relay returned 503" });
-  expect(await copyPage([first, second])).toContain("Second gets the same letter");
+  const copy = await copyPage([first, second]);
+  expect(copy).not.toContain("gets the same letter");
+  expect(copy).toContain("The delivery service was down");
 });
 
 it.each([false, true])("shows an unconfirmed submit on the receipt and copy (queued = %s)", async (queued) => {
@@ -592,4 +597,85 @@ it.each([
     outbox.messages = null;
     OWN_SENDER_OFFICES.pop();
   }
+});
+
+it.each(["TIMEOUT", "TimeoutError", "AbortError", "body timeout"])("stops a Phantom fill on %s but can still retry a lookup or our sender", async code => {
+  const timeout = () => {
+    if (code === "TIMEOUT") return Response.json({ error: "upstream_unreachable", code }, { status: 502 });
+    if (code === "body timeout") return new Response(new ReadableStream({
+      start(controller) { controller.error(new DOMException("", "TimeoutError")); },
+    }));
+    throw new DOMException("", code);
+  };
+  const { deps, jobs, lookup } = services(timeout);
+  const forms = await lookup(theirs);
+  expect(forms.failed).toEqual([theirs]);
+  expect(forms.retryable).toBe(true);
+  const [result] = await sendMessages(request(theirs), deps);
+  expect(await outcome(result.submissionId)).toEqual({ delivery_status: "error", delivery_error: unconfirmed });
+  expect(jobs).toHaveLength(0);
+  expect(await receiptPage(await newReceipt([result], null, false))).toContain("Delivery is unconfirmed.");
+  const first = services(busy);
+  const [queued] = await sendMessages(request(theirs), first.deps);
+  expect(await processQueuedDelivery(deps, first.jobs[0], 1)).toBe("done");
+  expect((await outcome(queued.submissionId))?.delivery_error).toBe(unconfirmed);
+  const [own] = await sendMessages(request(ours), deps);
+  expect(own.status).toBe("queued");
+  expect(await processQueuedDelivery(deps, jobs[0], 1)).toBe("retry");
+  await processQueuedDelivery(deps, jobs[0], 8);
+  expect(await db.prepare("SELECT count(*) FROM held_letters").first("count(*)")).toBe(0);
+});
+
+it("explains an outage on the original receipt, guest copy and account, even with a CAPTCHA pending", async () => {
+  const { deps, jobs } = services(busy);
+  const results = await sendMessages({ ...request(theirs), userId: "u1" }, deps);
+  const id = results[0].submissionId;
+  const receipt = await newReceipt(results, null, true);
+  await processQueuedDelivery(deps, jobs[0], 8);
+  const captcha = await sendMessages(request("X000001"), services(() => Response.json({ status: "captcha_needed" })).deps);
+  const mixed = await newReceipt([...results, ...captcha], null, true);
+  for (const html of [await receiptPage(receipt), await receiptPage(mixed)]) {
+    expect(html).toContain("cancel-held");
+    expect(html).toContain("14 days");
+    expect(html).toContain("email");
+  }
+  for (const view of [await receiptPage(receipt), await receiptPage(mixed), await copyPage([id]), (await messageHistory(db, "u1")).results[0].recipients]) {
+    expect(view.toLowerCase().includes("delivery service was down")).toBe(true);
+    expect(/form fix|broken|didn't accept|form is fixed/i.test(view)).toBe(false);
+  }
+});
+
+it("explains a delayed delivery in the signed-in copy without promising it reached the office", async () => {
+  const jobs: QueuedDelivery[] = [];
+  const original = env.DELIVERY_QUEUE;
+  env.DELIVERY_QUEUE = { send: async (job: QueuedDelivery) => void jobs.push(job) } as never;
+  try {
+    const [mail] = await signedInCopy([ours, theirs], host => host === "relay.test" ? busy() : ok());
+    expect(jobs).toHaveLength(1);
+    expect(mail.text.toLowerCase().includes("delivery service was down")).toBe(true);
+    expect(mail.text.includes("gets the same letter")).toBe(false);
+  } finally {
+    env.DELIVERY_QUEUE = original;
+  }
+});
+
+it("discloses the encrypted outage hold and drops the copy when the email retry period ends", async () => {
+  const { deps, jobs } = services(busy);
+  const input = request(theirs);
+  const [result] = await sendMessages(input, deps);
+  await processQueuedDelivery(deps, jobs[0], 8);
+  const payload = () => db.prepare("SELECT payload FROM held_letters WHERE submission_id = ?").bind(result.submissionId).first<string>("payload");
+  const sealed = await payload();
+  expect(sealed?.startsWith("v1.")).toBe(true);
+  expect(sealed?.includes(input.message)).toBe(false);
+  expect(sealed?.includes(input.sender.email)).toBe(false);
+  let now = Date.now() + 14 * 86400_000;
+  const held = { db, relay, secret, now: () => now, send: async () => { throw new Error(); } };
+  await runHeldLetters(held);
+  expect(await payload() !== null).toBe(true);
+  now += 3 * 86400_000;
+  await runHeldLetters(held);
+  expect(await payload()).toBeNull();
+  const policy = render(<Privacy />).replace(/\s+/g, " ");
+  expect(policy).toMatch(/delivery service is down.*14 days.*encrypt.*three more days/i);
 });

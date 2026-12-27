@@ -26,9 +26,23 @@ export function pinSender(cfg: RelayConfig, id: string): RelayConfig {
 }
 
 export class RelayUnavailableError extends Error {
-  constructor(message: string, readonly retryable = true) {
+  constructor(message: string, readonly retryable = true, readonly outage?: "unreachable" | "server") {
     super(message);
   }
+}
+
+const CONNECT_ERRORS = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
+
+function timedOut(err: unknown) {
+  const name = (err as Error)?.name;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
+async function readReply(res: Response, checkTimeout = true) {
+  return res.json().catch(err => {
+    if (checkTimeout && timedOut(err)) throw err;
+    return null;
+  });
 }
 
 async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unknown, fetchImpl: typeof fetch, timeoutMs = 95_000) {
@@ -37,6 +51,8 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
   if (!service?.url || !service.secret || (own && service.secret.length < 32)) throw new RelayUnavailableError(own ? "Sender is not configured." : "Delivery relay is not configured.", false);
   const text = JSON.stringify(body);
   const headers = await signRelayRequest(service.secret, "POST", path, text);
+  const fill = !own && path === "/fill-out-form";
+  if (fill && (!URL.canParse(service.url) || !/^https?:\/\//i.test(service.url))) throw new RelayUnavailableError("Delivery relay is not configured.", false);
   let res: Response;
   try {
     res = await fetchImpl(new URL(path, service.url), {
@@ -46,8 +62,10 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`);
+    if (fill && timedOut(err)) throw err;
+    throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`, true, fill ? "server" : undefined);
   }
+  if (fill) return res;
   if (res.status >= 500 || (own && !res.ok)) {
     throw new RelayUnavailableError(`${name} returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
   }
@@ -266,8 +284,9 @@ function errorText(raw: { message?: unknown; error?: unknown } | null) {
 }
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
-  const raw = ((await res.json().catch(() => null)) ?? {}) as Parameters<typeof toResult>[0];
-  if (ownSenderOffice(bioguideId, ownOffices)) {
+  const own = ownSenderOffice(bioguideId, ownOffices);
+  const raw = ((await readReply(res, !own)) ?? {}) as Parameters<typeof toResult>[0];
+  if (own) {
     if (raw?.status === "success") return { status: "success" };
     const message = raw?.message;
     if (raw?.status === "error" && typeof message === "string" && (
@@ -289,8 +308,20 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
 export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submissionId: string, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
   const own = ownSenderOffice(msg.bio_id, cfg.ownOffices);
   const body = own ? { ...msg, submission_id: submissionId } : msg;
-  const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
-  return deliveryResult(res, msg.bio_id, cfg.ownOffices);
+  try {
+    const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
+    if (!own && res.status >= 500) {
+      // Phantom can return its own 502. Only a connection failure proves it never got the letter.
+      const reply = res.status === 502 ? await readReply(res) as { code?: string } | null : null;
+      if (reply?.code === "TIMEOUT") return { status: "error", error: "submitted_unconfirmed" };
+      const unreachable = res.status === 530 || CONNECT_ERRORS.has(reply?.code ?? "");
+      throw new RelayUnavailableError(`Relay returned ${res.status}`, true, unreachable ? "unreachable" : "server");
+    }
+    return await deliveryResult(res, msg.bio_id, cfg.ownOffices);
+  } catch (err) {
+    if (!own && timedOut(err)) return { status: "error", error: "submitted_unconfirmed" };
+    throw err;
+  }
 }
 
 export async function fillOutCaptcha(

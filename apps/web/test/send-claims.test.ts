@@ -645,3 +645,27 @@ it("contacts another office while waiting and counts a reused result as started"
   expect(calls).toHaveLength(1);
   await expect(sendMessages({ ...req, recipients: [invalid] }, deps)).rejects.toThrow("cannot prepare");
 });
+
+it("keeps the same claim through queue retries, an outage hold and cleanup until cancellation on /sent", async () => {
+  const req = letter(crypto.randomUUID());
+  const { deps, calls } = service(busy);
+  const jobs: QueuedDelivery[] = [];
+  deps.hold = { secret };
+  deps.queue = { send: async job => void jobs.push(job) };
+  deps.guard = { secret, now: () => Date.now() - 3 * 3600_000 };
+  const [first] = await sendMessages(req, deps);
+  deps.guard = { secret };
+  await runScheduledJobs({ DB: db }, "0 * * * *");
+  expect(await sendMessages(req, deps)).toMatchObject([{ status: "queued", submissionId: first.submissionId }]);
+  await processQueuedDelivery(deps, jobs[0], 8);
+  await runScheduledJobs({ DB: db }, "0 * * * *");
+  expect(await sendMessages(req, deps)).toMatchObject([{ status: "held", submissionId: first.submissionId }]);
+  expect(calls).toHaveLength(2);
+  const r = await newReceipt([first], null, false);
+  const request = new Request("https://site.test/sent", { method: "POST", body: new URLSearchParams({ r, id: first.submissionId, intent: "cancel-held" }) });
+  await expect(sentAction({ request } as never)).rejects.toMatchObject({ status: 302 });
+  expect((await receiptFor([first]))[0].status).toBe("cancelled");
+  const [next] = await sendMessages(req, service().deps);
+  expect(next.status).toBe("success");
+  expect(next.submissionId).not.toBe(first.submissionId);
+});

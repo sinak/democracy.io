@@ -15,6 +15,7 @@ import { updateSendCounts } from "./send-counts.server";
 import { WEEKLY_DIGEST_CRON } from "./cron";
 import { senderAddress } from "./email-address";
 import { runHeldLetters } from "./held-letters.server";
+import { EXPIRED_CLAIM } from "./send-claims.server";
 import { heldDeps } from "./held-letters-env.server";
 import { publicText } from "./letter";
 
@@ -62,7 +63,7 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
     env.DB.prepare("UPDATE feedback SET ip_hash = NULL WHERE created_at < ? AND ip_hash IS NOT NULL").bind(daysAgo(30)),
   ]);
   try {
-    await env.DB.prepare("DELETE FROM send_claims WHERE expires_at < ?").bind(now).run();
+    await env.DB.prepare(`DELETE FROM send_claims WHERE ${EXPIRED_CLAIM}`).bind(now).run();
   } catch (err) {
     console.error("Send claim cleanup failed", (err as Error).name);
   }

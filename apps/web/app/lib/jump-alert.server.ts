@@ -39,14 +39,14 @@ export async function jumpAlerts(env: AlertEnv, now = new Date()) {
   for (const topic of period.topics.values()) {
     const usual = spikes.get(topic.slug);
     if (usual === undefined) continue;
-    const { read, total, written, campaign, largest, asks, states } = jumpDetails(period, topic);
+    const { read, total, written, campaign, unknown, largest, asks, states } = jumpDetails(period, topic);
     const top = largest && (await displayCampaigns(env.DB, [largest]))[0];
     const text = [
       `${publish(total)} letters over the last 7 days. Usual weekly count over the previous 12 weeks: ${publish(usual) ?? "under 5"}.`,
       ...(since(13) < "2026-12-11T17:28:00.000Z" ? [
         "Before December 11, 2026, we sorted letters by keyword. Better topic sorting alone could explain this jump.",
       ] : []),
-      `Written by senders: ${written ?? "under 5"}. Campaign letters: ${campaign ?? "under 5"}.`,
+      `Written by senders: ${written ?? "under 5"}. Campaign letters: ${campaign ?? "under 5"}.${unknown ? ` No text to sort: ${unknown}.` : ""}`,
       ...(top ? [`Largest campaign: ${top.name} · ${top.letters} letters (${top.kind}).`] : []),
       ...(read < total ? [`Requests read for ${read} of ${total} letters so far.`] : []),
       ...asks.slice(0,5).map(a => `${a.label} · ${a.letters}`),

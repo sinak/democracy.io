@@ -171,11 +171,10 @@ export async function saveReport(db: D1Database, r: Edition, form: FormData) {
   if (error) return { error };
   // Indices refer to the frozen listing, never the live recount or display name.
   for (const [i, c] of draft.stats.campaign.campaigns.entries()) {
-    if (c.kind !== "Copied letter") continue;
     const name = form.get(`copy-${i}`);
     if (name === c.name) continue; // The policy area alone may be a single word.
     const result = checkAskLabel(name);
-    if ("error" in result) return { error: `Copied letter ${i + 1}. ${result.error}` };
+    if ("error" in result) return { error: `Campaign name ${i + 1}. ${result.error}` };
     c.name = result.label;
   }
   for (const group of groups) for (const t of draft.stats[group].topics) {
@@ -183,7 +182,7 @@ export async function saveReport(db: D1Database, r: Edition, form: FormData) {
     const merged = new Map<string, typeof t.asks[number]>();
     for (const [i, ask] of t.asks.entries()) {
       const result = checkAskLabel(form.get(`ask-${group}-${t.slug}-${i}`));
-      if ("error" in result) return { error: `${t.name} request ${i + 1}. ${result.error}` };
+      if ("error" in result) return { error: `${t.name} ${group === "written" ? "(written by senders)" : "(campaigns)"} request ${i + 1}. ${result.error}` };
       const { label } = result;
       const key = label.toLowerCase();
       const sign = direction(ask.label);

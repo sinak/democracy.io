@@ -135,6 +135,42 @@ it("keeps a letter personal when its stock phrases come from different campaigns
   expect(await liveCounts(db, month)).toMatchObject({ written: 1, campaign: 12, campaigns: [{ letters: 6 }, { letters: 6 }] });
 });
 
+it("needs five letters in the campaign a pasted letter joins, even when pages share an introduction", async () => {
+  const intro = words("intro", 40);
+  for (let i = 0; i < 5; i++) await send(1, `${intro} ${words(`page${i}x`, 60)}`, "page-" + i);
+  await send(1, `${intro} ${words("mine", 30)}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 1, campaign: 5 });
+});
+
+it.each(["first", "last"])("doesn't let a letter that combines two campaigns merge them when it arrives %s", async order => {
+  const [a, b] = [words("alpha", 50), words("beta", 50)];
+  if (order === "first") await send(1, `${a} ${b}`);
+  for (let i = 0; i < 5; i++) {
+    await send(1, `${a} ${words(`note${i}a`, 30)}`);
+    await send(1, `${b} ${words(`note${i}b`, 30)}`);
+  }
+  if (order === "last") await send(1, `${a} ${b}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 1, campaign: 10, campaigns: [{ letters: 5 }, { letters: 5 }] });
+});
+
+it.each([0, 4])("keeps a copied letter together beside a page that borrows from it, with the plain text at %i", async position => {
+  const text = words("shared", 60);
+  await send(1, `${words("shared", 35)} ${words("page", 65)}`, "page");
+  for (let i = 0; i < 5; i++) await send(1, i === position ? text : `${text} ${words(`end${i}x`, 10)}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 0, campaign: 6, campaigns: [{ letters: 5 }, { letters: 1 }] });
+});
+
+it("names a campaign after a request only if most of the letters read made it", async () => {
+  await send(30, pasted);
+  await db.prepare("INSERT INTO asks(id,policy_area_id,label) VALUES ('a','pa-health','Restore Medicaid funding')").run();
+  const read = (outcome: string, ask: string | null, n: number) => db.prepare(`INSERT INTO letter_asks(batch_id,ask_id,outcome)
+    SELECT batch_id,?,? FROM message_submissions WHERE batch_id NOT IN (SELECT batch_id FROM letter_asks) LIMIT ?`).bind(ask, outcome, n).run();
+  await read("ask", "a", 8);
+  expect((await reportStats(db, month)).campaign.campaigns[0].name).toBe("Restore Medicaid funding");
+  await read("none", null, 20);
+  expect((await reportStats(db, month)).campaign.campaigns[0].name).toBe("Health");
+});
+
 it("applies month comparisons separately on recount and from frozen approved counts", async () => {
   await send(50, short, null, "pa-health", "2027-01-24");
   await send(80, "No war with Iran", null, "pa-health", "2027-01-24");

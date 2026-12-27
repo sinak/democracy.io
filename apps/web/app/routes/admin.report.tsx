@@ -36,7 +36,7 @@ export async function loader({ request, params: { month } }: Route.LoaderArgs) {
   const [suggestions, coverage] = report.status === "draft"
     ? await Promise.all([reportSuggestions(env.DB, month), askCoverage(env.DB, month)]) : [[], null];
   return {
-    report: { ...report, stats: await pageStats(env.DB, report.stats) }, published, schedule: release.getTime() > Date.now() ? eastern(release) : null,
+    report: { ...report, stats: await pageStats(env.DB, report.stats) }, names: report.stats.campaign.campaigns.map(c => c.name), published, schedule: release.getTime() > Date.now() ? eastern(release) : null,
     preview: token && `${new URL(request.url).origin}/reports/${month}?preview=${token}`,
     warnings: storyProblems(report.stats, report),
     suggestions, coverage, live: { ...live, campaigns: await displayCampaigns(env.DB, live.campaigns) },
@@ -148,7 +148,7 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
           <Link to="/admin/issues">Review issues</Link> and start over to include approved issues.
         </details>}
         {draft && <details open={values ? true : undefined}>
-          <summary className="cursor-pointer font-medium text-link">Edit story, requests and copied letters</summary>
+          <summary className="cursor-pointer font-medium text-link">Edit story, requests and campaign names</summary>
           <Form key={reset + (values ? "-rejected" : "-saved")} method="post" onChange={() => setEditing(r.updated_at)}>
             <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4">
               {revision}
@@ -171,9 +171,10 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
                   <input required name={`ask-${group}-${t.slug}-${i}`} defaultValue={values?.[`ask-${group}-${t.slug}-${i}`] ?? a.label} maxLength={90} className={inputClass} />
                 </label>)}
               </fieldset>))}
-              {r.stats.campaign.campaigns.map((c,i) => c.kind === "Copied letter" && <label key={i} className="grid gap-1">
-                Copied letter {i + 1} · {c.area} · {c.letters} letters
-                <input required name={`copy-${i}`} defaultValue={values?.[`copy-${i}`] ?? c.name} maxLength={90} className={inputClass} />
+              {r.stats.campaign.campaigns.map((c,i) => <label key={i} className="grid gap-1">
+                {c.kind} · {c.area} · {c.letters} letters
+                {c.href && <span className="text-sm">Readers see “{c.name}” while its page is public. This name replaces it if the page comes down.</span>}
+                <input required name={`copy-${i}`} defaultValue={values?.[`copy-${i}`] ?? d.names[i]} maxLength={90} className={inputClass} />
               </label>)}
               <button className={buttonPrimary} name="intent" value="save" disabled={busy}>Save edits and check numbers</button>
               {unsaved && <button type="button" className={buttonOutline} onClick={discard}>Discard changes</button>}

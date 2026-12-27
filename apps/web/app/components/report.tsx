@@ -49,7 +49,7 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
   const s = r.stats;
   const { written, campaign } = s;
   const campaigns = campaign.campaigns;
-  const showTopics = campaign.topics.some(t =>
+  const showTopics = campaign.topics.some(t => t.change !== null ||
     !campaigns.some(c => c.area === t.name && c.letters === t.letters));
   function topics(group: typeof written | typeof campaign, label: string) {
     if (!group.topics.length) return null;
@@ -84,6 +84,7 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         return (
           <section key={i} className="mt-9 max-w-[65ch]">
             <Heading className={heading}>{section.heading}</Heading>
+            {section.group && <p className="mt-1 text-sm text-muted">{section.group === "written" ? "Letters people wrote themselves" : "Campaign letters"}</p>}
             {section.paragraphs.map((p, j) => <p key={j} className="mt-3 text-lg leading-relaxed text-body">{p}</p>)}
             {sources && <ul aria-label="Sources" className="mt-3 space-y-1 text-sm">
               {sources.map(source => <li key={source.url}><a href={source.url} rel="noreferrer">{source.title}</a></li>)}
@@ -145,7 +146,7 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         <p>We hide counts under 5 and round the rest to the nearest 5. We show state counts within a topic only if its rounded total is at least 25 letters. We use rounded counts for topic shares and month-to-month changes. We show a percentage change only when the previous month’s rounded count was at least 50.</p>
         <p>A letter sent from a Democracy.io campaign page counts as a campaign letter even if the sender rewrites it. We also count copies people paste in. We list campaigns with at least 25 letters.</p>
         <p>We compare letters on our own servers across all topics for the month and the previous 14 days. A pasted letter counts when at least half its eight-word phrases match a text that 5 or more letters share. For 8 to 19 words we require an exact match, ignoring greetings, punctuation, spacing and capitalization.</p>
-        <p>Outside campaign pages, we count letters shorter than 8 words and text shared by fewer than 5 letters as written by the sender. That includes letters written with the site’s AI help unless they match a campaign.</p>
+        <p>Outside campaign pages, we count letters shorter than 8 words and text shared by fewer than 5 letters as written by the sender. That includes letters written with the site’s AI help unless they match a campaign. We don’t check who sent each letter, so one person sending the same text 5 times counts as a campaign. So can separate letters made mostly of the same quoted text.</p>
         {s.hasUnknown && <p>We left out letters with no text and no campaign page because we can’t tell which group they belong to.</p>}
         <p>AI sorted letters by topic and request and helped draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
         {csv && <p><a href={csv} download>Download letters by topic, group and state (CSV)</a></p>}

@@ -180,7 +180,9 @@ it("distinguishes a compound such as income-driven from a causal claim", () => {
 it("holds double and doubles to the same change as doubled", () => {
   for (const text of ["Education letters double", "Education mail doubles"]) {
     expect(check(text, "", "education"), text).toEqual([]);
-    expect(check(text), text).not.toEqual([]);
+    // In another topic's section only the name makes it true.
+    expect(check(text), text).toEqual([]);
+    expect(check(text.replace("Education ", "")), text).not.toEqual([]);
   }
 });
 
@@ -422,4 +424,65 @@ it("rejects claims that a group made only one request", () => {
     expect(sectionProblems(text, "campaign"), text).not.toEqual([]);
   expect(sectionProblems("Campaign letters most often asked for a vote against the bill.", "campaign")).toEqual([]);
   expect(sectionProblems("The same request came first in letters people wrote themselves on Health.", "campaign")).toEqual([]);
+});
+
+it("allows most often in a lead only for the most common request in that group", () => {
+  const topics = [{ ...health, letters: 415, asks: [{ label: "Protect Medicaid funding", letters: 165 }] },
+    { ...health, slug: "defense", name: "Armed Forces", letters: 145, asks: [{ label: "Pass a war powers resolution on Iran", letters: 60 }] }];
+  const lead = (dek: string) => storyProblems(report({ ...stats, topics }), { headline: "", dek, sections: [], briefs: [] });
+  expect(lead("Letters people wrote themselves most often asked to protect Medicaid funding.")).toEqual([]);
+  expect(lead("Letters people wrote themselves on Armed Forces most often asked for a war powers resolution on Iran.")).toEqual([]);
+  expect(lead("Letters people wrote themselves most often asked for a war powers resolution on Iran.")).not.toEqual([]);
+  expect(lead("Letters people wrote themselves put a war powers resolution on Iran first, at 60 letters.")).not.toEqual([]);
+  expect(lead("Letters people wrote themselves put protecting Medicaid funding first, at 165 letters.")).toEqual([]);
+});
+
+it.each([
+  ["opposite requests", "Among Health letters, 85 opposed the SAVE Act and 70 backed it.", "Among Health letters, 70 opposed the SAVE Act and 85 backed it."],
+  ["the topic in a comparison", "Health drew 120 campaign letters, compared with 200 sender-written letters.", "Health drew 120 campaign letters, compared with 400 sender-written letters."],
+  ["alongside", "Health drew 120 campaign letters, alongside 200 sender-written letters.", "Health drew 200 campaign letters, alongside 200 sender-written letters."],
+  ["a share", "Health accounted for 50% of sender-written letters.", "Health accounted for 100% of sender-written letters."],
+  ["a change", "Health saw a 100% increase in sender-written letters.", "Health saw a 50% increase in sender-written letters."],
+  ["this month and last", "Health letters numbered 200 this month and 100 last month.", "Health letters numbered 100 this month and 200 last month."],
+  ["the month before", "Health letters rose to 200, compared with 100 the month before.", "Health letters fell to 100, compared with 200 the month before."],
+])("keeps each figure to what it measures: %s", (_, good, bad) => {
+  const data = report({ ...stats, total: 400, topics: [{ ...health, letters: 200, previous: 100, change: 100, share: 50,
+    asks: [{ label: "Vote against the SAVE Act", letters: 85 }, { label: "Support the SAVE Act", letters: 70 }] }] });
+  const problems = (text: string) => storyProblems(data, { headline: "", dek: "", briefs: [],
+    sections: [{ group: "written", topic: "health", heading: "Requests", paragraphs: [text], cite: false }] });
+  expect(problems(good)).toEqual([]);
+  expect(problems(bad)).not.toEqual([]);
+});
+
+it("carries the topic across a comparison in a lead", () => {
+  const data = report({ ...stats, total: 400, topics: [{ ...health, letters: 200 }] });
+  const lead = (dek: string) => storyProblems(data, { headline: "", dek, sections: [], briefs: [] });
+  expect(lead("Health drew 120 campaign letters, compared with 200 sender-written letters.")).toEqual([]);
+  expect(lead("Health drew 120 campaign letters, compared with 400 sender-written letters.")).not.toEqual([]);
+});
+
+it("counts letters, never people", () => {
+  for (const text of ["Campaign letters came from 120 different people.", "On Health, 120 people separately called on Congress to act.", "Letters came from 120 constituents."])
+    expect(sectionProblems(text, "campaign"), text).not.toEqual([]);
+  expect(sectionProblems("People sent 120 campaign letters. Many people raised the issue independently.", "", "")).not.toEqual([]);
+  expect(sectionProblems("People sent 120 letters.", "campaign")).toEqual([]);
+});
+
+it("accepts supported lines the model often files", () => {
+  const data = report({ ...stats, total: 210, topics: [{ ...health, letters: 60, asks: [{ label: "Protect Medicaid funding", letters: 15 }] },
+    { ...health, slug: "welfare", name: "Social Welfare", letters: 45, asks: [{ label: "Protect Social Security benefits", letters: 25 }] }] });
+  data.campaign.topics.push({ ...health, slug: "environment", name: "Environment", letters: 130, asks: [{ label: "Protect the Endangered Species Act", letters: 95 }] });
+  const filed = (dek: string, paragraph = "Letters covered funding.") => storyProblems(data, { headline: "Letters people wrote themselves most often sought protection for Social Security benefits",
+    dek, briefs: [], sections: [{ group: "campaign", topic: "health", heading: "Requests", paragraphs: [paragraph], cite: false }] });
+  expect(filed("In letters people wrote themselves, Health drew more letters overall, with 60.")).toEqual([]);
+  expect(filed("In letters people wrote themselves, Health drew more letters overall, with 210.")).not.toEqual([]);
+  expect(filed("Among letters people wrote themselves, 25 under Social Welfare sought that protection.")).toEqual([]);
+  expect(filed("", "Protecting the Endangered Species Act drew 95 campaign letters under Environment.")).toEqual([]);
+  expect(filed("", "Protecting the Endangered Species Act drew 120 campaign letters under Environment.")).not.toEqual([]);
+});
+
+it("tells a tax credit from credit for an outcome", () => {
+  expect(check("Letters asked for a tax credit, and the tax credit request came second.")).toEqual([]);
+  expect(check("Letters deserve credit for the vote.")).not.toEqual([]);
+  expect(check("The vote was credited to letters.")).not.toEqual([]);
 });

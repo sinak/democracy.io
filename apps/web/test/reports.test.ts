@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { freshDb, insertSubmission } from "./helpers/d1";
 import { askCoverage, checkAskLabel, tagAsks } from "../app/lib/asks.server";
 import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
-import { groupLetters, shingleFrequencies } from "../app/lib/copies";
+import { groupLetters, normalizeLetter, sharedPhrases } from "../app/lib/copies";
 import { signValue } from "../app/lib/crypto.server";
 import { jumpAlerts } from "../app/lib/jump-alert.server";
 import { setLegislatorDataForTest } from "../app/lib/legislators.server";
@@ -28,7 +28,7 @@ const now = new Date("2027-02-01T00:00:00Z");
 const since = new Date("2027-01-01T00:00:00Z");
 const cfg = { baseUrl: "https://example.invalid", apiKey: "fake", strongModel: "strong" };
 const response = (out: unknown) => Response.json({ choices: [{ message: { content: JSON.stringify(out) } }] });
-const classifyCopies = (bodies: string[]) => groupLetters(bodies.map(body => ({ body, campaign_id: null })))
+const classifyCopies = (bodies: string[]) => groupLetters(bodies.map(body => ({ text: normalizeLetter(body), campaign_id: null })))
   .map(match => match === "written" ? "own" : match === "unknown" ? "unknown" : "copy");
 const send = (fields = {}) => insertSubmission(db, {
   submitted_at: since.toISOString(), issue_id: "pa-health", state_abbreviation: "CA", message_body: "Restore funding please", ...fields,
@@ -639,6 +639,17 @@ it("uses the published request count in the fallback", async () => {
   expect(result.sections[1].paragraphs[0]).toContain("The most common request we identified, in about 5 letters, was to fund schools.");
 });
 
+it("tells the model which length limit its story broke", async () => {
+  const stats = await reportStats(db, month);
+  const seen: string[][] = [];
+  const headline = "Letters asked Congress to fund schools ".repeat(3);
+  await writeStory(db, stats, cfg, now, async (_, opts) => {
+    seen.push(JSON.parse(JSON.parse(String(opts!.body)).messages[1].content).problems ?? []);
+    return response({ headline, dek: "One. Two.", sections: [] });
+  });
+  expect(seen[1]).toEqual([expect.stringMatching(/headline.*100.*has 117/), "Write the dek as one sentence.", "Write 2 to 5 sections."]);
+});
+
 it("handles 5,000 varied long letters with matching word lengths and initials", () => {
   let seed = 23;
   const letters = Array.from({ length: 5000 }, () => Array.from({ length: 300 }, () => {
@@ -649,8 +660,7 @@ it("handles 5,000 varied long letters with matching word lengths and initials", 
   const results = classifyCopies(letters);
   expect(results.filter(f => f === "own")).toHaveLength(5000);
   expect(performance.now() - start).toBeLessThan(5000);
-  // Unique phrases with matching initials should rarely reach the exact index.
-  expect(shingleFrequencies(letters.slice(0, 500)).size).toBeLessThan(1000);
+  expect(sharedPhrases(new Map(letters.slice(0, 500).map(l => [l, 1]))).size).toBe(0);
 }, 15000);
 
 it("refreshes send counts before tagging and records only a fixed cron error", async () => {

@@ -1,5 +1,5 @@
 import { stateByCode } from "@dio/core";
-import { groupLetters, type Campaign } from "./copies";
+import { groupLetters, normalizeLetter, type Campaign } from "./copies";
 import { csvCell } from "./csv";
 import { publish } from "./trend";
 
@@ -57,7 +57,7 @@ interface Letter {
   area: string | null;
   issue: string | null;
   state: string | null;
-  body: string;
+  text: string;
   label: string | null;
 }
 
@@ -117,6 +117,7 @@ export const askEligible = `julianday(submitted_at) >= julianday((SELECT value F
 
 async function lettersFor(db: D1Database, from: string, to: string) {
   const rows: Letter[] = [];
+  const texts = new Map<string, string>();
   const lookback = new Date(Date.parse(from) - 14 * 86400_000).toISOString();
   // Page the result to keep each D1 response small even for long letters.
   for (;;) {
@@ -126,8 +127,13 @@ async function lettersFor(db: D1Database, from: string, to: string) {
       FROM report_submissions r LEFT JOIN letter_asks l ON l.batch_id=r.batch_id
       LEFT JOIN asks a ON a.id=l.ask_id
       WHERE ${inRange} AND r.batch_id > ?3 ORDER BY r.batch_id LIMIT 500`)
-      .bind(lookback, to, rows.at(-1)?.batch_id ?? "", from).all<Letter>();
-    rows.push(...page.results);
+      .bind(lookback, to, rows.at(-1)?.batch_id ?? "", from).all<Letter & { body: string }>();
+    for (const { body, ...row } of page.results) {
+      // Identical copies share one string. The original is dropped here.
+      const text = normalizeLetter(body);
+      if (!texts.has(text)) texts.set(text, text);
+      rows.push({ ...row, text: texts.get(text)! });
+    }
     if (page.results.length < 500) return rows;
   }
 }
@@ -170,7 +176,9 @@ function campaignDetails(period: Period, id: string | null, rows: Letter[]) {
   // Select the most common label before rounding can tie two different
   // counts. A label still needs enough letters to be public.
   const top = requests(rows).sort((a,b) => byLetters(a,b) || a.label.localeCompare(b.label))[0];
-  const name = top && publish(top.letters) ? top.label : area;
+  // A label from a few of the letters read must not name the whole campaign.
+  const named = top && publish(top.letters) && top.letters * 2 >= rows.filter(r => r.read).length;
+  const name = named ? top.label : area;
   return id === null ? { kind: "Copied letter" as const, name, area }
     : { kind: "Democracy.io campaign" as const, name, area, campaignId: id };
 }
@@ -298,7 +306,7 @@ export function jumpDetails(period: Period, topic: Topic) {
     return letters ? [{ ...campaignDetails(period, id, subset), letters }] : [];
   }).sort(byLetters)[0];
   return {
-    ...breakdown(all), written: publish(written.length), campaign: publish(campaign.length), largest,
+    ...breakdown(all), written: publish(written.length), campaign: publish(campaign.length), unknown: publish(all.length - written.length - campaign.length), largest,
     read: all.filter(r => r.read).length, total: all.length,
   };
 }

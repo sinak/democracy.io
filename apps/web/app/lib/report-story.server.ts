@@ -118,7 +118,8 @@ function causalClaim(text: string) {
   // Look for an author or letter as the cause, in either active or passive voice.
   // An infinitive after "asked Congress to" describes the request itself.
   const author = /\b(?:letters?|writers?|democracy\.io)\b/gi;
-  const effect = /\b(?:caus\w*|prompt\w*|led to|lead to|resulted in|spurr?ed|drove|driven|forced|push\w*|sway\w*|influenc\w*|convinc\w*|persuad\w*|trigger\w*|spark\w*|chang\w* (?:the|their) vote|pressure\w*|(?:got|made) (?:congress|lawmakers|legislators|members|senators)|won|brought|tipped|inspired|helped|secured|credit(?:ed)?)\b/i;
+  // Skip compounds such as "income-driven", but not "letter-driven".
+  const effect = /(?<!\w-)\b(?:caus\w*|prompt\w*|led to|lead to|resulted in|spurr?ed|drove|driven|forced|push\w*|sway\w*|influenc\w*|convinc\w*|persuad\w*|trigger\w*|spark\w*|chang\w* (?:the|their) vote|pressure\w*|(?:got|made) (?:congress|lawmakers|legislators|members|senators)|won|brought|tipped|inspired|helped|secured|credit(?:ed)?)\b/i;
   const describing = /\b(?:ask\w*|urg\w*|want\w*|call\w*|request\w*|oppos\w*|sought|seek\w*|discuss\w*|mention\w*|describ\w*|cover\w*|focus\w*|concern\w*)\b/i;
   for (const clause of text.split(";")) {
     for (const subject of clause.matchAll(author)) {
@@ -151,7 +152,8 @@ function supportedDouble(phrase: string, change: number) {
 }
 
 function supportsPercent(value: number, before: string, e: Evidence, cited: boolean) {
-  if (/\b(?:up|rose|increased|grew|increase of)(?: by)?\s*$|\+\s*$/i.test(before)) return e.changes.has(value);
+  // "Made up 21%" gives a share, not an increase.
+  if (/(?<!\bma(?:de|kes?|king) )\b(?:up|rose|increased|grew|increase of)(?: by)?\s*$|\+\s*$/i.test(before)) return e.changes.has(value);
   if (/\b(?:down|fell|decreased|dropped|declined|decrease of)(?: by)?\s*$|[-−]\s*$/i.test(before)) return e.changes.has(-value);
   return cited || e.percentages.has(value) || e.changes.has(value) || e.changes.has(-value);
 }

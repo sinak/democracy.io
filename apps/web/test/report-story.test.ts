@@ -201,3 +201,16 @@ it("matches the lead to the chamber and bill in the linked news", () => {
   expect(checkLead("The Senate passed H.R. 9999.").join(" ")).toContain("passed");
   expect(checkLead("The Senate passed HR 1234.")).toEqual([]);
 });
+
+it("reads made up as a share, not an increase", () => {
+  expect(check("Health made up 25% of all letters.")).toEqual([]);
+  expect(check("Health letters make up 25% of the total.")).toEqual([]);
+  expect(check("Health made up 24% of all letters.")).not.toEqual([]);
+  expect(check("Health letters were up 25%.")).not.toEqual([]);
+});
+
+it("distinguishes a compound such as income-driven from a causal claim", () => {
+  expect(check("Letters covered school meals and restoring income-driven loan repayment.")).toEqual([]);
+  expect(check("This was a letter-driven vote.")).not.toEqual([]);
+  expect(check("Letters have driven the vote.")).not.toEqual([]);
+});

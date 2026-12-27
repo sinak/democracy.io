@@ -1,5 +1,5 @@
 // Each office uses one signed service, either our sender or the fixed-IP relay to Phantom.
-import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
@@ -288,7 +288,12 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
 
 export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submissionId: string, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
   const own = ownSenderOffice(msg.bio_id, cfg.ownOffices);
-  const body = own ? { ...msg, submission_id: submissionId } : msg;
+  const fields = { ...msg.fields };
+  for (const [field, value] of Object.entries(fields)) {
+    // The topic must still match the office's exact option value.
+    if (field !== "$TOPIC" && typeof value === "string") fields[field] = cleanFormField(field, value);
+  }
+  const body = own ? { ...msg, fields, submission_id: submissionId } : { ...msg, fields };
   const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
   return deliveryResult(res, msg.bio_id, cfg.ownOffices);
 }
@@ -363,7 +368,7 @@ export function officeErrors(
     if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
     const limit = Math.min(MAX_SUBJECT, subjectLimit ?? MAX_SUBJECT);
-    if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
+    if (cleanFormField("$SUBJECT", fillFields(subject, o.fields)).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.

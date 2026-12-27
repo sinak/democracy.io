@@ -72,6 +72,13 @@ export interface POTCMessage {
   campaign_tag: string;
 }
 
+/** Phantom can leave a field blank when it contains a Unicode line separator. */
+export function cleanFormField(field: string, text: string): string {
+  return text
+    .replace(/\r\n?|[\n\u0085\u2028\u2029]/g, field === '$MESSAGE' ? '\n' : ' ')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufeff\p{Surrogate}]/gu, '');
+}
+
 /**
  * The House's intake (CWC, reached through Phantom) answers a bare "error" to any subject
  * shorter than this. Measured on our own sends, 2026-10-01 to 2026-12-16: subjects of 1 to 5
@@ -85,8 +92,9 @@ export const HOUSE_MIN_SUBJECT = 6;
  */
 export function officeSubject(subject: string, chamber: 'senate' | 'house'): string {
   const s = subject.trim();
+  if (!s || chamber !== 'house') return s;
   // Counted in characters as a person sees them (an emoji is one), the stricter reading.
-  return s && chamber === 'house' && [...s].length < HOUSE_MIN_SUBJECT ? `Regarding ${s}` : s;
+  return [...cleanFormField('$SUBJECT', s).trim()].length < HOUSE_MIN_SUBJECT ? `Regarding ${s}` : s;
 }
 
 export function makePOTCMessage(

@@ -2,12 +2,12 @@
 // right away (an office may ask for a CAPTCHA they need to solve). If the relay
 // or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
 // retried in the background.
-import { makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
 import { holdable, holdStatement } from "./held-letters.server";
-import { letterBody, placeLine, storedBody, substantive } from "./letter";
+import { cleanSigner, letterBody, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
 
 import { fillFields, type OfficeFields } from "./office-fields";
@@ -99,16 +99,20 @@ export function missingTopic(error: string | undefined): boolean {
 
 export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sender"> & { recipients: unknown[] }): string[] {
   const errors: string[] = [];
+  const subject = cleanFormField("$SUBJECT", req.subject);
+  const signer = cleanSigner(req.sender);
+  const email = cleanFormField("$EMAIL", req.sender.email);
   if (!req.recipients.length) errors.push("Choose at least one legislator.");
-  if (!req.subject.trim()) errors.push("Add a subject.");
-  if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
+  if (!subject.trim()) errors.push("Add a subject.");
+  if (subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
   // Placeholders alone ("[Your full name]") aren't a message.
-  if (substantive(req.message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
+  // Read it as typed, like the preview and the stored copy, then count what cleaning leaves.
+  if (cleanFormField("$MESSAGE", substantive(req.message, req.sender)).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
-  if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
+  if (!signer.firstName || !signer.lastName) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.
-  else if (req.sender.firstName.trim().length > MAX_NAME || req.sender.lastName.trim().length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.sender.email)) errors.push("Add a valid email address.");
+  else if (signer.firstName.length > MAX_NAME || signer.lastName.length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);
+  if (email !== req.sender.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Add a valid email address.");
   if (req.sender.phone && req.sender.phone.replace(/\D/g, "").length < 10) errors.push("Phone numbers need 10 digits.");
   return errors;
 }

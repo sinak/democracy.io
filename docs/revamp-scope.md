@@ -60,7 +60,9 @@ The idea of "the server just forwards requests" works. Recommendation:
 - `saved_details`: private; row-level security
 - `about_facts`
 - `message_submissions` (existing): add nullable `user_id`, `campaign_id`, `letter_version_id`, `is_public`, `issue_id`
-- `send_claims` keeps a keyed fingerprint of the office, sender, street without unit, ZIP, subject and signed letter alongside the submission ID and expiry. Repeat sends share the result for an hour. Hourly cleanup deletes expired claims.
+- `send_claims` keeps a keyed fingerprint of the office, sender, street without unit, ZIP, subject and signed letter alongside the submission ID and expiry. Repeat sends share the result for an hour and while the letter is queued or held for another try. Hourly cleanup deletes expired claims.
+- `held_letters` keeps an encrypted copy of the letter and contact details for another try after a form rejection or an outage. We stop sending after 14 days. Cancellation deletes the copy immediately. Otherwise we delete it after the outcome email, allowing three days to retry a failed email.
+- On `/fill-out-form`, retry relay and Phantom 5xx errors through the queue, then hold. A failed connection (such as a relay 502 with `ECONNREFUSED` or a tunnel 530) allows hourly retries without counting a try. Other 5xx answers count toward the office's backoff. A relay `TIMEOUT` or Worker fetch timeout may follow submission. Record `submitted_unconfirmed` and never resend. TEST letters and offices without forms are excluded from holds.
 - `campaigns`: page text, topic, recipients setting, goal, status
 - `campaign_letter_versions`: campaign id, version number, letter text, `cwc_campaign_uuid`, created at, minor/major
 - `issues`, linked to Congress policy areas

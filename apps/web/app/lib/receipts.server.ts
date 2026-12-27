@@ -16,6 +16,7 @@ export interface Outcome {
   name: string;
   status: SendOutcome["status"] | "cancelled" | "submitted_unconfirmed" | keyof typeof NOT_SENT;
   captchaUrl?: string;
+  outage?: boolean;
   bioguideId: string;
   /** No record yet of how an earlier send of this letter ended. One can appear until this time (ms). */
   pendingUntil?: number;
@@ -53,6 +54,7 @@ export function newReceipt(outcomes: SendOutcome[], campaign: Receipt["campaign"
       name: o.recipientName,
       status: senderOutcome(o.error) ?? o.status,
       captchaUrl: o.captchaUrl,
+      outage: o.outage,
       bioguideId: o.bioguideId,
       pendingUntil: o.pendingUntil,
     })),

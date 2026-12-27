@@ -6,6 +6,12 @@ import { fillFields, type OfficeFields } from "./office-fields";
 export const ACTION_NETWORK_STATUS = "On its way via Action Network";
 export const ACTION_NETWORK_NOTE = "Action Network sends these messages in batches, usually within about 6 hours. We don’t receive a delivery confirmation.";
 
+export const OUTAGE_NOTE = "The delivery service was down. We'll try again.";
+
+export function relayOutage(error?: string | null) {
+  return /^Relay (returned 5\d\d\b|unreachable: )/.test(error ?? "");
+}
+
 const notSent = { text: "Not sent", tone: "text-danger" };
 export const NOT_SENT = {
   captcha_required: { ...notSent, note: "This office's form asks you to prove you're a person, which we can't do for you." },
@@ -69,6 +75,8 @@ export interface CopyRequest {
   /** Offices in the copy, in submission order. */
   recipients: string[];
   queuedWithAn?: string[];
+  /** Recipient indexes waiting for the delivery service. */
+  delayed?: number[];
   unconfirmed?: Array<{ name: string; phone?: string; index?: number; pending?: boolean }>;
   notSent?: Array<{ name: string; status: keyof typeof NOT_SENT; index: number; phone?: string; contactUrl?: string }>;
 }
@@ -88,13 +96,14 @@ export function otherOffices(names: string[]): string {
   return `${list} ${names.length === 1 ? "gets" : "get"} the same letter, ${names.length > 1 ? "each " : ""}with their own greeting and name.`;
 }
 
-function deliveryNotes(i: Pick<CopyRequest, "queuedWithAn" | "unconfirmed" | "notSent">): string[] {
+function deliveryNotes(i: Pick<CopyRequest, "recipients" | "queuedWithAn" | "delayed" | "unconfirmed" | "notSent">): string[] {
   const notes = i.unconfirmed?.map((o) => `${o.name} — ${(o.pending ? pendingNote : unconfirmedNote)(o.phone)}`) ?? [];
   for (const o of i.notSent ?? []) {
     const phone = o.phone ? ` Call ${o.phone}.` : "";
     const form = o.contactUrl ? ` Use the office's form at ${o.contactUrl}` : "";
     notes.push(`${o.name} — Not sent. ${NOT_SENT[o.status].note}${phone}${form}`);
   }
+  for (const index of i.delayed ?? []) notes.push(`${i.recipients[index]} — ${OUTAGE_NOTE}`);
   if (i.queuedWithAn?.length) notes.push(`${new Intl.ListFormat("en").format(i.queuedWithAn)} — On its way. ${ACTION_NETWORK_NOTE}`);
   return notes;
 }
@@ -104,7 +113,7 @@ export function fullCopyEmail(i: CopyRequest): CopyEmail {
   const subject = fillFields(i.subject, i.fields);
   const letter = letterBody(i.greeting, fillFields(i.message, i.fields), i.signer, i.place);
   const note = otherOffices(i.recipients.filter((name, index) =>
-    index > 0 && !i.notSent?.some((o) => o.index === index)
+    index > 0 && !i.delayed?.includes(index) && !i.notSent?.some((o) => o.index === index)
       && !i.unconfirmed?.some((o) => o.index === undefined ? o.name === name : o.index === index),
   ));
   const paragraphs = ["Here is a copy of your message.", `Subject: ${subject}`, letter, note, ...deliveryNotes(i)].filter(Boolean);
@@ -116,7 +125,7 @@ export function fullCopyEmail(i: CopyRequest): CopyEmail {
 }
 
 /** A guest: only a link, never words the sender typed, since anyone can type anyone's email. */
-export function linkCopyEmail(i: Pick<CopyRequest, "recipients" | "queuedWithAn" | "unconfirmed" | "notSent">, url: string): CopyEmail {
+export function linkCopyEmail(i: Pick<CopyRequest, "recipients" | "queuedWithAn" | "delayed" | "unconfirmed" | "notSent">, url: string): CopyEmail {
   const intro = i.notSent?.length ? "You asked for a copy of the message you wrote on Democracy.io."
     : `You asked for a copy of your message to ${i.recipients.join(", ")}, written on Democracy.io.`;
   const paragraphs = [intro, ...deliveryNotes(i), "Open your copy using the link below. It works for 30 days."].filter(Boolean);

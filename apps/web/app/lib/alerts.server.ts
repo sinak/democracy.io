@@ -156,8 +156,8 @@ function routeProblem(route: keyof typeof ROUTES, rows: Attempt[], windows: stri
     }
     const errors = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([reason, n]) => `${reason} (${n})`);
     const when = start.slice(0, 16).replace("T", " ");
-    const count = `${recent.length} of ${recent.length} letters failed across ${offices} office${offices === 1 ? "" : "s"}.`;
-    return { start, text: `Since ${when} UTC, ${count}\n${errors.join("\n")}` };
+    const count = `${recent.length} of ${recent.length} letters to ${offices} office${offices === 1 ? "" : "s"}`;
+    return { start, text: `Since ${when} UTC, ${count} failed or weren't confirmed, and some may still be retried.\n${errors.join("\n")}` };
   }
   return null;
 }
@@ -166,16 +166,26 @@ async function routeAlerts(env: AlertEnv) {
   const now = Date.now();
   const since = (hours: number) => new Date(now - hours * 3600_000).toISOString();
   const windows = Array.from({ length: ALERT_RULES.routeHours }, (_, i) => since(i + 1));
-  // A retry updates the original row. Include the previous check's full window for recovery.
+  // Retries keep the original submission time. Only the latest older success per office matters.
+  // Use the time index so SQLite doesn't scan every success even with no active outage.
   const { results } = await env.DB.prepare(
     `SELECT bioguide_id AS office, submitted_at AS at, delivery_status AS status,
-            ${CATEGORY} AS category, substr(delivery_error, 1, 40) AS error
-       FROM message_submissions
-      WHERE submitted_at BETWEEN ? AND ? AND ltrim(subject) NOT LIKE ?
-        AND delivery_uid IS NULL AND coalesce(delivery_error, '') NOT LIKE ?
-        AND (delivery_status IN ('success', 'queued_an', 'error')
-          OR (delivery_status = 'queued' AND delivery_error IS NOT NULL))`,
-  ).bind(since(ALERT_RULES.routeHours + 1), since(0), TEST_SUBJECT, `${CANCELLED_PREFIX}%`).all<Attempt>();
+            CASE WHEN delivery_status IN ('success', 'queued_an') THEN 'none' ELSE ${CATEGORY} END AS category,
+            substr(delivery_error, 1, 40) AS error
+       FROM message_submissions INDEXED BY message_submissions_submitted_at_idx
+      WHERE submitted_at BETWEEN ?1 AND ?2 AND ltrim(subject) NOT LIKE ?3
+        AND delivery_uid IS NULL
+        AND (delivery_status IN ('success', 'queued_an')
+          OR (coalesce(delivery_error, '') NOT LIKE ?4 AND
+             (delivery_status = 'error' OR (delivery_status = 'queued' AND delivery_error IS NOT NULL))))
+      UNION ALL
+     SELECT bioguide_id, max(submitted_at), 'success', 'none', NULL
+       FROM message_submissions INDEXED BY message_submissions_submitted_at_idx
+      WHERE submitted_at >= (SELECT min(sent_at) FROM alert_log WHERE key LIKE 'delivery-%-since')
+        AND submitted_at < ?1 AND ltrim(subject) NOT LIKE ?3
+        AND delivery_uid IS NULL AND delivery_status = 'success'
+      GROUP BY bioguide_id`,
+  ).bind(since(ALERT_RULES.routeHours), since(0), TEST_SUBJECT, `${CANCELLED_PREFIX}%`).all<Attempt>();
   if (!results.length) return false;
   const { index } = await getLegislatorData();
   const attempts: Record<keyof typeof ROUTES, Attempt[]> = { house: [], senate: [], sender: [] };
@@ -194,6 +204,13 @@ async function routeAlerts(env: AlertEnv) {
     if (!rows.length) continue;
     const label = ROUTES[route];
     const key = `delivery-${route}`;
+    const problem = routeProblem(route, rows, windows);
+    if (problem) {
+      const subject = `Democracy.io: ${label} is failing`;
+      if (await sendOnce(env, key, subject, `${label}\n${problem.text}`, ALERT_RULES.repeatHours, problem.start)) sent = true;
+      continue;
+    }
+
     const active = `${key}-since`;
     const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
     if (start && rows.some(r => r.status === "success" && r.at >= start)) {
@@ -201,13 +218,7 @@ async function routeAlerts(env: AlertEnv) {
         await env.DB.prepare("DELETE FROM alert_log WHERE key = ?").bind(active).run();
         sent = true;
       }
-      continue;
     }
-
-    const problem = routeProblem(route, rows, windows);
-    if (!problem) continue;
-    const subject = `Democracy.io: ${label} is failing`;
-    if (await sendOnce(env, key, subject, `${label}\n${problem.text}`, ALERT_RULES.repeatHours, problem.start)) sent = true;
   }
   return sent;
 }

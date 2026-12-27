@@ -118,6 +118,56 @@ describe("checkAlerts", () => {
     expect(routes[0].text).toContain("No confirmation (3)");
   });
 
+  it("allows for unconfirmed deliveries and retries in the outage email", async () => {
+    const a = env("https://democracy.io");
+    await letter("X000001", "error", "submitted_unconfirmed");
+    await letter("X000001", "error", "Relay returned 500");
+    await letter("X000002", "queued", "Relay returned 500");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent[0].text).toContain("3 of 3 letters to 2 offices failed or weren't confirmed, and some may still be retried.");
+  });
+
+  async function houseFailures() {
+    return Promise.all(["X000001", "X000001", "X000002"].map(id => letter(id, "error", "Relay returned 500")));
+  }
+
+  it("clears the outage when a held letter succeeds days later without new traffic", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    const [retry] = await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+
+    hour(73);
+    await t.db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(retry).run();
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.map(m => m.subject)).toEqual([expect.stringContaining("is failing"), expect.stringContaining("working again")]);
+    expect(await t.db.prepare("SELECT sent_at FROM alert_log WHERE key = 'delivery-house-since'").first()).toBeNull();
+  });
+
+  it("reports continuing failures after six hours despite an older success", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(4);
+    await letter("X000002", "success");
+    hour(6);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.length).toBe(1);
+    hour(7);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent[1].subject).toContain("House delivery via Phantom is failing");
+  });
+
+  it("counts a handoff even when the error mentions reCAPTCHA", async () => {
+    const a = env("https://democracy.io");
+    await houseFailures();
+    await letter("X000002", "queued_an", "an_assumed: Error has occurred while filling out the remote form: reCAPTCHA");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.length).toBe(0);
+  });
+
   it("spots a House outage among twice as many Senate successes and reports recovery once", async () => {
     const a = env("https://democracy.io");
     const alerts = () => a.sent.filter(m => m.subject.includes("House"));

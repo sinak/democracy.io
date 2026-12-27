@@ -1,5 +1,5 @@
 // Each office uses one signed service, either our sender or the fixed-IP relay to Phantom.
-import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
@@ -288,7 +288,12 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
 
 export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submissionId: string, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
   const own = ownSenderOffice(msg.bio_id, cfg.ownOffices);
-  const body = own ? { ...msg, submission_id: submissionId } : msg;
+  const fields = { ...msg.fields };
+  for (const [field, value] of Object.entries(fields)) {
+    // The topic must still match the office's exact option value.
+    if (field !== "$TOPIC" && typeof value === "string") fields[field] = cleanFormField(field, value);
+  }
+  const body = own ? { ...msg, fields, submission_id: submissionId } : { ...msg, fields };
   const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
   return deliveryResult(res, msg.bio_id, cfg.ownOffices);
 }

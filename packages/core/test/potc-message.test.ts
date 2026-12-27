@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOUSE_MIN_SUBJECT, makePOTCMessage, officeSubject, parseFormElements, type OutgoingMessage } from '../src/potc-message.ts';
+import { cleanFormField, HOUSE_MIN_SUBJECT, makePOTCMessage, officeSubject, parseFormElements, type OutgoingMessage } from '../src/potc-message.ts';
 
 function message(overrides: Partial<OutgoingMessage> = {}): OutgoingMessage {
   return {
@@ -97,6 +97,26 @@ describe('makePOTCMessage', () => {
     const out = makePOTCMessage(smuggled, null, 'democracy.io');
     expect(out.fields).not.toHaveProperty('$CAMPAIGN_UUID');
     expect(out.fields).not.toHaveProperty('$ORG_NAME');
+  });
+});
+
+describe('cleanFormField', () => {
+  it('keeps line breaks only in the message and counts CRLF once', () => {
+    const text = 'a\u2028b\u2029c\u0085d\r\ne\rf\ng';
+    expect(cleanFormField('$MESSAGE', text)).toBe('a\nb\nc\nd\ne\nf\ng');
+    expect(cleanFormField('$SUBJECT', text)).toBe('a b c d e f g');
+  });
+
+  it('drops controls, BOMs and unpaired surrogates without joining broken pairs', () => {
+    const text = '\ud800\0\u0008\u000b\u000c\u000e\u001f\u007f\u0080\u0084\u0086\u009f\ufeff\udc00';
+    expect(cleanFormField('$MESSAGE', text)).toBe('');
+    expect(cleanFormField('$ORG_NAME', '\ud800🧑‍💻\udfff')).toBe('🧑‍💻');
+  });
+
+  it('leaves ordinary text, spacing and emoji intact', () => {
+    const text = '  é\te\u0301\u00a0🧑‍💻  ';
+    expect(cleanFormField('$MESSAGE', text)).toBe(text);
+    expect(cleanFormField('$SUBJECT', text)).toBe(text);
   });
 });
 

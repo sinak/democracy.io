@@ -96,12 +96,15 @@ async function outcome(id: string) {
 
 it("signs each fill for its service and gives only our sender the row id", async () => {
   const { deps, calls } = services(ok);
-  const results = await sendMessages(request(ours, theirs), deps);
+  const letter = request(ours, theirs);
+  letter.message += "1\u20282";
+  const results = await sendMessages(letter, deps);
   expect(results.map((o) => o.status)).toEqual(["success", "success"]);
   expect(calls).toHaveLength(2);
   for (const { host, path, body } of calls) {
     expect(path).toBe("/fill-out-form");
     const data = JSON.parse(body);
+    expect(data.fields.$MESSAGE.includes("1\n2")).toBe(true);
     if (data.bio_id === ours) {
       expect(host).toBe("sender.test");
       expect(data.submission_id).toBe(await db.prepare("SELECT id FROM message_submissions WHERE bioguide_id = ?").bind(ours).first("id"));

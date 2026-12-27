@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 23, 2026">
+    <ProsePage title="Privacy policy" updated="December 27, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -64,11 +64,18 @@ export default function Privacy() {
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
           These never include names, message text or anything else that identifies you. They include messages sent through the
           earlier version of Democracy.io, counted the same way.
+          We also publish a monthly report on what people are asking Congress for, made from the same kind of totals.
+          We compare letters with each other on our own servers to tell organized campaigns from letters people write themselves.
         </li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>
 
       <h2>AI features</h2>
+      <p>
+        After you send a letter, an AI model reads it, through OpenRouter, to sort it by topic and by what it asks Congress
+        to do, such as voting for or against a bill. We keep that label with our record of the letter and use it only in
+        totals. We ask providers not to store it or train on it.
+      </p>
       <p>
         Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you write or dictate in "Find
         your words" (or your draft, if you ask for suggestions on it) is sent with the names of the legislators you're writing to. It is

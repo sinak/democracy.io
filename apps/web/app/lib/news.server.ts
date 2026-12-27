@@ -214,9 +214,9 @@ export async function currentBriefs(db: D1Database, { limit = 40, now = new Date
   const { results } = await db
     .prepare(
       `SELECT b.issue_id, i.name, i.slug, b.summary, b.sources, b.generated_at FROM topic_briefs b JOIN issues i ON i.id = b.issue_id
-       WHERE b.summary <> '' AND b.generated_at >= ? AND i.status = 'active' ORDER BY b.generated_at DESC LIMIT ?`,
+       WHERE b.summary <> '' AND julianday(b.generated_at) BETWEEN julianday(?) AND julianday(?) AND i.status = 'active' ORDER BY b.generated_at DESC LIMIT ?`,
     )
-    .bind(fresh, limit)
+    .bind(fresh, now.toISOString(), limit)
     .all<BriefRow>();
   return results.map(toBrief);
 }

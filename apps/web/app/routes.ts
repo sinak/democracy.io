@@ -28,6 +28,11 @@ export default [
   // Topics
   route("topics", "routes/topics-index.tsx"),
   route("topics/:slug", "routes/topic.tsx"),
+  route("reports", "routes/reports.tsx"),
+  route("reports/:month.csv", "routes/report-csv.ts"),
+  route("reports/:month", "routes/report.tsx"),
+  route("admin/reports", "routes/admin.reports.tsx"),
+  route("admin/reports/:month", "routes/admin.report.tsx"),
   route("admin/issues", "routes/admin.issues.tsx"),
   route("admin/feedback", "routes/admin.feedback.tsx"),
   route("admin/sends", "routes/admin.sends.tsx"),

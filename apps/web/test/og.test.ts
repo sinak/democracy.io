@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   SITE_CARDS,
+  reportImageLine,
   campaignImagePath,
   ogVersion,
   campaignHasImage,
@@ -115,4 +116,10 @@ describe("campaign organizer credit", () => {
     expect(await publicOrganizer(db, { organization_name: null, organization_url: null, organizer_user_id: "og-u1" })).toEqual({ name: "Pat", href: "/u/pat", reviewed: true });
     expect(await publicOrganizer(db, { organization_name: null, organization_url: null, organizer_user_id: "og-u2" })).toBeNull();
   });
+});
+
+it("uses only a complete short dek on a monthly share card", () => {
+  const short = "A".repeat(115);
+  expect(reportImageLine(short)).toBe(short);
+  expect(reportImageLine(short + ".")).toBe("What people wrote to Congress through Democracy.io");
 });

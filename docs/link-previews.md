@@ -23,6 +23,7 @@ title, a description and a 1200×630 image.
 | `/campaigns`, `/topics`, `/legislators`, `/about`, `/embed-code`, `/assistants`, `/privacy` | `/og/site/<key>.png` |
 | `/c/<slug>` | `/og/campaign/<slug>.png`: title, summary, topic, organizer, count, goal. Only once the review has approved it; until then the campaigns card |
 | `/senator/…`, `/representative/…` | `/og/legislator/<bioguide>.png`: portrait, name, seat, party |
+| `/reports`, `/reports/<month>` | `/og/site/reports.png` and `/og/report/<month>.png` with the approved headline and dek after release |
 | `/topics/<slug>` | `/og/topic/<slug>.png`: name, people in the last 30 days |
 | `/legislators/<state>` | `/og/state/<slug>.png` |
 | `/u/<handle>`, `/campaigns/new` | `/og/site/campaigns.png` |
@@ -34,14 +35,14 @@ title, a description and a 1200×630 image.
 - `/og/*` draws only things anyone can already see, and only text that has been reviewed:
   a fixed `SITE_CARDS` key, a published or closed campaign the review approved (its
   organizer only when that's the organization's name or an approved profile), a sitting
-  legislator, an active topic, a state. Nobody can make it draw text of their choosing.
+  legislator, an active topic, a state, a published report. Nobody can make it draw text of their choosing.
 - Keys must be spelled exactly as our pages spell them (other spellings are 404s), so
   nobody can force fresh renders with variants of one URL.
 - Counts on images are rounded down (tens under 100, then two significant figures:
   "50+", "1,200+") and hidden under 10 (`roundedCount`). The goal bar moves in 5% steps.
 - Each image URL carries `?v=<hash of what it shows>`, and one rendered copy per version
-  is kept in Cloudflare's cache under the canonical key. For everything but campaigns, a
-  stored copy for the `?v` asked for is served without a database lookup. Campaigns are
+  is kept in Cloudflare's cache under the canonical key. For everything but campaigns and reports, a
+  stored copy for the `?v` asked for is served without a database lookup. Campaigns and reports are
   always looked up (one taken down stops showing at once) and are cached for an hour.
   Bump `OG_DESIGN` in `meta.ts` after a design change to give every image a new URL.
 - A legislator card without a portrait (slow host, new member) is cached for an hour only.

@@ -14,7 +14,16 @@ export interface JsonSchema {
   schema: Record<string, unknown>;
 }
 
-type ChatOptions = { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch; schema?: JsonSchema };
+type ChatOptions = {
+  timeoutMs?: number;
+  /** Leave malformed JSON retries to the caller. Still negotiate schema support. */
+  strictOnce?: boolean;
+  maxTokens?: number;
+  temperature?: number;
+  model?: string;
+  fetchImpl?: typeof fetch;
+  schema?: JsonSchema;
+};
 
 // Helpers for strict-mode schemas.
 export const str = { type: "string" };
@@ -35,12 +44,12 @@ export async function chatJson<T>(cfg: LlmConfig, system: string, user: unknown,
   try {
     return await chatJsonOnce<T>(cfg, system, user, opts);
   } catch (e) {
-    if (e instanceof InvalidJsonError) return chatJsonOnce<T>(cfg, system, user, opts);
+    if (!opts.strictOnce && e instanceof InvalidJsonError) return chatJsonOnce<T>(cfg, system, user, opts);
     throw e;
   }
 }
 
-class InvalidJsonError extends LlmUnavailableError {}
+export class InvalidJsonError extends LlmUnavailableError {}
 
 async function chatJsonOnce<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions): Promise<T> {
   if (!opts.schema) return chatJsonRequest<T>(cfg, system, user, opts, false);
@@ -59,7 +68,7 @@ async function chatJsonRequest<T>(
   cfg: LlmConfig,
   system: string,
   user: unknown,
-  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch, schema }: ChatOptions,
+  { timeoutMs = 30_000, maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch, schema }: ChatOptions,
   strict: boolean,
 ): Promise<T> {
   if (!cfg.apiKey) throw new LlmUnavailableError("AI is not configured.");
@@ -94,7 +103,7 @@ async function chatJsonRequest<T>(
       // Only route to providers that don't store or train on prompts (privacy policy promise).
       provider: { data_collection: "deny", ...(strict ? { require_parameters: true } : {}) },
     }),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   }).catch((e: Error) => {
     throw new LlmUnavailableError(`AI request failed: ${e.name}`);
   });

@@ -5,7 +5,7 @@ import { buttonOutline, inputClass } from "./site";
  * A read-only code box with a Copy button. When the browser blocks the
  * clipboard, the code is selected and the visitor is told to copy it by hand.
  */
-export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutline }: { code: string; label: string; rows?: number; buttonClassName?: string }) {
+export function CopyCode({ code, label, rows = 6, buttonText = "Copy code", buttonClassName = buttonOutline }: { code: string; label: string; rows?: number; buttonText?: string; buttonClassName?: string }) {
   const [copied, setCopied] = useState<"" | "yes" | "manual">("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -44,7 +44,7 @@ export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutlin
         onFocus={(e) => e.currentTarget.select()}
         className={`${inputClass} font-mono text-[13px] leading-relaxed break-all`}
       />
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex max-w-full flex-wrap items-center gap-3">
         <button
           type="button"
           className={buttonClassName}
@@ -57,13 +57,13 @@ export function CopyCode({ code, label, rows = 6, buttonClassName = buttonOutlin
             );
           }}
         >
-          {copied === "yes" ? "Copied" : "Copy code"}
+          {copied === "yes" ? "Copied" : buttonText}
         </button>
         <span className="text-[14px] text-muted" aria-live="polite">
           {copied === "yes" ? (
             <span className="sr-only">{label} copied to clipboard</span>
           ) : copied === "manual" ? (
-            "Your browser blocked copying. The code is selected: press Ctrl+C (⌘C on a Mac), or on a phone choose Copy from the menu."
+            "Your browser blocked copying. The text is selected. Press Ctrl+C (⌘C on a Mac), or on a phone choose Copy from the menu."
           ) : (
             ""
           )}

@@ -113,8 +113,8 @@ export async function sendOnce(env: AlertEnv, key: string, subject: string, text
   return true;
 }
 
-// Long enough to stop an overlapping run, short enough for the next hour's.
-const RECOVERY_GAP_HOURS = 0.5;
+// Long enough to stop an overlapping run. The weekly job runs 17 minutes before an hourly one.
+const RECOVERY_GAP_HOURS = 0.25;
 
 const ROUTES = { house: "House delivery via Phantom", senate: "Senate delivery via Phantom", sender: "Delivery through our sender" };
 const EXCLUDED = new Set([

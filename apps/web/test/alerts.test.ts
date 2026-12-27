@@ -234,6 +234,29 @@ describe("checkAlerts", () => {
     ]);
   });
 
+  it("reports a new outage at the hourly run 17 minutes after the weekly one reported a recovery", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    const at = (h: number, m: number) => {
+      vi.setSystemTime(Date.UTC(2026, 11, 7, h, m));
+      setLegislatorDataForTest(index);
+    };
+    at(12, 0);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    at(13, 5);
+    await letter("X000001", "success");
+    at(14, 0);
+    await checkAlerts(a.env, spendAt(0));
+    at(14, 15);
+    await houseFailures();
+    at(14, 17);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.map(m => m.subject).filter(m => m.includes("House"))).toEqual([
+      expect.stringContaining("is failing"), expect.stringContaining("working again"), expect.stringContaining("is failing"),
+    ]);
+  });
+
   it("doesn't call it a recovery after a reminder email failed", async () => {
     const a = env("https://democracy.io");
     hour(1);

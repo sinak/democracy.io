@@ -1,4 +1,5 @@
 import { stateByCode } from "@dio/core";
+import { MIN_PUBLIC_COUNT } from "./constants";
 import { classifyCopies } from "./copies";
 import { csvCell } from "./csv";
 import { publish } from "./trend";
@@ -27,6 +28,8 @@ export interface ReportStats extends Breakdown {
   total: number | null;
   previous: number | null;
   topics: TopicCount[];
+  /** The policy area with the most letters without shared text, if a smaller one leads. */
+  unsharedLeader?: string | null;
 }
 
 export function monthStart(month: string, offset = 0) {
@@ -48,12 +51,20 @@ interface Letter {
 
 const byLetters = (a: { letters: number }, b: { letters: number }) => b.letters - a.letters;
 
+/** Both counts must already be published. */
+export function percentChange(current: number | null, previous: number | null) {
+  if (current === null || previous === null || previous < 50) return null;
+  return Math.round(100 * (current - previous) / previous);
+}
+
 // D1 stores UTC ISO timestamps. Keep the index range and check exact
 // instants too for imported timestamps with offsets.
 export const inRange = `submitted_at >= date(?1,'-1 day') AND submitted_at < date(?2,'+2 days')
   AND julianday(submitted_at) >= julianday(?1) AND julianday(submitted_at) < julianday(?2)`;
 
-function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[] } {
+interface Unshared { least: number; most: number }
+
+function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[]; unshared: Unshared } {
   const states = new Map<string, number>();
   const asks = new Map<string, AskCount>();
   for (const { state, label } of rows) {
@@ -67,16 +78,20 @@ function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[] } {
     }
   }
   let copyShare = null;
+  // Letters with missing text could go either way.
+  let unshared = { least: 0, most: rows.length };
   if (rows.length >= 25) {
     const flags = classifyCopies(rows.map(r => r.body));
     const known = flags.filter(f => f !== "unknown").length;
-    const copies = publish(flags.filter(f => f === "copy").length);
-    const denominator = publish(known);
-    if (known * 5 >= rows.length * 4 && denominator) {
-      copyShare = copies === null ? 0 : Math.round(10 * copies / denominator) * 10;
+    const least = flags.filter(f => f === "own").length;
+    unshared = { least, most: least + rows.length - known };
+    if (known * 5 >= rows.length * 4) {
+      // Round only the share. Neither underlying count leaves this function.
+      const copies = flags.filter(f => f === "copy").length;
+      copyShare = copies < MIN_PUBLIC_COUNT ? 0 : Math.round(10 * copies / known) * 10;
     }
   }
-  // No remainder buckets. Suppress before sorting or computing any shares.
+  // No remainder buckets. Suppress before sorting.
   return {
     states: [...states].flatMap(([state, n]) => {
       const letters = publish(n);
@@ -87,6 +102,7 @@ function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[] } {
       return letters ? [{ ...a, letters }] : [];
     }).sort((a,b) => byLetters(a,b) || a.label.localeCompare(b.label)),
     copyShare,
+    unshared,
   };
 }
 
@@ -126,6 +142,7 @@ export async function topicBreakdowns(db: D1Database, from: string, to: string, 
   const active = await db.prepare("SELECT id, slug, name, kind, created_at FROM issues WHERE status='active'")
     .all<{ id: string; slug: string; name: string; created_at: string; kind: TopicCount["kind"] }>();
   const topics: TopicCount[] = [];
+  const areas: (Unshared & { name: string; letters: number })[] = [];
   const coverage = new Map<string, { read: number; total: number }>();
   const previousStart = Date.parse(monthStart(from.slice(0, 7), -1));
   for (const { id, created_at, ...topic } of active.results) {
@@ -134,18 +151,22 @@ export async function topicBreakdowns(db: D1Database, from: string, to: string, 
     if (!letters || !total || !group) continue;
     const partial = topic.kind === "issue" && Date.parse(created_at) > previousStart;
     const prior = partial ? null : publish(previous.get(topic.slug) ?? 0);
-    const details = breakdown(group);
+    // Compare the actual counts here. Only the leader's name may leave.
+    const { unshared, ...details } = breakdown(group);
+    if (topic.kind === "policy_area") areas.push({ name: topic.name, letters, ...unshared });
     if (letters < 25) details.states = [];
     coverage.set(topic.slug, { read: group.filter(r => r.read).length, total: group.length });
     topics.push({
       ...topic, letters, share: Math.round(100 * letters / total), previous: prior,
-      change: prior ? Math.round(100 * (letters - prior) / prior) : null,
+      change: percentChange(letters, prior),
       ...details,
     });
   }
   const { states, copyShare } = breakdown(rows);
   topics.sort((a,b) => byLetters(a,b) || a.name.localeCompare(b.name));
-  return { stats: { total, states, copyShare, topics }, coverage, waiting: rows.filter(r => r.waiting).length };
+  const leader = areas.find(a => a.letters >= 100 && areas.every(b => a === b || a.least > b.most));
+  const unsharedLeader = leader && areas.some(a => a.letters > leader.letters) ? leader.name : null;
+  return { stats: { total, states, copyShare, topics, unsharedLeader }, coverage, waiting: rows.filter(r => r.waiting).length };
 }
 
 async function baseline(db: D1Database, month: string) {

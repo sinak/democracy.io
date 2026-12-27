@@ -35,6 +35,7 @@ CREATE TABLE monthly_reports (
   headline TEXT NOT NULL,
   dek TEXT NOT NULL,
   story TEXT NOT NULL CHECK (json_valid(story)),
+  -- Published values only. Store the rounded shared-text share without its underlying counts.
   stats TEXT NOT NULL CHECK (json_valid(stats)),
   model TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

@@ -112,9 +112,9 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
       <section className={rule + " space-y-3 text-body"}>
         <Heading className={heading + " text-ink"}>How we count</Heading>
         <p>People chose to write through Democracy.io. This is not a poll. A letter to several offices counts once. We count a letter in the UTC month of its first delivered or queued submission. States with more people usually send more letters.</p>
-        <p>We hide counts under 5 and round the rest to the nearest 5. We show state counts within a topic only if its rounded total is at least 25 letters. We calculate percentages from rounded counts, so totals may differ.</p>
+        <p>We hide counts under 5 and round the rest to the nearest 5. We show state counts within a topic only if its rounded total is at least 25 letters. We use rounded counts for topic shares and month-to-month changes. We show a percentage change only when the previous month’s rounded count was at least 50.</p>
         <p>Organized campaigns can move the numbers. We compare wording on our own servers. A letter uses shared text if at least half its eight-word phrases appear in five or more letters. For letters under 20 words we look for exact matches after removing greetings, punctuation and spacing differences.</p>
-        <p>We show approximate shares to the nearest 10 percentage points for groups of at least 25 letters when at least 80% have text. Missing text is excluded. We say “few or no letters used shared text” when the count is hidden or the share rounds to zero.</p>
+        <p>We measure shared text in groups of at least 25 letters when we have text for at least 80% of them. We divide the number that used shared text by the number with text, using unrounded counts. We round the result to the nearest 10 percentage points. We say “few or no letters used shared text” when fewer than 5 did or the share rounds to zero.</p>
         <p>AI sorted letters by topic and request and helped draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
         {csv && <p><a href={csv} download>Download letters by topic and state (CSV)</a></p>}
       </section>

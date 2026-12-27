@@ -150,7 +150,7 @@ it("counts batches, suppresses small states, asks and issues, and compares Janua
   expect(JSON.stringify(r)).not.toMatch(/Hidden name|WY|ME"|Very rare|Change the program|Energy|multi|Restore funding please/);
   expect(reportCsv(r.stats)).toBe("topic,type,state,letters\r\n");
   const feb = await reportStats(db, "2027-02");
-  expect(feb.topics[0]).toMatchObject({ letters: 10, previous: 10, change: 0 });
+  expect(feb.topics[0]).toMatchObject({ letters: 10, previous: 10, change: null });
 });
 
 it("recognizes light edits, exact short copies and missing text without counting repeats within a letter", () => {
@@ -169,11 +169,91 @@ it("recognizes light edits, exact short copies and missing text without counting
 it("excludes unknown text from the denominator and suppresses below 80% coverage", async () => {
   for (let i = 0; i < 25; i++) await send({ message_body: i < 5 ? "" : i < 16 ? "Same words" : `Unique ${i}` });
   const s = await reportStats(db, month);
-  expect(s.copyShare).toBe(50);
-  expect(s.topics[0].copyShare).toBe(50);
+  expect(s.copyShare).toBe(60);
+  expect(s.topics[0].copyShare).toBe(60);
   await send({ message_body: "" });
   expect((await reportStats(db, month)).topics[0].copyShare).toBeNull();
 });
+
+it.each([[13, 27, 25], [17, 34, 35]])("rounds shared text once for %i copies among %i letters", async (copies, total, published) => {
+  for (let i = 0; i < total; i++) await send({ message_body: i < copies ? "Same words" : `Unique ${i}` });
+  await draftReport(db, month, {}, { now });
+  const draft = (await getReport(db, month, true))!;
+  expect(draft.stats).toMatchObject({ total: published, copyShare: 50, topics: [{ letters: published, copyShare: 50 }] });
+  expect(draft.sections[1].paragraphs[0]).toContain("About 50% of letters used shared text.");
+  expect(storyProblems(draft.stats, draft)).toEqual([]);
+  expect(reportCsv(draft.stats)).toContain(`Health,policy area,CA,${published}\r\n`);
+  const inputs: string[] = [];
+  await writeStory(db, draft.stats, cfg, now, async (_, opts) => {
+    inputs.push(JSON.parse(String(opts!.body)).messages[1].content);
+    return new Response(null, { status: 503 });
+  });
+  expect(inputs).toHaveLength(1);
+  const token = await previewToken(env.SESSION_SECRET!, month, draft.preview_id);
+  const preview = await readReport(env, month, token);
+  for (const json of [JSON.stringify(draft.stats), inputs[0], JSON.stringify(preview.stats)]) {
+    expect(json).toContain('"copyShare":50');
+    expect(json).not.toMatch(/:(13|17|27|34)\b|Same words|Unique/);
+  }
+});
+
+it("suppresses four copies even when their share would round to 20%", async () => {
+  // The short letter contributes phrases to four long copies but has no exact match.
+  const phrase = "we ask that you fund meals for schools in the next federal education budget";
+  await send({ message_body: phrase });
+  for (let i = 0; i < 4; i++) await send({ message_body: phrase + " to help families throughout our community" });
+  for (let i = 0; i < 20; i++) await send({ message_body: `Other request ${i}` });
+  expect(await reportStats(db, month)).toMatchObject({ copyShare: 0, topics: [{ copyShare: 0 }] });
+  await send({ message_body: phrase + " to help families throughout our community" });
+  expect(await reportStats(db, month)).toMatchObject({ copyShare: 20, topics: [{ copyShare: 20 }] });
+});
+
+it("names the area with the most letters known not to share text only if it isn't the largest", async () => {
+  const add = (area: string, count: number, body: (i: number) => string) => db.batch(Array.from({ length: count }, (_, i) => {
+    const id = `${area}-${body(0).slice(0, 3)}-${i}`;
+    return db.prepare(`INSERT INTO message_submissions(id,batch_id,submitted_at,endpoint,bioguide_id,subject,message_body,
+      subject_length,message_length,delivery_status,issue_id) VALUES (?1,?1,?2,'test','TEST','Sample',?3,6,length(?3),'success',?4)`)
+      .bind(id, since.toISOString(), body(i), area);
+  }));
+  await add("pa-energy", 160, () => "Same words");
+  await add("pa-energy", 20, i => `Grid request ${i}`);
+  await add("pa-health", 95, i => `Clinic request ${i}`);
+  // Under 100 letters is too few to lead a story.
+  expect((await reportStats(db, month)).unsharedLeader).toBeNull();
+  await add("pa-health", 10, i => `Hospital request ${i}`);
+  const stats = await reportStats(db, month);
+  expect(stats).toMatchObject({ unsharedLeader: "Health", topics: [{ name: "Energy" }, { name: "Health" }] });
+  expect(JSON.stringify(stats)).not.toContain("unshared\":");
+  // Letters with no text could all have been written without shared text.
+  await add("pa-energy", 40, () => "");
+  expect((await reportStats(db, month)).unsharedLeader).toBe("Health");
+  await add("pa-taxation", 110, () => "");
+  expect((await reportStats(db, month)).unsharedLeader).toBeNull();
+  await db.prepare("DELETE FROM message_submissions WHERE issue_id='pa-taxation'").run();
+  await add("pa-health", 200, i => `Nurse request ${i}`);
+  expect((await reportStats(db, month)).unsharedLeader).toBeNull();
+});
+
+it("requires 25 actual letters for shared text even when the rounded count is 25", async () => {
+  await bulkSend(24, "2027-01-03");
+  expect(await reportStats(db, month)).toMatchObject({ total: 25, copyShare: null, topics: [{ copyShare: null }] });
+});
+
+it.each([[20, 20, null], [47, 45, null], [48, 50, -10]])(
+  "uses the published previous count for the change threshold with %i prior letters", async (prior, previous, change) => {
+    await bulkSend(prior, "2027-01-03");
+    await bulkSend(45, "2027-02-03");
+    const stats = await reportStats(db, "2027-02");
+    expect(stats).toMatchObject({ total: 45, previous, topics: [{ letters: 45, previous, change }] });
+    const fallback = await writeStory(db, stats, {});
+    expect(storyProblems(stats, fallback)).toEqual([]);
+    expect(JSON.stringify(fallback)).not.toMatch(/Democracy\.io (sent|carried|wrote)|125%|doubled/i);
+    if (previous === 20) {
+      expect(fallback.sections[0].paragraphs[0]).toBe("People sent about 45 letters through Democracy.io, compared with 20 the month before.");
+      expect(fallback.sections[1].paragraphs[0]).toContain("About 45 letters concerned this topic, compared with 20 the month before.");
+    }
+  },
+);
 
 it("checks numbers in the cited section only, shared text and causal language, then retries twice and falls back", async () => {
   for (let i = 0; i < 25; i++) await send();
@@ -535,7 +615,7 @@ it("compares with an approved edition even after late deliveries", async () => {
   await changePublication(db, (await getReport(db, month, true))!, "schedule", now);
   await bulkSend(5, "2027-01-04");
   await bulkSend(20, "2027-02-04");
-  expect(await reportStats(db, "2027-02")).toMatchObject({ previous: 10, topics: [{ previous: 10, change: 100 }] });
+  expect(await reportStats(db, "2027-02")).toMatchObject({ previous: 10, topics: [{ previous: 10, change: null }] });
 });
 
 it("pages through copies, caps calls including retries and explains partial spike coverage", async () => {
@@ -714,9 +794,9 @@ it("omits incomplete issue baselines without hiding full months or policy areas"
     for (let i = 0; i < n; i++) await send({ submitted_at: at, issue_id: "active" });
   await db.prepare("UPDATE issues SET created_at='2027-01-01T00:00:00.001Z' WHERE id='active'").run();
   const topics = async () => (await reportStats(db, "2027-02")).topics;
-  expect(await topics()).toMatchObject([{ name: "Clinics", previous: null, change: null }, { name: "Health", previous: 5, change: 100 }]);
+  expect(await topics()).toMatchObject([{ name: "Clinics", previous: null, change: null }, { name: "Health", previous: 5, change: null }]);
   await db.prepare("UPDATE issues SET created_at='2027-01-01T00:00:00.000Z' WHERE id='active'").run();
-  expect((await topics())[0]).toMatchObject({ previous: 5, change: 100 });
+  expect((await topics())[0]).toMatchObject({ previous: 5, change: null });
 });
 
 it("limits serialized preview and public data, and keeps undisplayed labels out of story input and CSV", async () => {

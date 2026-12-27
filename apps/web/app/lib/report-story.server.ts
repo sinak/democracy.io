@@ -148,7 +148,7 @@ type Problem = (word: string, message: string) => void;
 function supportedDouble(phrase: string, change: number) {
   if (/^(nearly|about|almost) /i.test(phrase)) return change >= 85;
   if (/^more than /i.test(phrase)) return change > 100;
-  return /^doubled$/i.test(phrase) && change >= 95 && change <= 115;
+  return /^double[ds]?$/i.test(phrase) && change >= 95 && change <= 115;
 }
 
 function supportsPercent(value: number, before: string, e: Evidence, cited: boolean) {

@@ -214,3 +214,10 @@ it("distinguishes a compound such as income-driven from a causal claim", () => {
   expect(check("This was a letter-driven vote.")).not.toEqual([]);
   expect(check("Letters have driven the vote.")).not.toEqual([]);
 });
+
+it("holds double and doubles to the same change as doubled", () => {
+  for (const text of ["Education letters double", "Education mail doubles"]) {
+    expect(check(text, "", "education"), text).toEqual([]);
+    expect(check(text), text).not.toEqual([]);
+  }
+});

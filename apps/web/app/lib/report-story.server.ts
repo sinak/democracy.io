@@ -178,19 +178,28 @@ function figureClause(text: string, index: number, names: string[]) {
     if (m.index < index) start = m.index + m[0].length;
     else { end = m.index; break; }
   }
-  return { clause: text.slice(start, end), lead: text.slice(0, start) };
+  return { clause: text.slice(start, end), lead: text.slice(0, start), rest: text.slice(index, end) };
 }
 
 const minorWords = new Set(["the", "for", "and", "with", "from", "that"]);
 
 // Leads paraphrase requests. Take the labels that best match the figure's
 // clause, so opposite requests keep their own counts. A clause that names none
-// relies on its sentence, then on the headline and dek together.
+// relies on its sentence, then on the headline and dek together. A clause that
+// takes one side never cites a request for the other.
+const against = /\b(?:against|oppos\w*|reject\w*|no vote)\b/i;
+const inFavor = /\b(?:support\w*|back(?:s|ed|ing)?|in favor|vote for|yes vote|for it)\b/i;
+function side(text: string) {
+  if (against.test(text)) return inFavor.test(text) ? "" : "against";
+  return inFavor.test(text) ? "for" : "";
+}
 function citedRequests(asks: TopicCount["asks"], contexts: string[]) {
+  const wanted = side(contexts[0]);
+  asks = asks.filter(({ label }) => !wanted || !side(label) || side(label) === wanted);
   for (const [i, context] of contexts.entries()) {
     const found: string[] = context.toLowerCase().match(/[a-z\d]+/g) ?? [];
     if (/\boppos/i.test(context)) found.push("vote", "against", "oppose");
-    if (/\bback(?:ed|ing|s)?\b/i.test(context)) found.push("support");
+    if (/\bback(?:ed|ing|s)?\b/i.test(context)) found.push("support", "vote");
     const scores = asks.map(({ label }) => {
       const words = (label.toLowerCase().match(/[a-z\d]{3,}/g) ?? []).filter(w => !minorWords.has(w));
       return words.filter(w => found.some(f => f.startsWith(w.slice(0, 5)))).length / (words.length || 1);
@@ -210,10 +219,12 @@ function figureGroup(clause: string, text: string, fallback: Section["group"], t
 }
 
 function figures(stats: ReportStats, section: Section | undefined, text: string, index: number, names: string[], lead: string) {
-  const { clause, lead: earlier } = figureClause(text, index, names);
+  const { clause, lead: earlier, rest } = figureClause(text, index, names);
   const inText = (part: string) => groups.flatMap(g => stats[g].topics).filter(t => mentions(part, t.name));
   let mentioned = inText(clause);
-  const group = figureGroup(clause, text, section?.group ?? "", mentioned.length > 0);
+  // "120 campaign letters, including 35 on clinics" keeps its group and topic.
+  const part = /\b(?:including|of which)\s*$/i.test(earlier);
+  const group = figureGroup(clause, text, (part && namedGroup(earlier)) || (section?.group ?? ""), mentioned.length > 0);
   const counts = new Set<number | null>();
   const previous = new Set<number | null>();
   const percentages = new Set<number>();
@@ -225,12 +236,21 @@ function figures(stats: ReportStats, section: Section | undefined, text: string,
     // A named topic in the other group also constrains the claim. Missing
     // topic counts cannot be replaced with this group's total.
     // "Health drew 120 campaign letters, compared with 200 written letters."
-    if (!mentioned.length && /\b(?:compared (?:with|to)|versus|alongside|ahead of)$/i.test(earlier)
+    if (!mentioned.length && (part || /\b(?:compared (?:with|to)|versus|alongside|ahead of)$/i.test(earlier)
+      || (/\band$/i.test(earlier) && /^\s*[\d,]+ (?:[\w-]+ )?letters\b/i.test(clause)))
       && !citedRequests(data.topics.flatMap(t => t.asks), [clause]).length) mentioned = inText(earlier);
     const named = data.topics.filter(t => mentioned.some(n => n.slug === t.slug));
     // A sentence may turn to another topic if it names it.
     const topics = named.length || !section?.topic ? named : data.topics.filter(t => t.slug === section.topic);
     if (mentioned.length && !named.length) return { counts, previous, percentages, changes };
+    // "All 120 letters asked for clinics" needs the count of that request.
+    // In "60 of the 145 letters asked" the second figure is the whole.
+    const asking = !/\bof (?:the |these |those )?$/i.test(text.slice(0, index)) && /^[\d,]+(?: (?!most)[\w-]+){0,8}? (?:ask|sought|seek|urg|want|call|oppos|support|back)\w*\b/i.test(rest)
+      ? citedRequests((topics.length ? topics : data.topics).flatMap(t => t.asks), [clause]) : [];
+    if (asking.length) {
+      for (const row of [...asking, ...stats.campaign.campaigns.filter(c => group === "campaign" && asking.some(a => a.label === c.name))]) counts.add(row.letters);
+      return { counts, previous, percentages, changes };
+    }
     if (!section?.topic && !named.length) {
       counts.add(data.total);
       previous.add(data.previous);
@@ -254,7 +274,7 @@ function figures(stats: ReportStats, section: Section | undefined, text: string,
   }
   return { counts, previous, percentages, changes };
 }
-type Figures = ReturnType<typeof figures>;
+type Figures = ReturnType<typeof figures> & { topics: string[]; lastMonth: string };
 type Scope = (index: number) => Figures;
 
 // "Most often" outside a topic section is a claim about the whole group.
@@ -280,7 +300,8 @@ function supportedDouble(phrase: string, change: number) {
 function supportsPercent(value: number, before: string, after: string, e: Figures, cited: boolean) {
   if (/^ (?:increase|rise|jump|gain)\b/i.test(after)) return e.changes.has(value);
   if (/^ (?:decrease|drop|decline|fall)\b/i.test(after)) return e.changes.has(-value);
-  if (/^ of\b/i.test(after)) return cited || e.percentages.has(value);
+  // A share is of the group's letters. "50% of Health letters" turns it around.
+  if (/^ of\b/i.test(after)) return cited || (e.percentages.has(value) && !e.topics.some(name => after.toLowerCase().startsWith(` of ${name} letters`)));
   // "Made up 21%" gives a share, not an increase.
   if (/(?<!\bma(?:de|kes?|king) )\b(?:up|rose|increased|grew|increase of)(?: by)?\s*$|\+\s*$/i.test(before)) return e.changes.has(value);
   if (/\b(?:down|fell|decreased|dropped|declined|decrease of)(?: by)?\s*$|[-−]\s*$/i.test(before)) return e.changes.has(-value);
@@ -289,10 +310,11 @@ function supportsPercent(value: number, before: string, after: string, e: Figure
 
 // The counts before and after a change are both published, so check which is which.
 function supportsCount(value: number, before: string, after: string, e: Figures) {
-  if (/^(?: [\w-]+){0,3}? (?:last month|(?:the|a) (?:month (?:before|earlier)|(?:previous|prior) month))\b/i.test(after)) return e.previous.has(value);
+  const past = String.raw`last month|in ${e.lastMonth}|(?:the|a) (?:month (?:before|earlier)|(?:previous|prior) month)`;
+  if (new RegExp(String.raw`^(?: [\w-]+){0,3}? (?:${past})\b`, "i").test(after)) return e.previous.has(value);
   if (/\b(?:up|down|rose|fell|increased|decreased) (?:[\d.]+% )?from $/i.test(before)) return e.previous.has(value);
   if (e.counts.has(value)) return true;
-  return e.previous.has(value) && !/^(?: [\w-]+){0,3}? this month\b/i.test(after) && /\b(?:previous|earlier|prior|before|from|last month)\b/i.test(before + after);
+  return e.previous.has(value) && !/^(?: [\w-]+){0,3}? this month\b/i.test(after) && (/\bfrom $/i.test(before) || new RegExp(String.raw`\b(?:previous|earlier|prior|before|last month|${e.lastMonth})\b`, "i").test(before + after));
 }
 
 function checkNumbers(text: string, e: Evidence, scope: Scope, brief: Brief | undefined, problem: Problem) {
@@ -420,13 +442,13 @@ function checkWording(text: string, e: Evidence, scope: Scope, section: Section 
       problem(name, "Work the request into the sentence instead of pasting its label.");
   }
   // Only the most common requests are published, so no list is ever complete.
-  const sole = /\b(?:asked (?:only )?for (?:only )?one|asked only|(?:one|a single|only one) (?:request|outcome|side|thing)|the (?:only|sole) request|all (?:oppos|support|ask|urg|back|sought|seek)\w*)\b/i.exec(prose);
+  const sole = /\b(?:asked (?:only )?for (?:only )?one|asked only|(?:one|a single|only one) (?:request|outcome|side|thing)|the (?:only|sole) request|all (?:agree|oppos|support|ask|urg|back|sought|seek)\w*)\b/i.exec(prose);
   if (sole) problem(sole[0], "Other requests are not listed. Say most often or most common.");
   const own = /\b(?:own (?:words?|wording|language)|(?:written|wrote) individually|original)\b/i.exec(text);
   if (own) problem(own[0], "We cannot establish authorship or originality.");
-  const people = /\b\d[\d,]* (?:(?:different|separate|individual|distinct|unique) )?(?:people|persons|writers|constituents|senders|voices|individuals|residents|users)\b/i.exec(text);
+  const people = /\b\d[\d,]* (?:(?!letters|messages|requests|states|times)[a-z-]+ ){0,2}(?:people|persons|writers|constituents|senders|voices|individuals|residents|users)\b/i.exec(text);
   if (people) problem(people[0], "Count letters, never people.");
-  const independent = /\b(?:independently|separately (?:called|asked|wrote|raised|urged|sent)|independent (?:writers|voices|senders|people|letters|requests)|on (?:their|his|her) own)\b/i.exec(text);
+  const independent = /\b(?:independently(?! (?:review|audit|investigat|verif|assess|oversee|study|evaluat))|by themselves|separately (?:called|asked|wrote|raised|urged|sent)|independent (?:writers|voices|senders|people|letters|requests)|on (?:their|his|her) own)\b/i.exec(text);
   if (independent) problem(independent[0], "Letter counts cannot establish independent action.");
   const personal = personalWriting.exec(text);
   if (personal) {
@@ -465,7 +487,10 @@ export function storyProblems(stats: ReportStats, story: Story) {
       const brief = section ? source : leadSource(sentence, cited);
       const topics = section?.topic ? all.filter(t => t.slug === section.topic || mentions(sentence, t.name)) : all;
       const facts = evidence(stats, topics);
-      const scope: Scope = index => figures(stats, section, sentence, index, facts.names, section ? "" : `${story.headline} ${story.dek}`);
+      const scope: Scope = index => ({
+        ...figures(stats, section, sentence, index, facts.names, section ? "" : `${story.headline} ${story.dek}`),
+        topics: all.map(t => t.name.toLowerCase()), lastMonth: facts.previousDate.split(" ")[0],
+      });
       checkNumbers(sentence, facts, scope, brief, problem);
       checkWording(sentence, facts, scope, section, !!brief, requests, problem);
       const leader = !section?.topic && falseLeader(stats, sentence, facts.names);
@@ -533,7 +558,7 @@ function template(stats: ReportStats): Story {
         lines.push(`${t.asks[1]?.letters === ask.letters ? "One of the most common requests" : "The most common request"} we identified, in about ${ask.letters.toLocaleString("en-US")} letters, was to ${request}.`);
       }
       lines.push(`About ${t.letters.toLocaleString("en-US")} letters concerned this topic${countComparison(t.previous, t.change)}.`);
-      sections.push({ group, topic: t.slug, cite: false, heading: `${label} · ${t.name}`, paragraphs: [lines.join(" ")] });
+      sections.push({ group, topic: t.slug, cite: false, heading: t.name, paragraphs: [lines.join(" ")] });
     }
   }
   if (sections.length === 1) sections.push({ heading: "Who wrote", topic: "", group: "", cite: false,

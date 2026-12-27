@@ -486,3 +486,24 @@ it("tells a tax credit from credit for an outcome", () => {
   expect(check("Letters deserve credit for the vote.")).not.toEqual([]);
   expect(check("The vote was credited to letters.")).not.toEqual([]);
 });
+
+it.each([
+  ["Health drew 120 campaign letters, including 35 asking to fund clinics.", "Health drew 120 campaign letters, including 85 asking to protect Medicaid."],
+  ["Among letters people wrote themselves on Health, 85 opposed the SAVE Act and 70 backed it.", "Among letters people wrote themselves on Health, 70 opposed the SAVE Act and 85 backed it."],
+  ["In letters people wrote themselves on Health, 85 asked Congress to vote against the SAVE Act.", "In letters people wrote themselves on Health, 70 asked Congress to vote against the SAVE Act."],
+  ["Of 120 campaign letters on Health, 35 asked to fund clinics.", "All 120 campaign letters on Health asked to fund clinics."],
+  ["The 120 campaign letters on Health most often asked to fund clinics.", "The 120 campaign letters on Health asked to fund clinics."],
+  ["Health drew 120 campaign letters and 200 sender-written letters.", "Health drew 120 campaign letters and 400 sender-written letters."],
+  ["Health letters made up 50% of sender-written letters.", "Sender-written letters made up 50% of Health letters."],
+  ["Health letters rose to 200 from 100.", "Health letters rose to 100 from 200."],
+  ["Health drew 200 letters, compared with 100 in December.", "Health drew 100 letters, compared with 200 in December."],
+  ["Letters asked Congress to independently review the budget.", "Letters came from 120 local residents who raised it by themselves."],
+])("accepts %s but not %s", (good, bad) => {
+  const data = report({ ...stats, total: 400, topics: [{ ...health, letters: 200, previous: 100, change: 100, share: 50,
+    asks: [{ label: "Vote against the SAVE Act", letters: 85 }, { label: "Vote for the SAVE Act", letters: 70 }, { label: "Protect Medicaid", letters: 85 }] }] });
+  data.campaign.topics[0].asks = [{ label: "Fund clinics", letters: 35 }];
+  const problems = (text: string) => storyProblems(data, { headline: "", dek: "", briefs: [],
+    sections: [{ group: "written", topic: "health", heading: "Requests", paragraphs: [text], cite: false }] });
+  expect(problems(good)).toEqual([]);
+  expect(problems(bad)).not.toEqual([]);
+});

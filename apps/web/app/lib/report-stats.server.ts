@@ -176,8 +176,8 @@ function campaignDetails(period: Period, id: string | null, rows: Letter[]) {
   // Select the most common label before rounding can tie two different
   // counts. A label still needs enough letters to be public.
   const top = requests(rows).sort((a,b) => byLetters(a,b) || a.label.localeCompare(b.label))[0];
-  // A label from a few of the letters read must not name the whole campaign.
-  const named = top && publish(top.letters) && top.letters * 2 >= rows.filter(r => r.read).length;
+  // Only a request most of the letters read made can name the whole campaign.
+  const named = top && publish(top.letters) && top.letters * 2 > rows.filter(r => r.read).length;
   const name = named ? top.label : area;
   return id === null ? { kind: "Copied letter" as const, name, area }
     : { kind: "Democracy.io campaign" as const, name, area, campaignId: id };
@@ -300,11 +300,11 @@ export function jumpDetails(period: Period, topic: Topic) {
   const written = period.written.filter(matches);
   const campaign = period.campaign.filter(matches);
   const all = [...written, ...campaign, ...period.unknown.filter(matches)];
-  const largest = [...period.campaigns].flatMap(([{ id }, rows]) => {
-    const subset = rows.filter(matches);
-    const letters = publish(subset.length, 25);
-    return letters ? [{ ...campaignDetails(period, id, subset), letters }] : [];
-  }).sort(byLetters)[0];
+  // Choose before rounding, which can make two campaigns look equal.
+  const [top] = [...period.campaigns].map(([{ id }, rows]) => ({ id, rows: rows.filter(matches) }))
+    .sort((a, b) => b.rows.length - a.rows.length);
+  const letters = top && publish(top.rows.length, 25);
+  const largest = letters ? { ...campaignDetails(period, top.id, top.rows), letters } : undefined;
   return {
     ...breakdown(all), written: publish(written.length), campaign: publish(campaign.length), unknown: publish(all.length - written.length - campaign.length), largest,
     read: all.filter(r => r.read).length, total: all.length,

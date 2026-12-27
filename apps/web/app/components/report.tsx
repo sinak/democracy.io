@@ -148,7 +148,7 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
         <p>We compare letters on our own servers across all topics for the month and the previous 14 days. A pasted letter counts when at least half its eight-word phrases match a text that 5 or more letters share. For 8 to 19 words we require an exact match, ignoring greetings, punctuation, spacing and capitalization.</p>
         <p>Outside campaign pages, we count letters shorter than 8 words and text shared by fewer than 5 letters as written by the sender. That includes letters written with the site’s AI help unless they match a campaign. We don’t check who sent each letter, so one person sending the same text 5 times counts as a campaign. So can separate letters made mostly of the same quoted text.</p>
         {s.hasUnknown && <p>We left out letters with no text and no campaign page because we can’t tell which group they belong to.</p>}
-        <p>AI sorted letters by topic and request and helped draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
+        <p>AI sorts letters by topic and request and may help draft the story. A person reviews every edition before it is published. Labels can miss context.</p>
         {csv && <p><a href={csv} download>Download letters by topic, group and state (CSV)</a></p>}
       </section>
       <Link to="/#start" className={buttonPrimary + " mt-9"}>Write to your legislators</Link>

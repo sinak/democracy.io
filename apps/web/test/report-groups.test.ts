@@ -160,6 +160,38 @@ it.each([0, 4])("keeps a copied letter together beside a page that borrows from 
   expect(await liveCounts(db, month)).toMatchObject({ written: 0, campaign: 6, campaigns: [{ letters: 5 }, { letters: 1 }] });
 });
 
+it.each(["first", "last"])("compares pasted copies with a page's typical letter when a rewrite arrives %s", async order => {
+  const text = words("page", 20);
+  if (order === "first") await send(1, words("rewrite", 40), "page");
+  for (let i = 0; i < 4; i++) await send(1, `${text} ${words(`end${i}x`, 3)}`, "page");
+  if (order === "last") await send(1, words("rewrite", 40), "page");
+  await send(1, text);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 0, campaign: 6 });
+});
+
+it("doesn't count unrelated rewrites on a page towards the five letters a pasted one must match", async () => {
+  const intro = words("intro", 40);
+  for (const page of ["a", "b"]) await send(2, `${intro} ${words(page, 60)}`, page);
+  for (let i = 0; i < 3; i++) await send(1, words(`rewrite${i}x`, 50), "a");
+  await send(2, `${intro} ${words("mine", 30)}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 2, campaign: 7 });
+});
+
+it("matches a longer edit of a short campaign and measures repeated text in full", async () => {
+  const text = "Please support continued funding for public schools and school meal programs in every rural district across the United States";
+  await send(5, text);
+  await send(1, text + " today");
+  await send(1, text + " today" + " stop the cuts".repeat(10));
+  expect(await liveCounts(db, month)).toMatchObject({ written: 1, campaign: 6 });
+});
+
+it("uses the policy area when a campaign's letters split evenly", async () => {
+  await send(30, pasted);
+  await db.prepare("INSERT INTO asks(id,policy_area_id,label) VALUES ('a','pa-health','Pass the clinic bill'),('b','pa-health','Reject the clinic bill')").run();
+  await db.prepare("INSERT INTO letter_asks(batch_id,ask_id,outcome) SELECT batch_id, CASE WHEN rowid % 2 THEN 'a' ELSE 'b' END,'ask' FROM message_submissions").run();
+  expect((await reportStats(db, month)).campaign.campaigns[0].name).toBe("Health");
+});
+
 it("names a campaign after a request only if most of the letters read made it", async () => {
   await send(30, pasted);
   await db.prepare("INSERT INTO asks(id,policy_area_id,label) VALUES ('a','pa-health','Restore Medicaid funding')").run();

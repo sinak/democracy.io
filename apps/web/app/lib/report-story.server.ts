@@ -1,6 +1,7 @@
 import { billNumber } from "./asks.server";
 import { currentBriefs, type Source } from "./news.server";
 import { arr, chatJson, InvalidJsonError, obj, str, type LlmConfig } from "./openrouter.server";
+import { stateByCode } from "@dio/core";
 import { normalizeNumber, numberPattern, numbers, sentences } from "./report-numbers";
 import { groups, monthStart, publicCampaign, reviewedStats, type Group, type ReportStats, type TopicCount } from "./report-stats.server";
 
@@ -45,7 +46,7 @@ For every news fact, find it in that topic’s supplied brief or cut it. Put the
 Run a figures edit. The checks reject number words such as half, twice, two and three, even in headings and when you count requests. Write "several requests" or name them. The checks also reject figures absent from the input, figures you rounded and ratios you worked out yourself. Write quantities in digits. Trace every figure back to its exact meaning in the snapshot or, for news only, the brief you cite. Use only figures from the section’s topic and group. To compare the other group on that topic, name it in the same sentence. In the headline, dek and sections with an empty group, name the group or say that a count is the total in every sentence with a figure. Listed campaigns count only toward the campaign group. Never combine topic counts across groups. Never turn a vote tally or year into a letter count. Use numbered laws, bills and sections only under names present in topic names or request labels.
 Keep the sign of a supplied change. Write “down 8%” instead of “a change of -8%”. If change is null, give both counts with no percentage. If either is missing, omit the comparison. With a previous published count below 50, no percentage change and no form of doubled. Compare overall counts directly. Never do arithmetic. Null means unknown.
 
-File JSON in the supplied schema. Keep the headline under 100 characters and the dek to one sentence under 260. Write 2 to 5 sections with short headings under 100 characters and 1 to 3 paragraphs of fewer than 500 characters each. Give each topic and group pair one section only. Set group to "written" or "campaign", or "" for an overview, and never use an overall section for news about a topic. Include the topic’s name and use its exact slug for topic. Use an empty topic string for overall totals. Set cite to false unless using the matching supplied brief.`;
+File JSON in the supplied schema. Keep the headline under 85 characters and the dek to one sentence under 260. Write 2 to 5 sections with short headings under 100 characters and 1 to 3 paragraphs of fewer than 500 characters each. Give each topic and group pair one section only. Set group to "written" or "campaign", or "" for an overview, and never use an overall section for news about a topic. Include the topic’s name and use its exact slug for topic. Use an empty topic string for overall totals. Set cite to false unless using the matching supplied brief.`;
 
 export function cleanText(v: unknown, max: number) {
   if (typeof v !== "string") return "";
@@ -116,7 +117,7 @@ function evidence(stats: ReportStats, topics: TopicCount[]) {
 
 // Legal identifiers are evidence for that name only, never for a letter count.
 const legalReference = new RegExp(
-  billNumber.source + String.raw`|\b(?:section|sec\.?|title|public law|p\.?l\.?|bill|act)\s+\d+(?:-\d+)*[a-z]?\b`, "gi",
+  billNumber.source + String.raw`|\b(?:section|sec\.?|title|public law|p\.?l\.?|bill|act)\s+\d+(?:-\d+)*[a-z]?\b(?!,\d)`, "gi",
 );
 const normalizeName = (s: string) => s.toLowerCase().replace(/^the /, "").replace(/[. ]/g, "");
 
@@ -155,7 +156,7 @@ function causalClaim(text: string) {
 type Evidence = ReturnType<typeof evidence>;
 type Problem = (word: string, message: string) => void;
 
-const personalWriting = /\b(?:people|senders|writers|users|they) (?:wrote|write) (?:(?:the |[\d,]+ )?(?:campaign )?(?:letters|messages|them) )?themselves\b/i;
+const personalWriting = /\b(?:people|senders|writers|users|they) (?:wrote|write|writing) (?:(?:the |[\d,]+ )?(?:campaign )?(?:letters|messages|them) )?themselves\b/i;
 const groupWords = {
   campaign: /\b(?:campaigns?(?! (?:finance|financing|spending|contributions?|donations?|donors?|funds?|funding|money|ads?|advertising))|copied (?:letters?|messages?|text)|pasted (?:letters?|messages?|copies)|form letters?)\b/i,
   written: /\b(?:(?:user|sender|self|personally)[ -]written|written (?:by (?:the )?(?:senders?|users?|people|writers?)|letters?|messages?)|non[- ]?campaign (?:letters?|messages?))\b/i,
@@ -171,7 +172,7 @@ function namedGroup(text: string) {
 // and 80 campaign letters". A label in a different sentence never carries.
 // Names such as "Armed Forces and National Security" stay whole.
 function figureClause(text: string, index: number, names: string[]) {
-  const boundary = /;|, (?:including |of which )|\b(?:and|but|while|versus|compared with|compared to|alongside|ahead of)\b/gi;
+  const boundary = /;|, (?:including |of which )|\b(?:and|but|while|versus|compared with|compared to|alongside|ahead of|whereas|though|although|unlike|than(?! [\d,]+\b))\b/gi;
   let start = 0;
   let end = text.length;
   for (const m of withoutNames(text, names).matchAll(boundary)) {
@@ -187,19 +188,22 @@ const minorWords = new Set(["the", "for", "and", "with", "from", "that"]);
 // clause, so opposite requests keep their own counts. A clause that names none
 // relies on its sentence, then on the headline and dek together. A clause that
 // takes one side never cites a request for the other.
-const against = /\b(?:against|oppos\w*|reject\w*|no vote)\b/i;
-const inFavor = /\b(?:support\w*|back(?:s|ed|ing)?|in favor|vote for|yes vote|for it)\b/i;
+const against = /\b(?:against|oppos\w*|reject\w*|defeat\w*|no vote)\b/i;
+const inFavor = /\b(?:support\w*|back(?:s|ed|ing)?|in favor|vote for|yes vote|for it|(?:to|should) pass|passing)\b|^pass\b/i;
 function side(text: string) {
   if (against.test(text)) return inFavor.test(text) ? "" : "against";
   return inFavor.test(text) ? "for" : "";
 }
+function sameSide(asks: TopicCount["asks"], clause: string) {
+  const wanted = side(clause);
+  return asks.filter(({ label }) => !wanted || !side(label) || side(label) === wanted);
+}
 function citedRequests(asks: TopicCount["asks"], contexts: string[]) {
-  const wanted = side(contexts[0]);
-  asks = asks.filter(({ label }) => !wanted || !side(label) || side(label) === wanted);
+  asks = sameSide(asks, contexts[0]);
   for (const [i, context] of contexts.entries()) {
     const found: string[] = context.toLowerCase().match(/[a-z\d]+/g) ?? [];
-    if (/\boppos/i.test(context)) found.push("vote", "against", "oppose");
-    if (/\bback(?:ed|ing|s)?\b/i.test(context)) found.push("support", "vote");
+    if (against.test(context)) found.push("vote", "against", "oppose");
+    if (inFavor.test(context)) found.push("support", "vote", "pass");
     const scores = asks.map(({ label }) => {
       const words = (label.toLowerCase().match(/[a-z\d]{3,}/g) ?? []).filter(w => !minorWords.has(w));
       return words.filter(w => found.some(f => f.startsWith(w.slice(0, 5)))).length / (words.length || 1);
@@ -211,11 +215,28 @@ function citedRequests(asks: TopicCount["asks"], contexts: string[]) {
   return [];
 }
 
+// "Unlike letters people wrote themselves, campaign letters numbered 120" names
+// both. Take the group right after the figure, or else the last one before it.
+function nearestGroup(clause: string, index: number) {
+  const found = [[personalWriting, "written"], [groupWords.written, "written"], [groupWords.campaign, "campaign"]] as const;
+  const places = found.flatMap(([words, group]) => [...clause.matchAll(new RegExp(words.source, "gi"))].map(m => ({ group, at: m.index })))
+    .sort((a, b) => a.at - b.at);
+  const next = places.find(p => p.at >= index);
+  if (next && /^[\d,]+ (?:letters )?$/.test(clause.slice(index, next.at))) return next.group;
+  return (places.filter(p => p.at < index).at(-1) ?? next)?.group;
+}
+
 function figureGroup(clause: string, text: string, fallback: Section["group"], topical: boolean) {
   const local = namedGroup(clause);
   if (local) return local;
   if (!topical && /\b(?:total|overall|altogether|combined|in all)\b/i.test(clause) && !/% of the total/i.test(clause)) return "total";
   return fallback || namedGroup(text);
+}
+
+function namedStates(states: TopicCount["states"], clause: string, text: string) {
+  const inPart = (part: string) => states.filter(s => mentions(part, stateByCode(s.state)?.name ?? s.state));
+  const named = inPart(clause);
+  return named.length ? named : inPart(text);
 }
 
 function figures(stats: ReportStats, section: Section | undefined, text: string, index: number, names: string[], lead: string) {
@@ -224,7 +245,7 @@ function figures(stats: ReportStats, section: Section | undefined, text: string,
   let mentioned = inText(clause);
   // "120 campaign letters, including 35 on clinics" keeps its group and topic.
   const part = /\b(?:including|of which)\s*$/i.test(earlier);
-  const group = figureGroup(clause, text, (part && namedGroup(earlier)) || (section?.group ?? ""), mentioned.length > 0);
+  const group = nearestGroup(clause, index - earlier.length) ?? figureGroup(clause, text, (part && namedGroup(earlier)) || (section?.group ?? ""), mentioned.length > 0);
   const counts = new Set<number | null>();
   const previous = new Set<number | null>();
   const percentages = new Set<number>();
@@ -255,14 +276,14 @@ function figures(stats: ReportStats, section: Section | undefined, text: string,
       counts.add(data.total);
       previous.add(data.previous);
       changes.add(data.change);
-      if (group === "written") for (const row of stats.written.states) counts.add(row.letters);
+      if (group === "written") for (const row of namedStates(stats.written.states, clause, text)) counts.add(row.letters);
       for (const ask of citedRequests(data.topics.flatMap(t => t.asks), [clause, text, lead])) counts.add(ask.letters);
     }
     for (const t of topics) {
       counts.add(t.letters);
       previous.add(t.previous);
       const cited = citedRequests(t.asks, [clause]);
-      for (const row of [...t.states, ...(cited.length ? cited : t.asks)]) counts.add(row.letters);
+      for (const row of [...namedStates(t.states, clause, text), ...(cited.length ? cited : sameSide(t.asks, clause))]) counts.add(row.letters);
       percentages.add(t.share);
       changes.add(t.change);
     }
@@ -289,6 +310,15 @@ function falseLeader(stats: ReportStats, text: string, names: string[]) {
     const cited = citedRequests(asks, [clause]);
     if (cited.length && !cited.some(a => asks.every(b => b.letters <= a.letters))) return m[0];
   }
+}
+
+// "Opposite votes" needs requests for and against one measure.
+function falseOpposites(text: string, asks: TopicCount["asks"]) {
+  const claim = /\b(?:opposite|opposing) (?:votes?|sides?|positions?|requests?|outcomes?)\b|\bthe other way\b/i.exec(text)?.[0];
+  const measure = (label: string) => label.toLowerCase().replace(/^(?:vote (?:for|against)|\S+) (?:the )?/, "");
+  const sides = (wanted: string) => asks.filter(a => side(a.label) === wanted || (wanted === "for" && /^pass\b/i.test(a.label))).map(a => measure(a.label));
+  const opposed = new Set(sides("against"));
+  return claim && !sides("for").some(name => opposed.has(name)) ? claim : "";
 }
 
 function supportedDouble(phrase: string, change: number) {
@@ -420,9 +450,9 @@ function checkQuantities(text: string, scope: Scope, problem: Problem) {
 function checkWording(text: string, e: Evidence, scope: Scope, section: Section | undefined, cited: boolean, requests: string[], problem: Problem) {
   const prose = withoutNames(text, e.names);
   checkQuantities(prose, scope, problem);
-  const verb = legislativeEvent(text);
+  const verb = legislativeEvent(prose);
   if (verb && !cited) problem(verb, "Cite a supplied brief for legislative events.");
-  for (const m of text.matchAll(/\b(?:americans|voters|the public)\b/gi)) {
+  for (const m of prose.matchAll(/\b(?:americans|voters|the public)\b/gi)) {
     const next = text.slice(m.index + m[0].length).toLowerCase();
     if (/^americans$/i.test(m[0]) && next.startsWith(" with disabilities act")) continue;
     if (/^the public$/i.test(m[0]) && publicModifiers.has(/^ (\w+)/.exec(next)?.[1] ?? "")) continue;
@@ -444,15 +474,15 @@ function checkWording(text: string, e: Evidence, scope: Scope, section: Section 
   // Only the most common requests are published, so no list is ever complete.
   const sole = /\b(?:asked (?:only )?for (?:only )?one|asked only|(?:one|a single|only one) (?:request|outcome|side|thing)|the (?:only|sole) request|all (?:agree|oppos|support|ask|urg|back|sought|seek)\w*)\b/i.exec(prose);
   if (sole) problem(sole[0], "Other requests are not listed. Say most often or most common.");
-  const own = /\b(?:own (?:words?|wording|language)|(?:written|wrote) individually|original)\b/i.exec(text);
+  const own = /\b(?:own (?:words?|wording|language)|(?:written|wrote) individually|original)\b/i.exec(prose);
   if (own) problem(own[0], "We cannot establish authorship or originality.");
-  const people = /\b\d[\d,]* (?:(?!letters|messages|requests|states|times)[a-z-]+ ){0,2}(?:people|persons|writers|constituents|senders|voices|individuals|residents|users)\b/i.exec(text);
+  const people = /\b\d+(?:,\d{3})* (?:(?!letters|messages|requests|states|times)[a-z-]+ ){0,2}(?:people|persons|writers|constituents|senders|voices|individuals|residents|users|citizens|families|taxpayers)\b|\b(?:different|separate|distinct|unique|individual) (?:people|persons|writers|constituents|senders|individuals|residents|users|citizens|families)\b/i.exec(prose);
   if (people) problem(people[0], "Count letters, never people.");
-  const independent = /\b(?:independently(?! (?:review|audit|investigat|verif|assess|oversee|study|evaluat))|by themselves|separately (?:called|asked|wrote|raised|urged|sent)|independent (?:writers|voices|senders|people|letters|requests)|on (?:their|his|her) own)\b/i.exec(text);
+  const independent = /\b(?:independently(?! (?:review|audit|investigat|verif|assess|oversee|study|evaluat))|grassroots|spontaneous\w*|by themselves|separately (?:called|asked|wrote|raised|urged|sent)|independent (?:writers|voices|senders|people|letters|requests)|on (?:their|his|her) own)\b/i.exec(prose);
   if (independent) problem(independent[0], "Letter counts cannot establish independent action.");
   const personal = personalWriting.exec(text);
   if (personal) {
-    const clauses = text.split(/;|\b(?:and|but|while|versus|compared with|differ\w* from|unlike|than)\b/i);
+    const clauses = text.replace(/^unlike [^,]+,/i, "").split(/;|\b(?:and|but|while|versus|compared with|differ\w* from|unlike|than)\b/i);
     const mixed = clauses.some(c => c.includes(personal[0]) && groupWords.campaign.test(c));
     // A campaign section may turn to the other group if the sentence names it in full.
     const contrast = /(?:^|\b(?:in|among) )letters people wrote themselves\b/i.test(text);
@@ -493,6 +523,8 @@ export function storyProblems(stats: ReportStats, story: Story) {
       });
       checkNumbers(sentence, facts, scope, brief, problem);
       checkWording(sentence, facts, scope, section, !!brief, requests, problem);
+      const opposites = falseOpposites(sentence, all.flatMap(t => t.asks));
+      if (opposites) problem(opposites, "Letters did not take both sides of one measure.");
       const leader = !section?.topic && falseLeader(stats, sentence, facts.names);
       if (leader) problem(leader, "Another request was more common in this group. Name the topic or lead with that request.");
       if (!section) {
@@ -568,7 +600,7 @@ function template(stats: ReportStats): Story {
   const headline = first && cleanText(`${subject} focused on ${first.name}`, 100);
   return {
     headline: headline || "What people wrote to Congress about",
-    dek: "This month’s letters show what people chose to raise with their legislators through Democracy.io.",
+    dek: "This report covers the letters people sent to Congress through Democracy.io this month.",
     sections, briefs: [],
   };
 }

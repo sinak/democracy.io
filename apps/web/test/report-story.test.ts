@@ -507,3 +507,42 @@ it.each([
   expect(problems(good)).toEqual([]);
   expect(problems(bad)).not.toEqual([]);
 });
+
+it.each([
+  ["85 urged senators to reject the SAVE Act and 70 urged them to pass it.", "70 urged senators to reject the SAVE Act and 85 urged them to pass it."],
+  ["Unlike letters people wrote themselves, campaign letters on Health numbered 120.", "Unlike letters people wrote themselves, campaign letters on Health numbered 200."],
+  ["Campaign letters on Health drew 120 letters, fewer than letters people wrote themselves.", "Campaign letters on Health drew 200 letters, more than letters people wrote themselves."],
+  ["California sent 65 letters on Health.", "On Health, 65 letters asked to expand clinic hours."],
+  ["Letters asked Congress to protect voters' access to mail ballots.", "Letters asked Congress to listen to voters."],
+  ["Letters asked Congress to fund grassroots clinics.", "Letters showed grassroots support for clinics."],
+  ["Health drew 200 letters.", "Health drew 200 letters from different people."],
+  ["Health drew 200 letters.", "On Health, 200 families wrote letters."],
+])("accepts the line %s but not %s", (good, bad) => {
+  const data = report({ ...stats, total: 400, topics: [{ ...health, letters: 200, states: [{ state: "CA", letters: 65 }],
+    asks: [{ label: "Vote against the SAVE Act", letters: 85 }, { label: "Support the SAVE Act", letters: 70 },
+      { label: "Protect voters' access to mail ballots", letters: 40 }, { label: "Fund grassroots clinics", letters: 25 }] }] });
+  const problems = (text: string) => storyProblems(data, { headline: "", dek: "", briefs: [],
+    sections: [{ group: "written", topic: "health", heading: "Requests", paragraphs: [text], cite: false }] });
+  expect(problems(good)).toEqual([]);
+  expect(problems(bad)).not.toEqual([]);
+});
+
+it("calls votes opposite only when letters took both sides of one measure", () => {
+  const lead = (headline: string, second: string) => {
+    const data = report({ ...stats, topics: [{ ...health, asks: [{ label: "Vote against the SAVE Act", letters: 30 }, { label: second, letters: 20 }] }] });
+    return storyProblems(data, { headline, dek: "", briefs: [], sections: [{ group: "written", topic: "health", heading: "Requests", paragraphs: ["Letters covered funding."], cite: false }] });
+  };
+  expect(lead("Letters ask for opposite votes on the SAVE Act", "Support the SAVE Act")).toEqual([]);
+  expect(lead("Letters ask for opposite votes on the SAVE Act and Iran war powers", "Pass a war powers resolution on Iran")).not.toEqual([]);
+});
+
+it("reads counts after a bill and names for the written group in lead sentences", () => {
+  const data = report({ ...stats, total: 1705, topics: [{ ...health, letters: 415, asks: [{ label: "Protect Medicaid funding", letters: 165 }] }] });
+  data.campaign.total = 1495;
+  data.campaign.topics = [{ ...health, slug: "defense", name: "Defense", letters: 1270, asks: [{ label: "Vote against the defense bill", letters: 1150 }] }];
+  const lead = (dek: string) => storyProblems(data, { headline: "", dek, briefs: [], sections: [{ group: "written", topic: "health", heading: "Requests", paragraphs: ["Letters covered funding."], cite: false }] });
+  expect(lead("Campaign letters asked for a vote against the defense bill 1,150 times.")).toEqual([]);
+  expect(lead("Campaign letters asked for a vote against the defense bill 1,250 times.")).not.toEqual([]);
+  expect(lead("Campaign letters on Defense totaled 1,270, while people writing themselves put Health first with 415 letters.")).toEqual([]);
+  expect(lead("Campaign letters on Defense leaned the other way, toward the defense bill.")).not.toEqual([]);
+});

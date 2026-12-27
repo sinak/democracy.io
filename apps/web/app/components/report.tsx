@@ -49,6 +49,7 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
   const s = r.stats;
   const { written, campaign } = s;
   const campaigns = campaign.campaigns;
+  const split = written.total && campaign.total ? { written: written.total, campaign: campaign.total } : null;
   const showTopics = campaign.topics.some(t => t.change !== null ||
     !campaigns.some(c => c.area === t.name && c.letters === t.letters));
   function topics(group: typeof written | typeof campaign, label: string) {
@@ -95,14 +96,14 @@ export function ReportArticle({ report: r, csv, nested = false }: { report: Repo
       <section className={rule}>
         <Heading className={heading}>How the letters break down</Heading>
         {s.total && <p className="mt-3">{fmt(s.total)} letters in {monthName(s.month)}</p>}
-        {written.total && campaign.total && <div aria-hidden="true" className="mt-5 flex h-4 gap-0.5">
-          <div className="bg-link" style={{ flex: written.total }} />
-          <div className="bg-ink" style={{ flex: campaign.total }} />
+        {split && <div aria-hidden="true" className="mt-5 flex h-4 gap-0.5">
+          <div className="bg-link" style={{ flex: split.written }} />
+          <div className="bg-ink" style={{ flex: split.campaign }} />
         </div>}
         <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div><dt><span aria-hidden="true" className="mr-2 inline-block size-3 bg-link" />Letters people wrote themselves</dt>
+          <div><dt>{split && <span aria-hidden="true" className="mr-2 inline-block size-3 bg-link" />}Letters people wrote themselves</dt>
             <dd className="text-xl font-semibold">{written.total ? fmt(written.total) : "Fewer than 5"} letters</dd></div>
-          <div><dt><span aria-hidden="true" className="mr-2 inline-block size-3 bg-ink" />Campaign letters</dt>
+          <div><dt>{split && <span aria-hidden="true" className="mr-2 inline-block size-3 bg-ink" />}Campaign letters</dt>
             <dd className="text-xl font-semibold">{campaign.total ? fmt(campaign.total) : "Fewer than 5"} letters</dd></div>
         </dl>
       </section>

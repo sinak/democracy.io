@@ -244,6 +244,16 @@ it("guards the page, CSV, index and preview, honors DST and prevents rewrites af
   await expect(readReport(env, month, null, release)).rejects.toMatchObject({ status: 404 });
 });
 
+it("caches a published report that lists only copied letters", async () => {
+  await bulkSend(30, "2027-01-20");
+  await db.prepare("UPDATE message_submissions SET message_body='Please support the new budget for rural schools'").run();
+  await draftReport(db, month, {}, { now });
+  await changePublication(db, (await getReport(db, month, true))!, "now", new Date("2020-01-01"));
+  const result = await page({ request: new Request("https://example.invalid/reports/" + month), params: { month } } as never);
+  expect(result.data.report.stats.campaign.campaigns).toMatchObject([{ kind: "Copied letter", letters: 30 }]);
+  expect(new Headers(result.init?.headers).get("Cache-Control")).toContain("public");
+});
+
 it("removes a page title from public reads without caching or embedding it in share text", async () => {
   await db.prepare(`INSERT INTO campaigns(id, organizer_user_id, organizer_email, title, slug, status, moderation_status)
     VALUES ('page-marker','fixture','fixture@example.invalid','Sample title','sample-slug','published','approved')`).run();

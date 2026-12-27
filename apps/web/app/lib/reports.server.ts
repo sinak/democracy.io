@@ -172,7 +172,7 @@ export async function saveReport(db: D1Database, r: Edition, form: FormData) {
   // Indices refer to the frozen listing, never the live recount or display name.
   for (const [i, c] of draft.stats.campaign.campaigns.entries()) {
     const name = form.get(`copy-${i}`);
-    if (name === c.name) continue; // The policy area alone may be a single word.
+    if (name === c.name || name === c.area) { c.name = name; continue; } // The policy area alone may be a single word.
     const result = checkAskLabel(name);
     if ("error" in result) return { error: `Campaign name ${i + 1}. ${result.error}` };
     c.name = result.label;

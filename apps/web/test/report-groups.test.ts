@@ -177,6 +177,43 @@ it("doesn't count unrelated rewrites on a page towards the five letters a pasted
   expect(await liveCounts(db, month)).toMatchObject({ written: 2, campaign: 7 });
 });
 
+it.each(["first", "last"])("keeps campaigns apart when a letter joins their shared ending when it arrives %s", async order => {
+  const [a, ending, b] = [words("alpha", 40), words("ending", 10), words("beta", 40)];
+  if (order === "first") await send(1, `${a} ${ending} ${b}`);
+  for (let i = 0; i < 12; i++) {
+    await send(1, `${words(`start${i}x`, 10)} ${a} ${ending}`);
+    await send(1, `${ending} ${b} ${words(`end${i}x`, 10)}`);
+  }
+  if (order === "last") await send(1, `${a} ${ending} ${b}`);
+  const { written, campaign, campaigns } = await liveCounts(db, month);
+  expect([written, campaign]).toEqual([0, 25]);
+  expect(campaigns.map(c => c.letters)).toEqual([13, 12]);
+});
+
+it("doesn't add a smaller text to a campaign through a letter that combines them", async () => {
+  const [a, b] = [words("alpha", 50), words("beta", 42)];
+  for (let i = 0; i < 5; i++) await send(1, `${a} ${words(`note${i}a`, 15)}`);
+  for (let i = 0; i < 4; i++) await send(1, `${b} ${words(`note${i}b`, 15)}`);
+  await send(1, `${a} ${b}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 4, campaign: 6 });
+});
+
+it("keeps a campaign whole when its longer version is the most common", async () => {
+  const text = words("shared", 50).split(" ");
+  await send(1, text.join(" "));
+  for (const i of [10, 20, 30]) await send(1, text.map((w, j) => j === i ? "changed" : w).join(" "));
+  await send(2, `${text.join(" ")} ${words("personal", 35)}`);
+  expect(await liveCounts(db, month)).toMatchObject({ written: 0, campaign: 6, campaigns: [{ letters: 6 }] });
+});
+
+it("doesn't give a page every copy of a text that one of its senders pasted over the letter", async () => {
+  await send(6, words("meals", 40), "page");
+  const other = words("defense", 40);
+  await send(1, other, "page");
+  await send(30, other);
+  expect((await liveCounts(db, month)).campaigns.map(c => c.letters)).toEqual([30, 7]);
+});
+
 it("matches a longer edit of a short campaign and measures repeated text in full", async () => {
   const text = "Please support continued funding for public schools and school meal programs in every rural district across the United States";
   await send(5, text);
@@ -238,7 +275,14 @@ it("renames only the selected copied letter, even after live rankings change", a
   expect(await saveReport(db, draft, form)).toBe(true);
   const saved = (await getReport(db, month, true))!;
   expect(saved.stats.campaign.campaigns).toMatchObject([{ name: "Health", letters: 30 }, { name: "Expand school budgets", letters: 25 }]);
-  await changePublication(db, saved, "now", now);
+  // The area name is one word, so it needs an exception to the label rules both ways.
+  form.set("copy-1", "Health");
+  expect(await saveReport(db, saved, form)).toBe(true);
+  const restored = (await getReport(db, month, true))!;
+  expect(restored.stats.campaign.campaigns[1].name).toBe("Health");
+  form.set("copy-1", "Expand school budgets");
+  await saveReport(db, restored, form);
+  await changePublication(db, (await getReport(db, month, true))!, "now", now);
   const page = await readReport({ DB: db }, month, null, now);
   expect(page.stats.campaign.campaigns[1]).toMatchObject({ name: "Expand school budgets", letters: 25 });
 });

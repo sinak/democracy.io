@@ -40,8 +40,11 @@ function phrases(text: string) {
 
 /** How many letters use each phrase that at least 5 of them share. */
 export function sharedPhrases(texts: Map<string, number>) {
-  // The first pass only rules phrases out. Unique ones rarely get past it.
-  const buckets = new Uint8Array(1 << (texts.size < 500 ? 17 : 21));
+  // The first pass only rules phrases out. With several buckets for each
+  // phrase, unique ones rarely get past it.
+  let phraseCount = 0;
+  for (const text of texts.keys()) phraseCount += text.length / 6;
+  const buckets = new Uint8Array(2 ** Math.min(24, Math.max(17, Math.ceil(Math.log2(phraseCount * 3 + 1)))));
   const bucket = (phrase: number) => phrase % buckets.length;
   const phrasesOf = (text: string) => {
     const words = text.split(" ");
@@ -70,9 +73,9 @@ function tally<T>(items: T[]) {
 }
 
 /** Sort normalized letters. A page's letters always belong to it. Pasted texts
- * first form groups with letters that are mostly the same in both directions, so
- * a letter that combines two campaigns can't merge them. Then what is left can
- * join a campaign that covers at least half of it. Every campaign a pasted
+ * first form groups with letters that are mostly the same in both directions.
+ * The other letter must cover 60% of a pasted text's shared phrases, so a letter
+ * that combines two campaigns can't merge them. Then what is left can join a campaign that covers at least half of it. Every campaign a pasted
  * letter joins needs 5 letters of its own. */
 export function groupLetters(rows: { text: string; campaign_id: string | null }[]): Match[] {
   const shared = sharedPhrases(tally(rows.map(r => r.text)));
@@ -87,7 +90,9 @@ export function groupLetters(rows: { text: string; campaign_id: string | null }[
   function register(text: string, group: Campaign) {
     // Longer letters can match part of a short text too.
     const parts = eightWords(text.split(" "));
-    lengths.set(group, parts.length);
+    // One sender's own additions to a pasted text shouldn't keep the rest out.
+    const pasted = parts.filter(part => shared.has(part)).length * 1.2;
+    lengths.set(group, group.id === null ? pasted : parts.length);
     for (const part of new Set(parts)) {
       if (!shared.has(part)) continue;
       const entry = index.get(part);
@@ -122,9 +127,9 @@ export function groupLetters(rows: { text: string; campaign_id: string | null }[
       support: counts.reduce((a, b) => a + b, 0) / (parts.length || 1),
     };
   }
-  // Put the most common text first, then the one closest to the others.
-  const ranked = (counts: Map<string, number>) => [...counts].map(([text, letters]) => ({ text, letters, ...overlap(text) }))
-    .sort((a, b) => b.letters - a.letters || b.support - a.support);
+  const measured = (counts: Map<string, number>) => [...counts].map(([text, letters]) => ({ text, letters, ...overlap(text) }));
+  // Letters arrive in random order, so ties need a fixed one.
+  const alphabetical = (a: { text: string }, b: { text: string }) => a.text < b.text ? -1 : 1;
 
   const versions = new Map<string, string[]>();
   for (const { campaign_id: id, text } of rows) {
@@ -133,10 +138,11 @@ export function groupLetters(rows: { text: string; campaign_id: string | null }[
     versions.get(id)!.push(text);
   }
   const exactLetters = new Map<string, number>();
-  for (const [id, texts] of versions) {
+  for (const [id, texts] of [...versions].sort(([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : 1))) {
     const group = { id };
     pages.set(id, group);
-    const found = ranked(tally(texts.filter(Boolean)));
+    const found = measured(tally(texts.filter(Boolean)))
+      .sort((a, b) => b.letters - a.letters || b.support - a.support || alphabetical(a, b));
     sizes.set(group, 0);
     if (!found.length) continue;
     register(found[0].text, group);
@@ -144,17 +150,20 @@ export function groupLetters(rows: { text: string; campaign_id: string | null }[
     for (const { text, letters } of found) {
       // Rewrites count for the page but say nothing about its shared text.
       const parts = phrases(text);
-      if (text === found[0].text || (parts.length && parts.filter(p => typical.has(p)).length * 2 >= parts.length))
-        sizes.set(group, sizes.get(group)! + letters);
-      // An exact paste of any version belongs to the page that sent it most.
-      if (letters > (exactLetters.get(text) ?? 0)) {
+      const similar = text === found[0].text || (parts.length > 0 && parts.filter(p => typical.has(p)).length * 2 >= parts.length);
+      if (similar) sizes.set(group, sizes.get(group)! + letters);
+      // An exact paste belongs to the page that sent it most, unless it was
+      // only a few senders' replacement for the page's letter.
+      if ((similar || letters >= 5) && letters > (exactLetters.get(text) ?? 0)) {
         exact.set(text, group);
         exactLetters.set(text, letters);
       }
     }
   }
 
-  const pasted = ranked(tally(rows.flatMap(r => r.campaign_id === null ? [r.text] : []))).filter(t => t.mostly);
+  // Start with the text closest to the others: personal additions lower it.
+  const pasted = measured(tally(rows.flatMap(r => r.campaign_id === null ? [r.text] : []))).filter(t => t.mostly)
+    .sort((a, b) => b.support - a.support || b.letters - a.letters || alphabetical(a, b));
   const matches = new Map<string, Campaign>();
   for (const { text, letters } of pasted) {
     let group = exact.get(text) ?? closest(phrases(text), (g, hits) => hits * 2 >= lengths.get(g)!);

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
-import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest } from "@dio/core";
+import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
 import { MAX_QUEUE_ATTEMPTS, formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
@@ -321,6 +321,46 @@ describe("Action Network reCAPTCHA queue", () => {
 });
 
 describe("holding letters a broken form rejected", () => {
+  it("cleans only the relay copy on the first try, queue retry and held resend", async () => {
+    const topic = "1\ufeff2";
+    const letter = req([{ ...schatz, topic }]);
+    const message = letter.message + "1\u20282\ufeff3";
+    const subject = letter.subject + "4\u20295";
+    const jobs: QueuedDelivery[] = [];
+    const { d, queued, seen } = deps();
+    const hold = { secret: HOLD_SECRET };
+    const [out] = await sendMessages({ ...letter, message, subject }, {
+      db, relay, hold, defaultCampaignTag: "d",
+      queue: { send: async (job) => void jobs.push(job) },
+      fetchImpl: fakeRelay(() => json({}, 502), seen),
+    });
+    expect(out.status).toBe("queued");
+    const original = jobs[0].potc.fields.$MESSAGE;
+    expect(original.includes(message)).toBe(true);
+
+    await processQueuedDelivery({ db, relay, hold, fetchImpl: d.fetchImpl }, jobs[0], 1);
+    expect(jobs[0].potc.fields.$MESSAGE === original).toBe(true);
+    expect(jobs[0].potc.fields.$SUBJECT === subject).toBe(true);
+    const { payload } = await heldRow(out.submissionId);
+    await retryOfficeNow(d, schatz.bioguideId);
+    await processResend(d, queued[0].body);
+
+    expect(seen).toHaveLength(3);
+    for (const [i, { fields }] of seen.entries()) {
+      expect.soft(fields.$MESSAGE.includes(letter.message + "1\n23"), "message on try " + (i + 1)).toBe(true);
+      expect.soft(fields.$SUBJECT === letter.subject + "4 5", "subject on try " + (i + 1)).toBe(true);
+      expect(fields.$TOPIC).toBe(topic);
+    }
+    const row = await db.prepare("SELECT message_body, subject FROM message_submissions WHERE id = ?")
+      .bind(out.submissionId).first<{ message_body: string; subject: string }>();
+    expect(row?.message_body === schatz.greeting + "\n\n" + message).toBe(true);
+    expect(row?.subject === subject).toBe(true);
+    expect((await heldRow(out.submissionId)).payload === payload).toBe(true);
+    const opened = await openValue<{ potc: POTCMessage }>(HOLD_SECRET, "held-letter", payload, out.submissionId);
+    expect(opened?.potc.fields.$MESSAGE.includes(message)).toBe(true);
+    expect(opened?.potc.fields.$SUBJECT === subject).toBe(true);
+  });
+
   it("keeps the letter, encrypted, while the record still says it wasn't delivered", async () => {
     const out = await sendMessages(req([schatz, hirono]), {
       db,

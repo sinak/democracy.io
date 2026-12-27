@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { LegislatorIndex } from "@dio/core";
 import { messageHistory } from "../app/lib/account.server";
 import { env } from "../app/lib/config.server";
+import { sha256Hex } from "../app/lib/crypto.server";
 import { deliver } from "../app/lib/deliver.server";
 import { cancelHeld } from "../app/lib/held-letters.server";
 import { setLegislatorDataForTest } from "../app/lib/legislators.server";
@@ -155,6 +156,19 @@ it("matches the signed letter, office, sender and street independently of option
     ids.add(result.submissionId);
   }
   expect(calls).toHaveLength(10);
+});
+
+it("keeps existing claims and reuses them when cleaning gives the same letter", async () => {
+  const req = { ...letter("1".repeat(10) + "\n2"), subject: "123 456" };
+  const { deps, calls } = service();
+  const [first] = await sendMessages(req, deps);
+  expect(first.status).toBe("success");
+  const claim = await claimFor(first.submissionId);
+  // Pin the old fingerprint without putting a claim key in the test.
+  expect(await sha256Hex(claim!.key)).toBe("c2e7ff9be4b2fadeddae009e290a0544a805e3ca24bfa073d059fd555dcbf34d");
+  const [retry] = await sendMessages({ ...req, subject: "123\u2028456", message: req.message.replace("\n", "\u0085\ufeff") }, deps);
+  expect(retry.submissionId).toBe(first.submissionId);
+  expect(calls).toHaveLength(1);
 });
 
 it("matches the subject the House receives after lengthening it", async () => {

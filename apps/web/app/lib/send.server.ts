@@ -2,7 +2,7 @@
 // right away (an office may ask for a CAPTCHA they need to solve). If the relay
 // or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
 // retried in the background.
-import { makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
@@ -101,7 +101,8 @@ export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sen
   if (!req.subject.trim()) errors.push("Add a subject.");
   if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
   // Placeholders alone ("[Your full name]") aren't a message.
-  if (substantive(req.message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
+  const message = cleanFormField("$MESSAGE", req.message);
+  if (substantive(message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
   if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.

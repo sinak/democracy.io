@@ -2,7 +2,7 @@
 import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
-import { letterBody } from "./letter";
+import { officeLetter } from "./letter";
 import type { AppEnv } from "./config.server";
 
 export interface RelayConfig {
@@ -368,11 +368,11 @@ export function officeErrors(
     if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
     const limit = Math.min(MAX_SUBJECT, subjectLimit ?? MAX_SUBJECT);
-    if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
+    if (cleanFormField("$SUBJECT", fillFields(subject, o.fields)).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.
-      const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
+      const added = officeLetter(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
       if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${Math.max(0, room).toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
     }

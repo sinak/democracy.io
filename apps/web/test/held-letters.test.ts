@@ -7,6 +7,8 @@ vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
 import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
+import { CLOSING } from "../app/lib/letter";
+import { officeErrors } from "../app/lib/potc.server";
 import { formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
@@ -321,6 +323,29 @@ describe("Action Network reCAPTCHA queue", () => {
 });
 
 describe("holding letters a broken form rejected", () => {
+  it("recognizes the greeting and closing after cleaning only the office copy", async () => {
+    const letter = req([schatz]);
+    const message = "\u0000" + schatz.greeting + "\n" + letter.message + "\u2028" + CLOSING;
+    const { firstName, lastName } = letter.sender;
+    const place = letter.address.components.cityName + ", " + letter.address.state;
+    const expected = [schatz.greeting, "", letter.message, CLOSING, firstName + " " + lastName, place].join("\n");
+    const office = { ...schatz, name: schatz.recipientName };
+    const elements = [{ value: "$MESSAGE", maxLength: expected.length, optionsHash: null }];
+    const form = { bioguideId: office.bioguideId, supported: true, defunct: false, elements };
+    expect.soft(officeErrors([form], [office], message, letter.sender, { place }).length).toBe(0);
+
+    const { d, seen, queued } = deps();
+    const [out] = await sendMessages({ ...letter, message }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: d.fetchImpl, hold: { secret: HOLD_SECRET },
+    });
+    await retryOfficeNow(d, schatz.bioguideId);
+    await processResend(d, queued[0].body);
+    expect(seen).toHaveLength(2);
+    for (const { fields } of seen) expect.soft(fields.$MESSAGE === expected).toBe(true);
+    const row = await db.prepare("SELECT message_body FROM message_submissions WHERE id = ?").bind(out.submissionId).first();
+    expect(row?.message_body === schatz.greeting + "\n\n" + message).toBe(true);
+  });
+
   it("cleans only the relay copy on the first try, queue retry and held resend", async () => {
     const topic = "1\ufeff2";
     const letter = req([{ ...schatz, topic }]);

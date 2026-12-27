@@ -26,14 +26,14 @@ import { getLegislatorData, membersChanging } from "~/lib/legislators.server";
 import { getIssueBySlug } from "~/lib/issues.server";
 import { hit } from "~/lib/rate-limit.server";
 import { requestTopics } from "~/lib/topic-suggestions";
-import { letterBody, placeLine, withoutGreeting } from "~/lib/letter";
+import { officeLetter, placeLine, withoutGreeting } from "~/lib/letter";
 import { fillFields, fieldTokens, officeFields } from "~/lib/office-fields";
 import { formatEnd } from "~/lib/campaign-end";
 import { notSentStatus, senderOutcome } from "~/lib/message-copy";
 import { sendCopy } from "~/lib/message-copy.server";
 import { honorific, shortTitle } from "~/lib/legislator-page";
 import { MSG_SCROLL, embedStartHref, readEmbed, withEmbed } from "~/lib/embed";
-import { legislatorPath, noFormLabel, noFormOffice, noFormReasonText } from "@dio/core";
+import { cleanFormField, legislatorPath, noFormLabel, noFormOffice, noFormReasonText } from "@dio/core";
 import { EmbedFrame, NewTab, outside, reveal, useEmbed } from "~/components/embed";
 import { siteOrigin, siteSocialMeta } from "~/lib/og/meta";
 
@@ -506,12 +506,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
   const limits = d.offices.filter(isOn).map((o) => {
     const fields = closed ? undefined : o.fields;
     const filled = fillFields(message, fields);
-    const room = o.maxLength === null ? Infinity : o.maxLength - letterBody(o.greeting, filled, signer, d.place).length;
+    const room = o.maxLength === null ? Infinity : o.maxLength - officeLetter(o.greeting, filled, signer, d.place).length;
     return {
       name: o.name,
       remaining: Math.min(MAX_MESSAGE - filled.trim().length, room),
       subjectLimit: o.subjectLimit,
-      subjectLength: fillFields(subject.trim(), fields).length,
+      subjectLength: cleanFormField("$SUBJECT", fillFields(subject.trim(), fields)).length,
     };
   });
   const longSubject = limits.find((o) => o.subjectLength > o.subjectLimit);

@@ -1,6 +1,7 @@
 import { cleanFormField } from "@dio/core";
 import { fingerprint } from "./crypto.server";
 import { heldStatusSql } from "./held-letters.server";
+import { cleanSigner } from "./letter";
 import { logSendError, saveWithRetry, type SendOutcome, type SendRequest } from "./send.server";
 
 const CLAIM_MS = 3600_000;
@@ -34,8 +35,9 @@ function claimKey(secret: string, { sender, address }: SendRequest, office: stri
   // Require the same street even for a public campaign template. The unit may be omitted on a retry.
   const c = address.components;
   const street = [c.primaryNumber, c.streetPredirection, c.streetName, c.streetSuffix, c.streetPostdirection].filter(Boolean).join(" ");
+  const { firstName, lastName } = cleanSigner(sender);
   return fingerprint(secret, "send-claim", [
-    office, sender.email.trim().toLowerCase(), sender.firstName.trim(), sender.lastName.trim(),
+    office, cleanFormField("$EMAIL", sender.email).trim().toLowerCase(), firstName, lastName,
     cleanFormField("$SUBJECT", subject), cleanFormField("$MESSAGE", body), street, c.zipcode?.slice(0, 5),
   ]);
 }

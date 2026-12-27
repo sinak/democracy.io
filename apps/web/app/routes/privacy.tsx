@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 26, 2026">
+    <ProsePage title="Privacy policy" updated="December 27, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>

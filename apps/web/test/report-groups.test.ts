@@ -206,6 +206,14 @@ it("keeps a campaign whole when its longer version is the most common", async ()
   expect(await liveCounts(db, month)).toMatchObject({ written: 0, campaign: 6, campaigns: [{ letters: 6 }] });
 });
 
+it("keeps a short campaign whole when some senders change one word", async () => {
+  const text = "Please vote against the defense bill until a full review of the proposed budget is available to Congress and everyone who lives here.";
+  await send(150, text);
+  await send(75, text.replace("full", "thorough"));
+  const { campaigns } = await liveCounts(db, month);
+  expect(campaigns.map(c => c.letters)).toEqual([225]);
+});
+
 it("doesn't give a page every copy of a text that one of its senders pasted over the letter", async () => {
   await send(6, words("meals", 40), "page");
   const other = words("defense", 40);

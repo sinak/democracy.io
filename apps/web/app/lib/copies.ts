@@ -74,9 +74,10 @@ function tally<T>(items: T[]) {
 
 /** Sort normalized letters. A page's letters always belong to it. Pasted texts
  * first form groups with letters that are mostly the same in both directions.
- * The other letter must cover 60% of a pasted text's shared phrases, so a letter
- * that combines two campaigns can't merge them. Then what is left can join a campaign that covers at least half of it. Every campaign a pasted
- * letter joins needs 5 letters of its own. */
+ * The other letter must cover 60% of a pasted text's shared phrases, or all but
+ * one changed word, so a letter that combines two campaigns can't merge them.
+ * Then what is left can join a campaign that covers at least half of it. Every
+ * campaign a pasted letter joins needs 5 letters of its own. */
 export function groupLetters(rows: { text: string; campaign_id: string | null }[]): Match[] {
   const shared = sharedPhrases(tally(rows.map(r => r.text)));
   const pages = new Map<string, Campaign>();
@@ -91,8 +92,9 @@ export function groupLetters(rows: { text: string; campaign_id: string | null }[
     // Longer letters can match part of a short text too.
     const parts = eightWords(text.split(" "));
     // One sender's own additions to a pasted text shouldn't keep the rest out.
-    const pasted = parts.filter(part => shared.has(part)).length * 1.2;
-    lengths.set(group, group.id === null ? pasted : parts.length);
+    // Changing one word breaks up to 8 phrases, which can be half a short letter.
+    const pasted = parts.filter(part => shared.has(part)).length;
+    lengths.set(group, group.id === null ? Math.min(pasted * 1.2, (pasted - 8) * 2) : parts.length);
     for (const part of new Set(parts)) {
       if (!shared.has(part)) continue;
       const entry = index.get(part);

@@ -158,6 +158,19 @@ it("matches the signed letter, office, sender and street independently of option
   expect(calls).toHaveLength(10);
 });
 
+it("reuses a claim when only hidden characters in the sender details differ", async () => {
+  const req = letter(crypto.randomUUID());
+  const { deps, calls } = service();
+  const [first] = await sendMessages(req, deps);
+  expect(first.status).toBe("success");
+  for (const field of ["firstName", "lastName", "email"] as const) {
+    const sender = { ...req.sender, [field]: "\u0000" + req.sender[field] };
+    const [retry] = await sendMessages({ ...req, sender }, deps);
+    expect.soft(retry.submissionId === first.submissionId, field).toBe(true);
+  }
+  expect(calls).toHaveLength(1);
+});
+
 it("keeps existing claims and reuses them when cleaning gives the same letter", async () => {
   const req = { ...letter("1".repeat(10) + "\n2"), subject: "123 456" };
   const { deps, calls } = service();
@@ -491,6 +504,18 @@ async function rejectWrite(operation: string, run: () => Promise<void>) {
   }
 }
 
+it("acknowledges the queue after a successful submit even if D1 rejects the result", async () => {
+  const { deps } = service(busy);
+  const jobs: QueuedDelivery[] = [];
+  deps.queue = { send: async job => void jobs.push(job) };
+  await sendMessages(letter(crypto.randomUUID()), deps);
+  const retry = service();
+  await rejectWrite("UPDATE", async () => {
+    expect(await processQueuedDelivery(retry.deps, jobs[0], 1)).toBe("done");
+  });
+  expect(retry.calls).toHaveLength(1);
+});
+
 it.each(["failure", "hold", "captcha"])("releases an unsaved %s for a fresh attempt", async kind => {
   const req = letter("Please support smaller classes. " + kind);
   const { deps } = service(kind === "hold" ? broken : kind === "captcha" ? captcha : () => failure());
@@ -658,6 +683,26 @@ it("contacts another office while waiting and counts a reused result as started"
   expect(outcomes[1]).toMatchObject(other);
   expect(calls).toHaveLength(1);
   await expect(sendMessages({ ...req, recipients: [invalid] }, deps)).rejects.toThrow("cannot prepare");
+});
+
+it.each(["cleanup", "send"])("expires a lost queue job after 24 hours on %s", async path => {
+  const req = letter(crypto.randomUUID());
+  const { deps } = service(busy);
+  deps.guard = { secret, now: () => Date.now() - 26 * 3600_000 };
+  deps.queue = { send: async () => {} };
+  const [first] = await sendMessages(req, deps);
+  const age = (hours: number) => db.prepare("UPDATE message_submissions SET submitted_at = ? WHERE id = ?")
+    .bind(new Date(Date.now() - hours * 3600_000).toISOString(), first.submissionId).run();
+  await age(23);
+  const retry = service();
+  expect((await sendMessages(req, retry.deps))[0].submissionId).toBe(first.submissionId);
+  await age(24);
+  if (path === "cleanup") {
+    await runScheduledJobs({ DB: db }, "0 * * * *");
+    expect(await claimFor(first.submissionId) === null).toBe(true);
+  }
+  expect((await sendMessages(req, retry.deps))[0].status).toBe("success");
+  expect(retry.calls).toHaveLength(1);
 });
 
 it("keeps the same claim through queue retries, an outage hold and cleanup until cancellation on /sent", async () => {

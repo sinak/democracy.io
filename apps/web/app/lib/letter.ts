@@ -7,6 +7,8 @@
 // (message_body) is the greeting and their text, never the signature block, so public
 // letters, the topic tagger and a deleted account's leftovers carry no full name or city.
 
+import { cleanFormField } from "@dio/core";
+
 export const CLOSING = "Sincerely,";
 
 /**
@@ -44,6 +46,13 @@ const PLACEHOLDER_LINE = new RegExp(
 export interface Signer {
   firstName: string;
   lastName: string;
+}
+
+export function cleanSigner(signer: Signer): Signer {
+  return {
+    firstName: cleanFormField("$NAME_FIRST", signer.firstName).trim(),
+    lastName: cleanFormField("$NAME_LAST", signer.lastName).trim(),
+  };
 }
 
 /** "Chicago, IL" from an address; just the state when the city is missing. */
@@ -196,7 +205,12 @@ function closingWithName(line: string): { closing: string; rest: string } | null
  * keep this, so a public letter never shows more than the first name and state they chose.
  */
 export function withoutSignature(text: string, signer: Signer): string {
-  const lineBreak = /[\n\u0085\u2028\u2029]/g;
+  // Splitting a name across more lines can hide a signature we used to find.
+  const kept = stripSignature(text, signer, /\n/g);
+  return /[\r\u0085\u2028\u2029]/.test(kept) ? stripSignature(kept, signer, /\r\n?|[\n\u0085\u2028\u2029]/g) : kept;
+}
+
+function stripSignature(text: string, signer: Signer, lineBreak: RegExp): string {
   const lines = text.split(lineBreak);
   const filled = lines.map((l, i) => [l.trim(), i] as const).filter(([l]) => l);
   const n = filled.length;
@@ -250,9 +264,14 @@ export function storedBody(greeting: string, text: string, signer?: Signer): str
   return `${greeting}\n\n${signer ? withoutSignature(t, signer) : t}`;
 }
 
-/** The whole letter an office gets. */
+/** The signed copy shown to the sender. */
 export function letterBody(greeting: string, text: string, signer: Signer, place: string): string {
   return `${greeting}\n\n${signed(withoutGreeting(text), signer, place)}`;
+}
+
+/** Parse the same lines for the office's length check and delivery. */
+export function officeLetter(greeting: string, text: string, signer: Signer, place: string): string {
+  return letterBody(greeting, cleanFormField("$MESSAGE", text), cleanSigner(signer), place);
 }
 
 /** A stored letter as shown in public (campaign pages): without the office's greeting. */

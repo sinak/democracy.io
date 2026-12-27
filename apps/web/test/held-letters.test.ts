@@ -7,6 +7,8 @@ vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
 import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
+import { CLOSING } from "../app/lib/letter";
+import { officeErrors } from "../app/lib/potc.server";
 import { MAX_QUEUE_ATTEMPTS, formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
@@ -23,6 +25,7 @@ import {
   type QueuedResend,
 } from "../app/lib/held-letters.server";
 import { messageHistory } from "../app/lib/account.server";
+import { deleteAccount } from "../app/lib/auth.server";
 import { openValue, sealValue } from "../app/lib/crypto.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
 
@@ -321,6 +324,29 @@ describe("Action Network reCAPTCHA queue", () => {
 });
 
 describe("holding letters a broken form rejected", () => {
+  it("recognizes the greeting and closing after cleaning only the office copy", async () => {
+    const letter = req([schatz]);
+    const message = "\u0000" + schatz.greeting + "\n" + letter.message + "\u2028" + CLOSING;
+    const { firstName, lastName } = letter.sender;
+    const place = letter.address.components.cityName + ", " + letter.address.state;
+    const expected = [schatz.greeting, "", letter.message, CLOSING, firstName + " " + lastName, place].join("\n");
+    const office = { ...schatz, name: schatz.recipientName };
+    const elements = [{ value: "$MESSAGE", maxLength: expected.length, optionsHash: null }];
+    const form = { bioguideId: office.bioguideId, supported: true, defunct: false, elements };
+    expect.soft(officeErrors([form], [office], message, letter.sender, { place }).length).toBe(0);
+
+    const { d, seen, queued } = deps();
+    const [out] = await sendMessages({ ...letter, message }, {
+      db, relay, defaultCampaignTag: "d", fetchImpl: d.fetchImpl, hold: { secret: HOLD_SECRET },
+    });
+    await retryOfficeNow(d, schatz.bioguideId);
+    await processResend(d, queued[0].body);
+    expect(seen).toHaveLength(2);
+    for (const { fields } of seen) expect.soft(fields.$MESSAGE === expected).toBe(true);
+    const row = await db.prepare("SELECT message_body FROM message_submissions WHERE id = ?").bind(out.submissionId).first();
+    expect(row?.message_body === schatz.greeting + "\n\n" + message).toBe(true);
+  });
+
   it("cleans only the relay copy on the first try, queue retry and held resend", async () => {
     const topic = "1\ufeff2";
     const letter = req([{ ...schatz, topic }]);
@@ -746,6 +772,42 @@ async function queueLetter(office = hirono, answer = down, test = false) {
 }
 
 describe("delivery outages", () => {
+  it.each([
+    ["success", null, { status: "success" }],
+    ["queued_an", `an_assumed: ${FORM_ERROR}`, { status: "error", message: FORM_ERROR }],
+    ["error", "submitted_unconfirmed", { status: "error", message: "submitted_unconfirmed" }],
+  ] as const)("stops a hold when an overlapping delivery reports %s (%s)", async (delivery_status, delivery_error, answer) => {
+    const office = delivery_status === "queued_an" ? { ...hirono, bioguideId: "B001243" } : hirono;
+    const { consumer, job, id } = await queueLetter(office);
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      return json(answer);
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, 1);
+    expect(held).toBe("waiting");
+    expect(await status(id)).toEqual({ delivery_status, delivery_error });
+    expect(await retryOfficeNow(deps().d, office.bioguideId)).toBe("none");
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("doesn't restore a hold deleted with the account when both deliveries fail alike", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    let held;
+    const fetchImpl = fakeRelay(async () => {
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      held = (await heldRow(id))?.state;
+      await deleteAccount(db, id);
+      return down();
+    });
+    await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS);
+    expect(held).toBe("waiting");
+    expect((await status(id))?.delivery_error).toBe("Relay returned 500");
+    expect((await heldRow(id))?.state).toBeUndefined();
+  });
+
   it("keeps the letter after the last 500, then releases the office only on success", async () => {
     const { job, consumer, id } = await queueLetter();
     expect(await processQueuedDelivery(consumer, job, 1)).toBe("retry");
@@ -799,11 +861,31 @@ describe("delivery outages", () => {
     expect(await heldRow(id)).toMatchObject({ state: "waiting", attempts: 0, next_try_at: new Date(now + 3600_000).toISOString() });
   });
 
+  it("retires an outage hold if the form fails before the office joins the reCAPTCHA list", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, sent, seen } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
+    await retryOfficeNow(d, hirono.bioguideId);
+    await processResend(d, queued[0].body);
+    expect((await status(id))?.delivery_error).toBe(FORM_ERROR);
+    RECAPTCHA_OFFICES.push(hirono.bioguideId);
+    try {
+      await runHeldLetters(d);
+    } finally {
+      RECAPTCHA_OFFICES.pop();
+    }
+    expect((await status(id))?.delivery_status).toBe("queued_an");
+    expect(await heldRow(id)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(sent[0].text).toMatch(/delivery service was down/i);
+    expect(sent[0].text).toContain("Action Network");
+  });
+
   it("sends a reCAPTCHA office's outage hold and stops only after Phantom's handoff", async () => {
     const office = { ...hirono, bioguideId: "B001243" };
     const { consumer, job, id } = await queueLetter(office);
     await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
-    const { d, seen, queued, sent } = deps();
+    const { d, seen, queued, sent } = deps({ answer: () => json({ status: "error", message: FORM_ERROR + " extra" }) });
     await runHeldLetters(d);
     expect(sent).toHaveLength(0);
     expect(await retryOfficeNow(d, office.bioguideId)).toBe("queued");

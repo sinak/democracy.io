@@ -484,6 +484,14 @@ it("lists only the other delivered or pending offices in a mixed copy", async ()
   expect(await copyPage(ids)).toContain("Fourth and Fifth get the same letter");
 });
 
+it("doesn't list a cancelled office as getting the same letter", async () => {
+  const first = await insertSubmission(db);
+  const second = await insertSubmission(db, { recipient_name: theirs, delivery_status: "error", delivery_error: "cancelled_by_sender: Relay returned 503" });
+  const copy = await copyPage([first, second]);
+  expect(copy.includes("you cancelled it")).toBe(true);
+  expect(copy.includes("gets the same letter")).toBe(false);
+});
+
 it("does not say an office got the same letter after a delivery outage", async () => {
   const first = await insertSubmission(db, { recipient_name: "First" });
   const second = await insertSubmission(db, { recipient_name: "Second", delivery_status: "error", delivery_error: "Relay returned 503" });
@@ -602,16 +610,27 @@ it.each([
   }
 });
 
-it.each(["TIMEOUT", "504", "524", "TimeoutError", "AbortError", "body timeout"])("stops a Phantom fill on %s but can still retry a lookup or our sender", async code => {
-  const timeout = () => {
+it.each([200, 502, 503])("stops when the connection drops while reading a %i from Phantom", async status => {
+  const { deps, jobs } = services(() => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError()); },
+  }), { status }));
+  const [result] = await sendMessages(request(theirs), deps);
+  expect(await outcome(result.submissionId)).toEqual({ delivery_status: "error", delivery_error: unconfirmed });
+  expect(jobs).toHaveLength(0);
+});
+
+it.each([
+  "TIMEOUT", "ECONNRESET", "UND_ERR_SOCKET", "UND_ERR_BODY_TIMEOUT", "UNKNOWN", "504", "524", "TimeoutError", "AbortError", "body timeout",
+])("stops a Phantom fill on %s but can still retry a lookup or our sender", async code => {
+  const lostReply = () => {
     if (code === "504" || code === "524") return new Response("", { status: Number(code) });
-    if (code === "TIMEOUT") return Response.json({ error: "upstream_unreachable", code }, { status: 502 });
     if (code === "body timeout") return new Response(new ReadableStream({
       start(controller) { controller.error(new DOMException("", "TimeoutError")); },
     }));
-    throw new DOMException("", code);
+    if (code === "TimeoutError" || code === "AbortError") throw new DOMException("", code);
+    return Response.json({ error: "upstream_unreachable", code }, { status: 502 });
   };
-  const { deps, jobs, lookup } = services(timeout);
+  const { deps, jobs, lookup } = services(lostReply);
   const forms = await lookup(theirs);
   expect(forms.failed).toEqual([theirs]);
   expect(forms.retryable).toBe(true);
@@ -681,5 +700,6 @@ it("discloses the encrypted outage hold and drops the copy when the email retry 
   await runHeldLetters(held);
   expect(await payload()).toBeNull();
   const policy = render(<Privacy />).replace(/\s+/g, " ");
-  expect(policy).toMatch(/delivery service is down.*14 days.*encrypt.*three more days/i);
+  expect(policy).toMatch(/delivery service is down.*14 days.*encrypt.*about three more days/i);
+  expect(policy).toMatch(/cancel.*page.*right after sending.*few hours/i);
 });

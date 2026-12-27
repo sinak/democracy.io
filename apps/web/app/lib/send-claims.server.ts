@@ -1,6 +1,7 @@
 import { cleanFormField } from "@dio/core";
 import { fingerprint } from "./crypto.server";
 import { heldStatusSql } from "./held-letters.server";
+import { cleanSigner } from "./letter";
 import { relayOutage } from "./message-copy";
 import { logSendError, saveWithRetry, type SendOutcome, type SendRequest } from "./send.server";
 
@@ -11,9 +12,10 @@ const FIRST_POLL_MS = 500;
 const MAX_POLL_MS = 2_000;
 const MAX_CLAIM_TRIES = 4;
 
-// Queue retries can outlast the hour. Keep the claim through the switch to a hold.
-export const EXPIRED_CLAIM = `send_claims.expires_at <= ?
-  AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued')
+// Allow a day for queue retries, then stop blocking a fresh send if the job was lost.
+export const EXPIRED_CLAIM = `send_claims.expires_at <= ?1
+  AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued'
+                  AND julianday(submitted_at) > julianday(?1) - 1)
   AND NOT EXISTS (SELECT 1 FROM held_letters WHERE submission_id = send_claims.submission_id AND state != 'notifying')`;
 
 export interface SendGuard {
@@ -40,8 +42,9 @@ function claimKey(secret: string, { sender, address }: SendRequest, office: stri
   // Require the same street even for a public campaign template. The unit may be omitted on a retry.
   const c = address.components;
   const street = [c.primaryNumber, c.streetPredirection, c.streetName, c.streetSuffix, c.streetPostdirection].filter(Boolean).join(" ");
+  const { firstName, lastName } = cleanSigner(sender);
   return fingerprint(secret, "send-claim", [
-    office, sender.email.trim().toLowerCase(), sender.firstName.trim(), sender.lastName.trim(),
+    office, cleanFormField("$EMAIL", sender.email).trim().toLowerCase(), firstName, lastName,
     cleanFormField("$SUBJECT", subject), cleanFormField("$MESSAGE", body), street, c.zipcode?.slice(0, 5),
   ]);
 }
@@ -142,8 +145,8 @@ export async function claimSend(
     // A missing table or unavailable D1 shouldn't prevent delivery.
     if (!claim) return {};
     if (Date.parse(claim.expires_at) <= now()) {
-      claim = await take(() => db.prepare(`UPDATE send_claims SET submission_id = ?, expires_at = ? WHERE key = ? AND ${EXPIRED_CLAIM}`)
-        .bind(ours.submissionId, expires(now()), key, new Date(now()).toISOString()));
+      claim = await take(() => db.prepare(`UPDATE send_claims SET submission_id = ?2, expires_at = ?3 WHERE key = ?4 AND ${EXPIRED_CLAIM}`)
+        .bind(new Date(now()).toISOString(), ours.submissionId, expires(now()), key));
       if (!claim) continue;
     }
     if (claim.submission_id === ours.submissionId) return { key };

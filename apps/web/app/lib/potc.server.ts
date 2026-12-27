@@ -2,7 +2,7 @@
 import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
-import { letterBody } from "./letter";
+import { officeLetter } from "./letter";
 import { phantomReason } from "./phantom-error";
 import type { AppEnv } from "./config.server";
 
@@ -39,10 +39,10 @@ function timedOut(err: unknown) {
   return name === "TimeoutError" || name === "AbortError";
 }
 
-async function readReply(res: Response, checkTimeout = true) {
+async function readReply(res: Response) {
   return res.json().catch(err => {
-    if (checkTimeout && timedOut(err)) throw err;
-    return null;
+    // A broken connection leaves the outcome unknown even after the headers arrived.
+    return err instanceof SyntaxError ? null : undefined;
   });
 }
 
@@ -295,7 +295,9 @@ function errorText(raw: { message?: unknown; error?: unknown } | null) {
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
   const own = ownSenderOffice(bioguideId, ownOffices);
-  const raw = ((await readReply(res, !own)) ?? {}) as Parameters<typeof toResult>[0];
+  const reply = await readReply(res);
+  if (!own && reply === undefined) return { status: "error", error: "submitted_unconfirmed" };
+  const raw = (reply ?? {}) as Parameters<typeof toResult>[0];
   if (own) {
     if (raw?.status === "success") return { status: "success" };
     const message = raw?.message;
@@ -328,14 +330,11 @@ export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submission
     if (!own && res.status >= 500) {
       // A gateway gave up waiting: the letter may have been submitted.
       if (res.status === 504 || res.status === 524) return { status: "error", error: "submitted_unconfirmed" };
-      const text = await res.text().catch((err) => {
-        if (res.status === 502 && timedOut(err)) throw err;
-        return "";
-      });
+      const text = await res.text().catch(() => undefined);
       // Phantom can return its own 502. Only a connection failure proves it never got the letter.
-      const code = res.status === 502 ? replyCode(text) : undefined;
-      if (code === "TIMEOUT") return { status: "error", error: "submitted_unconfirmed" };
+      const code = res.status === 502 && text ? replyCode(text) : undefined;
       const unreachable = res.status === 530 || CONNECT_ERRORS.has(code ?? "");
+      if (text === undefined || (code != null && !unreachable)) return { status: "error", error: "submitted_unconfirmed" };
       const reason = phantomReason(text);
       throw new RelayUnavailableError(`Relay returned ${res.status}${reason ? ` (${reason})` : ""}`, true, unreachable ? "unreachable" : "server");
     }
@@ -416,11 +415,11 @@ export function officeErrors(
     if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
     const limit = Math.min(MAX_SUBJECT, subjectLimit ?? MAX_SUBJECT);
-    if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
+    if (cleanFormField("$SUBJECT", fillFields(subject, o.fields)).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.
-      const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
+      const added = officeLetter(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
       if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${Math.max(0, room).toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
     }

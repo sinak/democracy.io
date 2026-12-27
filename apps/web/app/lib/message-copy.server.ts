@@ -74,7 +74,8 @@ export async function readCopy(token: string | null): Promise<MessageCopy | "mis
     subject: first.subject ?? "",
     body: first.message_body!,
     note: otherOffices(
-      rows.filter((r) => r !== first && !relayOutage(r.delivery_error) && (!hasSenderResult || ["success", "queued", "queued_an", "held", "captcha_needed"].includes(r.delivery_status)))
+      rows.filter((r) => r !== first && r.delivery_status !== "cancelled" && !relayOutage(r.delivery_error)
+        && (!hasSenderResult || ["success", "queued", "queued_an", "held", "captcha_needed"].includes(r.delivery_status)))
         .map((r) => /^Dear ([^\n]+),\n/.exec(r.message_body ?? "")?.[1] ?? r.recipient_name ?? "")
         .filter(Boolean),
     ),

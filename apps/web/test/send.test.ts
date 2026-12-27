@@ -389,6 +389,11 @@ describe("failures during a send", () => {
 });
 
 describe("validateSend", () => {
+  it("refuses a letter whose request would be read as part of the greeting", () => {
+    const message = "Dear Senator\u2028123456789 1234,\n" + base.sender.firstName + " " + base.sender.lastName;
+    expect(validateSend({ ...base, message })).toEqual(["Write a message (at least a sentence)."]);
+  });
+
   it("rejects a subject or name that cleaning leaves blank", () => {
     const blank = "\u0000\u0085";
     expect.soft(validateSend({ ...base, subject: blank })).toEqual(["Add a subject."]);

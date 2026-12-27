@@ -264,14 +264,9 @@ export function storedBody(greeting: string, text: string, signer?: Signer): str
   return `${greeting}\n\n${signer ? withoutSignature(t, signer) : t}`;
 }
 
-/** The signed copy shown to the sender. */
+/** The whole letter an office gets. */
 export function letterBody(greeting: string, text: string, signer: Signer, place: string): string {
   return `${greeting}\n\n${signed(withoutGreeting(text), signer, place)}`;
-}
-
-/** Parse the same lines for the office's length check and delivery. */
-export function officeLetter(greeting: string, text: string, signer: Signer, place: string): string {
-  return letterBody(greeting, cleanFormField("$MESSAGE", text), cleanSigner(signer), place);
 }
 
 /** A stored letter as shown in public (campaign pages): without the office's greeting. */

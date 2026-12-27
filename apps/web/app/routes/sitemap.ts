@@ -1,6 +1,7 @@
 import { US_STATES, legislatorPath } from "@dio/core";
 import { env } from "cloudflare:workers";
 import { SITE_URL } from "~/components/site";
+import { listReports } from "~/lib/reports.server";
 import { getLegislatorData } from "~/lib/legislators.server";
 
 function escapeXml(s: string) {
@@ -22,6 +23,7 @@ export async function loader() {
     .then((r) => r.results)
     .catch(() => []);
 
+  const reports = await listReports(env.DB).catch(() => []);
   const urls: Array<{ loc: string; lastmod?: string }> = [
     { loc: `${SITE_URL}/` },
     { loc: `${SITE_URL}/legislators` },
@@ -32,6 +34,8 @@ export async function loader() {
     { loc: `${SITE_URL}/assistants` },
     { loc: `${SITE_URL}/embed-code` },
     { loc: `${SITE_URL}/about` },
+    ...(reports.length ? [{ loc: SITE_URL + "/reports" }] : []),
+    ...reports.map(r => ({ loc: SITE_URL + "/reports/" + r.month, lastmod: r.updated_at.slice(0, 10) })),
     ...topics.map((t) => ({ loc: `${SITE_URL}/topics/${t.slug}` })),
     ...campaigns.map((c) => ({ loc: `${SITE_URL}/c/${c.slug}`, lastmod: c.updated_at.slice(0, 10) })),
   ];

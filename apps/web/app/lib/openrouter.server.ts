@@ -14,7 +14,16 @@ export interface JsonSchema {
   schema: Record<string, unknown>;
 }
 
-type ChatOptions = { maxTokens?: number; temperature?: number; model?: string; fetchImpl?: typeof fetch; schema?: JsonSchema };
+type ChatOptions = {
+  timeoutMs?: number;
+  /** A single schema-constrained request. The caller owns retries and fallback. */
+  strictOnce?: boolean;
+  maxTokens?: number;
+  temperature?: number;
+  model?: string;
+  fetchImpl?: typeof fetch;
+  schema?: JsonSchema;
+};
 
 // Helpers for strict-mode schemas.
 export const str = { type: "string" };
@@ -32,6 +41,7 @@ export const obj = (properties: Record<string, Record<string, unknown>>) => ({
  * models occasionally return one; a second failure is the caller's to handle.
  */
 export async function chatJson<T>(cfg: LlmConfig, system: string, user: unknown, opts: ChatOptions = {}): Promise<T> {
+  if (opts.strictOnce) return chatJsonRequest<T>(cfg, system, user, opts, true);
   try {
     return await chatJsonOnce<T>(cfg, system, user, opts);
   } catch (e) {
@@ -59,7 +69,7 @@ async function chatJsonRequest<T>(
   cfg: LlmConfig,
   system: string,
   user: unknown,
-  { maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch, schema }: ChatOptions,
+  { timeoutMs = 30_000, maxTokens = 600, temperature = 0.2, model, fetchImpl = fetch, schema }: ChatOptions,
   strict: boolean,
 ): Promise<T> {
   if (!cfg.apiKey) throw new LlmUnavailableError("AI is not configured.");
@@ -94,7 +104,7 @@ async function chatJsonRequest<T>(
       // Only route to providers that don't store or train on prompts (privacy policy promise).
       provider: { data_collection: "deny", ...(strict ? { require_parameters: true } : {}) },
     }),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   }).catch((e: Error) => {
     throw new LlmUnavailableError(`AI request failed: ${e.name}`);
   });

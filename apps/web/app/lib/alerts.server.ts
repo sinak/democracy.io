@@ -82,19 +82,28 @@ export async function openRouterSpend(
   return { usage: periodUsage ?? d.usage ?? 0, limit: d.limit, reset: d.limit_reset ?? null };
 }
 
-async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number): Promise<boolean> {
+export function productionSite(env: AlertEnv) {
+  return /^https:\/\/(www\.)?democracy\.io\/?$/.test(env.SITE_URL ?? "");
+}
+
+export async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number, now = Date.now()): Promise<boolean> {
   if (!env.ADMIN_EMAIL || !env.EMAIL) return false;
-  const last = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(key).first<{ sent_at: string }>();
-  if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
+  const at = new Date(now).toISOString();
+  const before = repeatAfterHours === undefined ? null : new Date(now - repeatAfterHours * 3600_000).toISOString();
+  // Claim before sending. Two overlapping cron invocations can't both win.
+  const claim = await env.DB.prepare(`INSERT INTO alert_log (key, sent_at) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at WHERE alert_log.sent_at <= ?`)
+    .bind(key, at, before).run();
+  if (!claim.meta.changes) return false;
   await env.EMAIL.send({
     to: env.ADMIN_EMAIL,
     from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"),
     subject,
     text,
+  }).catch(async (error) => {
+    await env.DB.prepare("DELETE FROM alert_log WHERE key=? AND sent_at=?").bind(key, at).run();
+    throw error;
   });
-  await env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
-    .bind(key, new Date().toISOString())
-    .run();
   return true;
 }
 
@@ -108,7 +117,7 @@ function periodKey(reset: string | null, now = new Date()): string {
 
 export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch): Promise<{ spend: boolean; delivery: boolean }> {
   const site = env.SITE_URL ?? "";
-  const production = /^https:\/\/(www\.)?democracy\.io\/?$/.test(site);
+  const production = productionSite(env);
   let spend = false;
   const s = await openRouterSpend(env, fetchImpl).catch(() => null);
   if (s && s.usage >= ALERT_RULES.spendShare * s.limit) {

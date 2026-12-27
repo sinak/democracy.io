@@ -1,0 +1,114 @@
+import { Link } from "react-router";
+import { stateByCode } from "@dio/core";
+import { buttonPrimary } from "./site";
+import type { AskCount } from "~/lib/report-stats.server";
+import type { readReport } from "~/lib/reports.server";
+
+type Report = Awaited<ReturnType<typeof readReport>>;
+const fmt = (n: number) => n.toLocaleString("en-US");
+const heading = "font-display text-[clamp(1.5rem,4vw,1.875rem)] font-semibold leading-tight";
+const rule = "mt-12 border-t border-ink pt-5";
+const colors = { for: "bg-success", against: "bg-link", change: "bg-warn", other: "bg-muted" };
+
+export function monthName(month: string) {
+  return new Date(month + "-01").toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long" });
+}
+
+interface Bar {
+  label: string;
+  letters: number;
+  detail?: string;
+  slug?: string;
+  position?: AskCount["position"];
+}
+
+function Bars({ rows }: { rows: Bar[] }) {
+  const max = Math.max(...rows.map(r => r.letters));
+  return (
+    <ol className="mt-5 space-y-4">
+      {rows.map(({ label, letters, position, slug, detail }, i) => (
+        <li key={i}>
+          <div className="flex items-baseline justify-between gap-4">
+            <div>
+              {position && <strong className="mr-2 capitalize">{position} ·</strong>}
+              {slug ? <Link to={`/topics/${slug}`} className="font-medium text-ink">{label}</Link> : label}
+            </div>
+            <span className="font-semibold tabular-nums">{fmt(letters)}<span className="sr-only"> letters</span></span>
+          </div>
+          <div aria-hidden="true" className="mt-1.5 h-2 bg-sand-2">
+            <div className={`h-full ${position ? colors[position] : "bg-link"}`} style={{ width: `${100 * letters / max}%` }} />
+          </div>
+          {detail && <p className="mt-1 text-sm text-muted tabular-nums">{detail}</p>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function ReportArticle({ report: r, csv }: { report: Report; csv?: string }) {
+  const s = r.stats;
+  const withAsks = s.topics.filter(t => t.asks.length).slice(0, 4);
+  return (
+    <article className="mx-auto max-w-3xl [overflow-wrap:anywhere]">
+      <header className="border-t-2 border-ink pt-4">
+        <p className="flex flex-wrap justify-between gap-2 text-sm font-semibold text-link">
+          <Link to="/reports">Monthly reports</Link>
+          <time dateTime={r.month}>{monthName(r.month)}</time>
+        </p>
+        <h1 className="mt-7 font-display text-[clamp(2.25rem,6vw,3.75rem)] leading-[1.07] font-bold text-balance">{r.headline}</h1>
+        <p className="mt-5 text-xl leading-relaxed text-body sm:text-2xl">{r.dek}</p>
+      </header>
+      {r.sections.map((section, i) => {
+        const sources = section.cite && r.briefs.find(b => b.slug === section.topic)?.sources;
+        return (
+          <section key={i} className="mt-9 max-w-[65ch]">
+            <h2 className={heading}>{section.heading}</h2>
+            {section.paragraphs.map((p, j) => <p key={j} className="mt-3 text-lg leading-relaxed text-body">{p}</p>)}
+            {sources && <ul aria-label="Sources" className="mt-3 space-y-1 text-sm">
+              {sources.map(source => <li key={source.url}><a href={source.url} rel="noreferrer">{source.title}</a></li>)}
+            </ul>}
+          </section>
+        );
+      })}
+      <section className={rule}>
+        <h2 className={heading}>What people wrote about</h2>
+        <p className="mt-3 text-body">
+          {s.total ? <><strong>{fmt(s.total)} letters</strong> in {monthName(s.month)}{s.previous && `, compared with ${fmt(s.previous)} the month before`}.</> : "Fewer than 5 letters this month."}
+          {s.copyShare !== null && ` About ${s.copyShare}% of letters with text used shared wording.`}
+        </p>
+        {s.topics.length > 0 && <p className="mt-2 text-sm text-muted">Policy areas include their specific issues. A letter can appear in both rows.</p>}
+        <Bars rows={s.topics.slice(0, 10).map(t => ({
+          slug: t.slug, label: t.name, letters: t.letters,
+          detail: [
+            t.kind === "issue" ? "Specific issue" : "Policy area", `${t.share}% of all letters`,
+            t.copyShare !== null && `about ${t.copyShare}% shared text`,
+            t.change !== null && `${t.change > 0 ? "+" : ""}${fmt(t.change)}% from last month`,
+          ].filter(Boolean).join(" · "),
+        }))} />
+      </section>
+      {withAsks.length > 0 && <section className={rule}>
+        <h2 className={heading}>What letters asked Congress to do</h2>
+        <p className="mt-2 text-body">These are the most common requests we could identify. Some letters have no specific request or have yet to be classified.</p>
+        {withAsks.map(t => <div className="mt-7" key={t.slug}>
+          <h3 className="font-display text-xl font-semibold">{t.name}</h3>
+          {t.copyShare !== null && <p className="mt-1 text-sm text-muted">About {t.copyShare}% used shared text.</p>}
+          <Bars rows={t.asks.slice(0, 5)} />
+        </div>)}
+      </section>}
+      {s.states.length > 0 && <section className={rule}>
+        <h2 className={heading}>States with the most letters</h2>
+        <Bars rows={s.states.slice(0, 10).map(t => ({ label: stateByCode(t.state)?.name ?? t.state, letters: t.letters }))} />
+      </section>}
+      <section className={rule + " space-y-3 text-body"}>
+        <h2 className={heading + " text-ink"}>How we count</h2>
+        <p>People chose to write through Democracy.io. This is not a poll. A letter to several offices counts once. We count letters delivered or queued during the month in UTC.</p>
+        <p>We hide counts under 5 and round the rest to the nearest 5. We calculate percentages from rounded counts, so totals may differ.</p>
+        <p>Organized campaigns can move the numbers. We compare wording on our own servers. A letter uses shared text if at least half its eight-word phrases appear in five or more letters. For letters under 20 words we look for exact matches after removing greetings, punctuation and spacing differences.</p>
+        <p>We show approximate shares to the nearest 10 percentage points for groups of at least 25 letters when at least 80% have text and enough share wording. Missing text is excluded.</p>
+        <p>AI sorted letters by topic and request and helped draft the story. A person reviewed the report. Labels can miss context.</p>
+        {csv && <p><a href={csv} download>Download letters by topic and state (CSV)</a></p>}
+      </section>
+      <Link to="/#start" className={buttonPrimary + " mt-9"}>Write to your legislators</Link>
+    </article>
+  );
+}

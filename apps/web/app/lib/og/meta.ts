@@ -15,13 +15,14 @@ export const OG_HEIGHT = 630;
 export const OG_DESIGN = "1";
 
 /** The kinds of share image /og/<kind>/<key>.png draws. */
-export type OgKind = "site" | "campaign" | "legislator" | "topic" | "state";
+export type OgKind = "site" | "campaign" | "legislator" | "topic" | "state" | "report";
 
 /** Fixed images for pages that have no data of their own. Keys are the only ones /og/site/<key>.png accepts. */
 export const SITE_CARDS = {
   // width: the headline's, to choose where it breaks (default 880).
   home: { eyebrow: "", headline: "Write to Congress in two minutes.", sub: "Your message goes straight to your own representative and senators.", width: 700 },
   campaigns: { eyebrow: "Campaigns", headline: "Join a campaign and write to Congress.", sub: "Start from a letter someone else wrote, add why it matters to you, and send it to your own legislators." },
+  reports: { eyebrow: "Monthly reports", headline: "What people wrote to Congress about.", sub: "A month of letters sent through Democracy.io, by topic, request and state." },
   topics: { eyebrow: "Topics", headline: "What people are writing to Congress about.", sub: "See what's rising this week, and write to your own legislators about any issue." },
   legislators: { eyebrow: "Members of Congress", headline: "Contact your members of Congress.", sub: "Every senator and representative by state, with phone numbers, offices and a contact form." },
   about: { eyebrow: "About", headline: "A simple way to write to Congress.", sub: "Who built it, and how your message reaches your members of Congress." },

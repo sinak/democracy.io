@@ -3,6 +3,9 @@
 // the weekly moderation digest (Mondays 14:00 UTC).
 import { captureException } from "@sentry/cloudflare";
 import { llmFromEnv, moderate, reviewsSince } from "./moderation.server";
+import { tagAsks } from "./asks.server";
+import { monthlyDraft } from "./reports.server";
+import { jumpAlerts } from "./jump-alert.server";
 import { tagSpecificIssues } from "./issues.server";
 import { checkFormHealth, emailFixedReports, feedbackDigest, fileErrors, triageFeedback } from "./triage.server";
 import { recordError } from "./feedback.server";
@@ -68,6 +71,10 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   }
   await moderatePendingLetters(env);
   await tagSpecificIssues(env.DB, llmFromEnv(env)).catch(() => undefined);
+  if (cron !== WEEKLY_DIGEST_CRON) {
+    const cfg = llmFromEnv(env);
+    await tagAsks(env.DB, cfg).catch(() => console.error("Ask tagging failed"));
+  }
   // Retire old reCAPTCHA holds before this hour's counts and form-health checks.
   await runHeld().catch((e) => {
     captureException(e, { tags: { source: "cron", step: "heldLetters" } });
@@ -78,6 +85,10 @@ export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void
   await runTriage(env);
   // Emails ADMIN_EMAIL when AI spending nears its limit or deliveries fail.
   await checkAlerts(env).catch((e) => console.error("checkAlerts failed", (e as Error).message));
+  if (cron !== WEEKLY_DIGEST_CRON) {
+    await monthlyDraft(env, llmFromEnv(env)).catch(() => console.error("Monthly report failed"));
+    await jumpAlerts(env).catch(() => console.error("Topic jump alerts failed"));
+  }
   // Up to three topics an hour, each about once a day (about $0.03 each with search):
   // the ~33 policy areas plus active issues, roughly $1 to $2 a day.
   await refreshTopicBriefs(env.DB, { ...llmFromEnv(env), researchModel: env.OPENROUTER_RESEARCH_MODEL }).catch(() => undefined);

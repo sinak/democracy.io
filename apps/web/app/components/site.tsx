@@ -47,6 +47,7 @@ export function Hemicycle({ className = "" }: { className?: string }) {
 }
 
 interface RootData {
+  reports?: boolean;
   user: { signedIn: boolean } | null;
 }
 
@@ -172,6 +173,7 @@ const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: s
 ];
 
 export function SiteFooter() {
+  const root = useRouteLoaderData("root") as RootData | undefined;
   return (
     <footer className="border-t border-line bg-sand">
       {/* Extra room at the bottom, so the floating Feedback button never covers a footer link. */}
@@ -193,6 +195,7 @@ export function SiteFooter() {
             <div key={group.heading}>
               <h2 className="mb-1 text-[12px] font-bold tracking-[0.14em] text-muted uppercase md:mb-2">{group.heading}</h2>
               <ul>
+                {root?.reports && group.heading === "About" && <li><Link to="/reports" className={footerLink}>Monthly reports</Link></li>}
                 {group.links.map((link) => (
                   <li key={link.to}>
                     {/^(https?|mailto):/.test(link.to) ? (

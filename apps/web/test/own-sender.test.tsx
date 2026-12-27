@@ -599,8 +599,9 @@ it.each([
   }
 });
 
-it.each(["TIMEOUT", "TimeoutError", "AbortError", "body timeout"])("stops a Phantom fill on %s but can still retry a lookup or our sender", async code => {
+it.each(["TIMEOUT", "504", "524", "TimeoutError", "AbortError", "body timeout"])("stops a Phantom fill on %s but can still retry a lookup or our sender", async code => {
   const timeout = () => {
+    if (code === "504" || code === "524") return new Response("", { status: Number(code) });
     if (code === "TIMEOUT") return Response.json({ error: "upstream_unreachable", code }, { status: 502 });
     if (code === "body timeout") return new Response(new ReadableStream({
       start(controller) { controller.error(new DOMException("", "TimeoutError")); },

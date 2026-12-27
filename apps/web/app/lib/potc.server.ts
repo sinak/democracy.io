@@ -311,6 +311,8 @@ export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submission
   try {
     const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
     if (!own && res.status >= 500) {
+      // A gateway gave up waiting: the letter may have been submitted.
+      if (res.status === 504 || res.status === 524) return { status: "error", error: "submitted_unconfirmed" };
       // Phantom can return its own 502. Only a connection failure proves it never got the letter.
       const reply = res.status === 502 ? await readReply(res) as { code?: string } | null : null;
       if (reply?.code === "TIMEOUT") return { status: "error", error: "submitted_unconfirmed" };

@@ -7,7 +7,7 @@ import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
 import { holdable, holdStatement } from "./held-letters.server";
-import { cleanSigner, letterBody, officeLetter, placeLine, storedBody, substantive } from "./letter";
+import { cleanSigner, letterBody, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
 
 import { fillFields, type OfficeFields } from "./office-fields";
@@ -104,8 +104,8 @@ export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sen
   if (!subject.trim()) errors.push("Add a subject.");
   if (subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
   // Placeholders alone ("[Your full name]") aren't a message.
-  const message = cleanFormField("$MESSAGE", req.message);
-  if (substantive(message, signer).trim().length < 10) errors.push("Write a message (at least a sentence).");
+  // Read it as typed, like the preview and the stored copy, then count what cleaning leaves.
+  if (cleanFormField("$MESSAGE", substantive(req.message, req.sender)).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
   if (!signer.firstName || !signer.lastName) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.
@@ -161,8 +161,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       // What the office is sent; the row keeps the subject as the person wrote it.
       const sentSubject = officeSubject(subject, r.chamber);
       const body = storedBody(r.greeting, message, req.sender);
-      const place = placeLine(req.address.components, req.address.state);
-      const signedBody = officeLetter(r.greeting, message, req.sender, place);
+      const signedBody = letterBody(r.greeting, message, req.sender, placeLine(req.address.components, req.address.state));
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;
       const build = () =>
@@ -217,11 +216,6 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           }
         }
         const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
-        if (held || result.status === "queued") {
-          // Keep the original text on retries only if it sends exactly the same letter.
-          const original = letterBody(r.greeting, message, req.sender, place);
-          if (cleanFormField("$MESSAGE", original) === signedBody) potc.fields.$MESSAGE = original;
-        }
         // Retry only the write. The signed receipt can carry the outcome without a row.
         const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
           const insert = deps.db
@@ -442,7 +436,7 @@ export async function processQueuedDelivery(
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
   // Retry the write, never the POST. An overlapping failure may already have made a hold.
   const stop = status === "success" || status === "queued_an" || error === "submitted_unconfirmed";
-  await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
+  const saved = await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
     const update = deps.db.prepare(
       `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic)
        WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND EXISTS
@@ -457,5 +451,7 @@ export async function processQueuedDelivery(
       await update.run();
     }
   });
+  // Nothing went out, so the queue can safely run the job again. Otherwise we'd lose the letter.
+  if (!saved && !stop) throw new Error(NOT_SAVED);
   return "done";
 }

@@ -309,6 +309,8 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
     throw new RelayUnavailableError("Sender unreachable: Invalid response");
   }
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: errorText(raw) ?? `HTTP ${res.status}` };
+  // An answer we can't read may have followed a submission.
+  if (res.ok && result.error === "unknown") return { status: "error", error: "submitted_unconfirmed" };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {

@@ -452,7 +452,7 @@ export async function processQueuedDelivery(
       await update.run();
     }
   });
-  // Only a letter we'd hold is known to have failed, so only that one can safely run again.
-  if (!saved && hold) throw new Error(NOT_SAVED);
+  // Nothing went out, so the queue can safely run the job again. Otherwise we'd lose the letter.
+  if (!saved && !stop) throw new Error(NOT_SAVED);
   return "done";
 }

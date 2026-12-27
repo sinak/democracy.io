@@ -113,6 +113,9 @@ export async function sendOnce(env: AlertEnv, key: string, subject: string, text
   return true;
 }
 
+// Long enough to stop an overlapping run, short enough for the next hour's.
+const RECOVERY_GAP_HOURS = 0.5;
+
 const ROUTES = { house: "House delivery via Phantom", senate: "Senate delivery via Phantom", sender: "Delivery through our sender" };
 const EXCLUDED = new Set([
   "no_form", "no_form_definition", "captcha_retry", "captcha_required", "captcha_failed",
@@ -163,6 +166,35 @@ function routeProblem(route: keyof typeof ROUTES, rows: Attempt[], windows: stri
   return null;
 }
 
+async function routeAlert(env: AlertEnv, route: keyof typeof ROUTES, rows: Attempt[], windows: string[]): Promise<boolean> {
+  const label = ROUTES[route];
+  const key = `delivery-${route}`;
+  const active = `${key}-since`;
+  const problem = routeProblem(route, rows, windows);
+  if (problem) {
+    // An overlapping run may have just reported a recovery these rows are too old to show.
+    const recovered = await env.DB.prepare("SELECT 1 FROM alert_log WHERE key = ? AND sent_at > ?")
+      .bind(`${key}-recovered`, new Date(Date.now() - RECOVERY_GAP_HOURS * 3600_000).toISOString()).first();
+    if (recovered) return false;
+    // Only a letter written since the latest failures can show the route works again.
+    // Move an alerted outage's start first, in case this email fails.
+    const mark = () => env.DB.prepare(`INSERT INTO alert_log (key, sent_at) SELECT ?1, ?2
+      WHERE EXISTS (SELECT 1 FROM alert_log WHERE key IN (?1, ?3)) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at`)
+      .bind(active, problem.start, key).run();
+    await mark();
+    if (!await sendOnce(env, key, `Democracy.io: ${label} is failing`, `${label}\n${problem.text}`, ALERT_RULES.repeatHours)) return false;
+    await mark();
+    return true;
+  }
+
+  const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
+  if (!start || !rows.some(r => r.status === "success" && r.at >= start)) return false;
+  if (!await sendOnce(env, `${key}-recovered`, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`, RECOVERY_GAP_HOURS)) return false;
+  // Forget this outage, so a new one is reported at once.
+  await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
+  return true;
+}
+
 async function routeAlerts(env: AlertEnv) {
   const now = Date.now();
   const since = (hours: number) => new Date(now - hours * 3600_000).toISOString();
@@ -200,32 +232,13 @@ async function routeAlerts(env: AlertEnv) {
   }
 
   let sent = false;
+  const errors: unknown[] = [];
   for (const route of Object.keys(ROUTES) as (keyof typeof ROUTES)[]) {
-    const rows = attempts[route];
-    if (!rows.length) continue;
-    const label = ROUTES[route];
-    const key = `delivery-${route}`;
-    const active = `${key}-since`;
-    const problem = routeProblem(route, rows, windows);
-    if (problem) {
-      // Only a letter written since the latest failures can show the route works again.
-      if (await sendOnce(env, key, `Democracy.io: ${label} is failing`, `${label}\n${problem.text}`, ALERT_RULES.repeatHours)) {
-        await env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
-          .bind(active, problem.start).run();
-        sent = true;
-      } else await env.DB.prepare("UPDATE alert_log SET sent_at = ? WHERE key = ?").bind(problem.start, active).run();
-      continue;
-    }
-
-    const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
-    if (!start || !rows.some(r => r.status === "success" && r.at >= start)) continue;
-    // Half an hour is long enough to stop an overlapping run and short enough for the next hour's.
-    if (await sendOnce(env, `${key}-recovered`, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`, 0.5)) {
-      // Forget this outage, so a new one is reported at once.
-      await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
-      sent = true;
-    }
+    if (!attempts[route].length) continue;
+    // One route's failed email mustn't hide another route's outage.
+    if (await routeAlert(env, route, attempts[route], windows).catch(err => void errors.push(err))) sent = true;
   }
+  if (errors.length) throw errors[0];
   return sent;
 }
 

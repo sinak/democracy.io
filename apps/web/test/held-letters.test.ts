@@ -817,6 +817,29 @@ describe("delivery outages", () => {
     expect(await processQueuedDelivery({ ...consumer, db: broken, fetchImpl }, job, 1)).toBe("done");
   });
 
+  it("runs the job again after a CAPTCHA that couldn't be recorded", async () => {
+    const { consumer, job } = await queueLetter();
+    const broken = new Proxy(db, {
+      get: (d, k) => k === "prepare" ? (sql: string) => {
+        if (sql.trim().startsWith("UPDATE")) throw new Error("D1 down");
+        return d.prepare(sql);
+      } : (d as any)[k].bind(d),
+    });
+    const fetchImpl = fakeRelay(() => json({ status: "captcha_needed", url: "https://captcha/image", uid: "abc" }));
+    await expect(processQueuedDelivery({ ...consumer, db: broken, fetchImpl }, job, 1)).rejects.toThrow();
+  });
+
+  it("never resends a held letter after an answer we can't read", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+    const { d, queued, seen } = deps({ answer: () => new Response('{"status":"success"') });
+    await retryOfficeNow(d, job.potc.bio_id);
+    await processResend(d, queued[0].body);
+    expect(seen).toHaveLength(1);
+    expect(await status(id)).toEqual({ delivery_status: "error", delivery_error: "submitted_unconfirmed" });
+    expect(await heldRow(id)).toBeNull();
+  });
+
   it("runs the job again when a failed letter couldn't be put on hold", async () => {
     const { consumer, job, id } = await queueLetter();
     const broken = new Proxy(db, {

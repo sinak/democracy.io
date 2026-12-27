@@ -206,6 +206,61 @@ describe("checkAlerts", () => {
     expect(a.sent.slice(1).map(m => m.subject)).toEqual([expect.stringContaining("working again")]);
   });
 
+  it("doesn't report an outage again from rows read before an overlapping run's recovery", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(2);
+    // This run has read the failures, but not yet acted, when another run reports the recovery.
+    let raced = false;
+    const slow = new Proxy(t.db, {
+      get: (d, k) => k === "prepare" ? (sql: string) => {
+        const real = d.prepare(sql);
+        if (raced || !sql.includes("GROUP BY bioguide_id")) return real;
+        return { bind: (...args: unknown[]) => ({ all: async () => {
+          const rows = await real.bind(...args).all();
+          raced = true;
+          await letter("X000001", "success");
+          await checkAlerts(a.env, spendAt(0));
+          return rows;
+        } }) };
+      } : (d as any)[k].bind(d),
+    });
+    await checkAlerts({ ...a.env, DB: slow }, spendAt(0));
+    expect(raced).toBe(true);
+    expect(a.sent.map(m => m.subject).filter(m => m.includes("House"))).toEqual([
+      expect.stringContaining("is failing"), expect.stringContaining("working again"),
+    ]);
+  });
+
+  it("doesn't call it a recovery after a reminder email failed", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    const [older] = await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(7);
+    await t.db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(older).run();
+    await houseFailures();
+    await checkAlerts({ ...a.env, EMAIL: { send: async () => { throw new Error("email down"); } } }, spendAt(0)).catch(() => {});
+    hour(12);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.filter(m => m.subject.includes("working again"))).toEqual([]);
+  });
+
+  it("still reports one route when another route's email fails", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    await houseFailures();
+    for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
+    const send = async (m: { subject: string }) => {
+      if (m.subject.includes("House")) throw new Error("email down");
+      a.sent.push(m as never);
+    };
+    await expect(checkAlerts({ ...a.env, EMAIL: { send } } as typeof a.env, spendAt(0))).rejects.toThrow("email down");
+    expect(a.sent.map(m => m.subject)).toContainEqual(expect.stringContaining("Senate delivery via Phantom is failing"));
+  });
+
   it("tries a failed alert or recovery email again the next hour", async () => {
     const a = env("https://democracy.io");
     const down = { ...a.env, EMAIL: { send: async () => { throw new Error("email down"); } } };

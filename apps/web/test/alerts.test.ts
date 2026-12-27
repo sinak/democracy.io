@@ -173,6 +173,26 @@ describe("checkAlerts", () => {
     expect(a.sent.map(m => m.subject)).toEqual([expect.stringContaining("is failing"), expect.stringContaining("is failing")]);
   });
 
+  it("doesn't call it a recovery when letters kept failing between emails", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    const [older] = await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(2);
+    await t.db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(older).run();
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(7);
+    await checkAlerts(a.env, spendAt(0));
+    // The general alert can fire too.
+    expect(a.sent.map(m => m.subject).filter(m => m.includes("House"))).toEqual([expect.stringContaining("is failing")]);
+  });
+
+  it("doesn't count cancelled letters as failures", async () => {
+    for (let i = 0; i < 5; i++) await letter("X000001", "error", "cancelled_by_sender");
+    expect(await deliveryHealth(t.db)).toEqual({ attempts: 0, failures: 0, stuck: 0 });
+  });
+
   it("reports a new outage soon after a recovery", async () => {
     const a = env("https://democracy.io");
     hour(1);

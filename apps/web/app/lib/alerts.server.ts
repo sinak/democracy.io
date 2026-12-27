@@ -59,9 +59,9 @@ export async function deliveryHealth(db: D1Database, now = Date.now()): Promise<
          sum(CASE WHEN submitted_at >= ? AND delivery_status IN ('success', 'queued_an', 'error') THEN 1 ELSE 0 END) AS attempts,
          sum(CASE WHEN submitted_at >= ? AND delivery_status = 'error' THEN 1 ELSE 0 END) AS failures,
          sum(CASE WHEN delivery_status = 'queued' AND submitted_at < ? THEN 1 ELSE 0 END) AS stuck
-       FROM message_submissions WHERE submitted_at >= ?`,
+       FROM message_submissions WHERE submitted_at >= ? AND coalesce(delivery_error, '') NOT LIKE ?`,
     )
-    .bind(since, since, stuckBefore, dayAgo)
+    .bind(since, since, stuckBefore, dayAgo, `${CANCELLED_PREFIX}%`)
     .first<{ attempts: number | null; failures: number | null; stuck: number | null }>();
   return { attempts: r?.attempts ?? 0, failures: r?.failures ?? 0, stuck: r?.stuck ?? 0 };
 }
@@ -208,6 +208,8 @@ async function routeAlerts(env: AlertEnv) {
     if (problem) {
       const subject = `Democracy.io: ${label} is failing`;
       if (await sendOnce(env, key, subject, `${label}\n${problem.text}`, ALERT_RULES.repeatHours, problem.start)) sent = true;
+      // Still failing between emails: an earlier letter's success isn't a recovery.
+      else await env.DB.prepare("UPDATE alert_log SET sent_at = ? WHERE key = ?").bind(problem.start, `${key}-since`).run();
       continue;
     }
 

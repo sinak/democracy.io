@@ -512,7 +512,8 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
     const r = await record().catch(() => record());
     if (!r[0].meta.changes) return;
     await notify(deps, { ...row, notify: notice, outcome_at: iso(nowOf(deps)) });
-    if (delivered && job.probe) await releaseOffice(deps, row.bioguide_id);
+    // A handoff also shows the outage is over.
+    if (notice !== "submitted_unconfirmed" && job.probe) await releaseOffice(deps, row.bioguide_id);
     return;
   }
   if (result.status === "captcha_needed" || result.error === "captcha_required") {

@@ -336,7 +336,7 @@ export default function Account({ loaderData: d, actionData }: Route.ComponentPr
             <Form method="post" action="/account" className="mt-3 flex flex-col gap-3">
               <input type="hidden" name="intent" value="delete" />
               <p className="text-[15px] text-body">
-                This deletes your account, saved details, facts and profile, and ends your campaigns. Messages already delivered to Congress
+                This deletes your account, saved details, facts and profile, and ends your campaigns. Messages still waiting to send are cancelled. Messages already delivered to Congress
                 can't be recalled; we keep them only as anonymous records with your name on them removed from public view.
               </p>
               {flash("delete")}

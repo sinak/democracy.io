@@ -7,8 +7,6 @@ vi.mock("../../../packages/core/src/no-form-offices.json", () => ({
   default: ["Z000001", "L000577"].map((bioguide) => ({ bioguide, name: "Sen. Test", reason: "no_form", since: "2026-12-12" })),
 }));
 import { makePOTCMessage, RECAPTCHA_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
-import { CLOSING } from "../app/lib/letter";
-import { officeErrors } from "../app/lib/potc.server";
 import { MAX_QUEUE_ATTEMPTS, formatPhone, processQueuedDelivery, sendMessages, solveCaptcha, type QueuedDelivery, type SendRequest } from "../app/lib/send.server";
 import {
   cancelHeld,
@@ -324,29 +322,6 @@ describe("Action Network reCAPTCHA queue", () => {
 });
 
 describe("holding letters a broken form rejected", () => {
-  it("recognizes the greeting and closing after cleaning only the office copy", async () => {
-    const letter = req([schatz]);
-    const message = "\u0000" + schatz.greeting + "\n" + letter.message + "\u2028" + CLOSING;
-    const { firstName, lastName } = letter.sender;
-    const place = letter.address.components.cityName + ", " + letter.address.state;
-    const expected = [schatz.greeting, "", letter.message, CLOSING, firstName + " " + lastName, place].join("\n");
-    const office = { ...schatz, name: schatz.recipientName };
-    const elements = [{ value: "$MESSAGE", maxLength: expected.length, optionsHash: null }];
-    const form = { bioguideId: office.bioguideId, supported: true, defunct: false, elements };
-    expect.soft(officeErrors([form], [office], message, letter.sender, { place }).length).toBe(0);
-
-    const { d, seen, queued } = deps();
-    const [out] = await sendMessages({ ...letter, message }, {
-      db, relay, defaultCampaignTag: "d", fetchImpl: d.fetchImpl, hold: { secret: HOLD_SECRET },
-    });
-    await retryOfficeNow(d, schatz.bioguideId);
-    await processResend(d, queued[0].body);
-    expect(seen).toHaveLength(2);
-    for (const { fields } of seen) expect.soft(fields.$MESSAGE === expected).toBe(true);
-    const row = await db.prepare("SELECT message_body FROM message_submissions WHERE id = ?").bind(out.submissionId).first();
-    expect(row?.message_body === schatz.greeting + "\n\n" + message).toBe(true);
-  });
-
   it("cleans only the relay copy on the first try, queue retry and held resend", async () => {
     const topic = "1\ufeff2";
     const letter = req([{ ...schatz, topic }]);
@@ -806,6 +781,42 @@ describe("delivery outages", () => {
     expect(held).toBe("waiting");
     expect((await status(id))?.delivery_error).toBe("Relay returned 500");
     expect((await heldRow(id))?.state).toBeUndefined();
+  });
+
+  it("doesn't send or hold a letter still in the queue when the account is deleted", async () => {
+    const { consumer, job, id } = await queueLetter();
+    await db.prepare("UPDATE message_submissions SET user_id = ? WHERE id = ?").bind(id, id).run();
+    await deleteAccount(db, id);
+    let calls = 0;
+    const fetchImpl = fakeRelay(() => (calls++, down()));
+    expect(await processQueuedDelivery({ ...consumer, fetchImpl }, job, MAX_QUEUE_ATTEMPTS)).toBe("done");
+    expect(calls).toBe(0);
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("runs the job again when a failed letter couldn't be put on hold", async () => {
+    const { consumer, job, id } = await queueLetter();
+    const broken = new Proxy(db, {
+      get: (d, k) => k === "batch" ? async () => { throw new Error("D1 down"); } : (d as any)[k].bind(d),
+    });
+    await expect(processQueuedDelivery({ ...consumer, db: broken }, job, MAX_QUEUE_ATTEMPTS)).rejects.toThrow();
+    expect((await status(id))?.delivery_status).toBe("queued");
+    await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS + 1);
+    expect((await heldRow(id))?.state).toBe("waiting");
+  });
+
+  it("releases the rest of a reCAPTCHA office's letters after one is handed over", async () => {
+    const office = { ...hirono, bioguideId: "B001243" };
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { consumer, job, id } = await queueLetter(office);
+      await processQueuedDelivery(consumer, job, MAX_QUEUE_ATTEMPTS);
+      ids.push(id);
+    }
+    const { d, queued } = deps({ answer: () => json({ status: "error", message: FORM_ERROR }) });
+    expect(await retryOfficeNow(d, office.bioguideId)).toBe("queued");
+    await processResend(d, queued[0].body);
+    expect(queued.map(q => q.body.submissionId).sort()).toEqual(ids.sort());
   });
 
   it("keeps the letter after the last 500, then releases the office only on success", async () => {

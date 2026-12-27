@@ -3,6 +3,7 @@
 // replayed. Sessions last 30 days and are revoked on sign-out or deletion.
 import { createCookie, redirect } from "react-router";
 import { randomToken, sha256Hex } from "./crypto.server";
+import { CANCELLED_PREFIX } from "./held-letters.server";
 
 export { SIGN_IN_TTL_MINUTES } from "./constants";
 import { SIGN_IN_TTL_MINUTES } from "./constants";
@@ -153,6 +154,8 @@ export async function deleteAccount(db: D1Database, userId: string): Promise<voi
   await db.batch([
     // Letters still waiting for a broken form hold the sender's details: they go, unsent.
     db.prepare("DELETE FROM held_letters WHERE submission_id IN (SELECT id FROM message_submissions WHERE user_id = ?)").bind(userId),
+    // One still in the queue stops too, or it could end up held after this.
+    db.prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE user_id = ? AND delivery_status = 'queued'").bind(CANCELLED_PREFIX, userId),
     db.prepare("UPDATE message_submissions SET user_id = NULL, is_public = 0, public_signature = NULL WHERE user_id = ?").bind(userId),
     // Campaigns that were public stay readable as archived; drafts that never went public stay private for good.
     db.prepare("UPDATE campaigns SET status = 'disabled', archived_at = ? WHERE organizer_user_id = ? AND first_published_at IS NULL").bind(now, userId),

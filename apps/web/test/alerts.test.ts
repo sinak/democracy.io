@@ -96,14 +96,13 @@ describe("checkAlerts", () => {
   it.each([
     ["House", "X000001", "X000002"],
     ["Senate", "X000003", "X000004"],
-  ])("requires failures at two %s offices in the same window", async (chamber, first, second) => {
+  ])("requires failures at two %s offices, looking back further when the last hour has one", async (chamber, first, second) => {
     const a = env("https://democracy.io");
-    await letter(second, "error", "Relay returned 500", 150);
     for (let i = 0; i < 3; i++) await letter(first, "error", "Relay returned 500");
     await checkAlerts(a.env, spendAt(0));
     expect(a.sent.length).toBe(0);
 
-    await letter(second, "error", "Relay returned 500");
+    await letter(second, "error", "Relay returned 500", 150);
     await checkAlerts(a.env, spendAt(0));
     expect(a.sent[0].subject).toContain(chamber);
   });
@@ -158,6 +157,36 @@ describe("checkAlerts", () => {
     hour(7);
     await checkAlerts(a.env, spendAt(0));
     expect(a.sent[1].subject).toContain("House delivery via Phantom is failing");
+  });
+
+  it("doesn't call an older letter's success a recovery once new failures were reported", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    const [older] = await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(8);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    await t.db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(older).run();
+    hour(14);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.map(m => m.subject)).toEqual([expect.stringContaining("is failing"), expect.stringContaining("is failing")]);
+  });
+
+  it("reports a new outage soon after a recovery", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    hour(2);
+    await letter("X000001", "success");
+    await checkAlerts(a.env, spendAt(0));
+    hour(3);
+    await houseFailures();
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.map(m => m.subject)).toEqual([
+      expect.stringContaining("is failing"), expect.stringContaining("working again"), expect.stringContaining("is failing"),
+    ]);
   });
 
   it("counts a handoff even when the error mentions reCAPTCHA", async () => {
@@ -234,12 +263,13 @@ describe("checkAlerts", () => {
     hour(8);
     for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
     await checkAlerts(a.env, spendAt(0));
-    expect(a.sent).toHaveLength(2);
+    expect(a.sent).toHaveLength(3);
     hour(12);
     for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
     await letter("X000003", "success");
     await checkAlerts(a.env, spendAt(0));
-    expect(a.sent).toHaveLength(2);
+    expect(a.sent).toHaveLength(4);
+    expect(a.sent[3].subject).toContain("working again");
   });
 
   it("separates our sender and Senate, skipping exclusions and counting handoffs against an outage", async () => {

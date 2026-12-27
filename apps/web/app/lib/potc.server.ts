@@ -2,7 +2,7 @@
 import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
-import { officeLetter } from "./letter";
+import { letterBody } from "./letter";
 import { phantomReason } from "./phantom-error";
 import type { AppEnv } from "./config.server";
 
@@ -419,7 +419,7 @@ export function officeErrors(
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.
-      const added = officeLetter(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
+      const added = letterBody(o.greeting, filled, { firstName: sender.firstName ?? "", lastName: sender.lastName ?? "" }, place).length - filled.length;
       const room = max - added;
       if (filled.length > room) errors.push(`${o.name}'s office accepts at most ${Math.max(0, room).toLocaleString("en-US")} characters; this message has ${filled.length.toLocaleString("en-US")}.`);
     }

@@ -105,9 +105,9 @@ async function sendOnce(env: AlertEnv, key: string, subject: string, text: strin
   if (!(await sendAlert(env, subject, text))) return false;
   const record = env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
     .bind(key, new Date().toISOString());
-  // A retry can succeed on a row submitted before the alert. Keep the first window until recovery.
+  // Only a letter written since the latest failures can show the route works again.
   if (failedSince) {
-    await env.DB.batch([record, env.DB.prepare("INSERT OR IGNORE INTO alert_log (key, sent_at) VALUES (?, ?)").bind(`${key}-since`, failedSince)]);
+    await env.DB.batch([record, env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at").bind(`${key}-since`, failedSince)]);
   } else await record.run();
   return true;
 }
@@ -130,8 +130,8 @@ function failureType({ category, error }: Attempt) {
   const code = error?.match(/^(Relay returned|Sender returned|HTTP|Form lookup returned) ([45]\d\d)\b/);
   if (code) {
     if (code[1] === "Sender returned") return `HTTP ${code[2]} from our sender`;
-    // The relay itself answers 502 when it can't reach Phantom.
-    if (code[2] === "502") return "HTTP 502 from the relay";
+    // The relay answers 502 when it can't reach Phantom; Cloudflare answers 52x and 530 when it can't reach the relay.
+    if (code[2] === "502" || /^5[23]/.test(code[2])) return `HTTP ${code[2]} from the relay`;
     return `HTTP ${code[2]} from Phantom`;
   }
   if (category === "submitted_unconfirmed") return "No confirmation";
@@ -148,7 +148,7 @@ function routeProblem(route: keyof typeof ROUTES, rows: Attempt[], windows: stri
     if (recent.some(r => r.status === "success" || r.status === "queued_an")) return null;
 
     const offices = new Set(recent.map(r => r.office)).size;
-    if (route !== "sender" && offices < 2) return null;
+    if (route !== "sender" && offices < 2) continue;
     const reasons = new Map<string, number>();
     for (const row of recent) {
       const reason = failureType(row);
@@ -215,7 +215,8 @@ async function routeAlerts(env: AlertEnv) {
     const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
     if (start && rows.some(r => r.status === "success" && r.at >= start)) {
       if (await sendAlert(env, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`)) {
-        await env.DB.prepare("DELETE FROM alert_log WHERE key = ?").bind(active).run();
+        // Forget the last alert too, so a new outage is reported at once.
+        await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
         sent = true;
       }
     }

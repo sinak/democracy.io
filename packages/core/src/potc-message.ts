@@ -92,8 +92,9 @@ export const HOUSE_MIN_SUBJECT = 6;
  */
 export function officeSubject(subject: string, chamber: 'senate' | 'house'): string {
   const s = subject.trim();
+  if (!s || chamber !== 'house') return s;
   // Counted in characters as a person sees them (an emoji is one), the stricter reading.
-  return s && chamber === 'house' && [...s].length < HOUSE_MIN_SUBJECT ? `Regarding ${s}` : s;
+  return [...cleanFormField('$SUBJECT', s).trim()].length < HOUSE_MIN_SUBJECT ? `Regarding ${s}` : s;
 }
 
 export function makePOTCMessage(

@@ -389,6 +389,12 @@ describe("failures during a send", () => {
 });
 
 describe("validateSend", () => {
+  it("counts only the message that reaches the office", () => {
+    const message = "1".repeat(9) + "\u0000";
+    expect(validateSend({ ...base, message })).toEqual(["Write a message (at least a sentence)."]);
+    expect(validateSend({ ...base, message: message + "2" })).toEqual([]);
+  });
+
   it("explains what's missing in plain words", () => {
     expect(validateSend({ subject: "", message: "hi", recipients: [], sender: { firstName: "", lastName: "", email: "nope" } })).toEqual([
       "Choose at least one legislator.",

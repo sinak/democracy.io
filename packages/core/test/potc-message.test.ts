@@ -121,6 +121,10 @@ describe('cleanFormField', () => {
 });
 
 describe('officeSubject', () => {
+  it('counts only characters that reach the House', () => {
+    expect(officeSubject('ab\ufeffxyz', 'house')).toBe('Regarding ab\ufeffxyz');
+  });
+
   it('lengthens a House subject shorter than the House takes', () => {
     expect(officeSubject('ICE', 'house')).toBe('Regarding ICE');
     expect(officeSubject(' A ', 'house')).toBe('Regarding A');

@@ -51,6 +51,14 @@ describe("letterBody", () => {
 });
 
 describe("publicText", () => {
+  it.each(["\u2028", "\u2029", "\u0085"])("never reads the line after a greeting as part of it (case %#)", (br) => {
+    const text = "Dear Senator" + br + "Only if amended,\nplease vote yes.";
+    expect(withoutGreeting(text)).toBe(text);
+    const shown = publicText(storedBody("Dear Sen. Test,", "Dear Senator" + br + "Vote no,\n" + jo.firstName + " " + jo.lastName, jo));
+    expect(shown).toContain("Vote no");
+    expect(shown).not.toContain(jo.lastName);
+  });
+
   it("still removes a signature split across two lines by a Unicode break", () => {
     const stored = storedBody("", "1\n" + jo.firstName + "\u2028" + jo.lastName, jo);
     expect(stored === "\n\n1").toBe(true);

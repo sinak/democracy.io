@@ -13,9 +13,9 @@ export const CLOSING = "Sincerely,";
 
 /**
  * A greeting at the start: "Dear Senator," / "To the Honorable Jane Doe:" / "Hello Rep. Kim," and
- * the like. A period only after a title or initial ("Sen.", "J."), so a sentence never matches.
+ * the like, on one line. A period only after a title or initial ("Sen.", "J."), so a sentence never matches.
  */
-const GREETING_PREFIX = /^(?:dear|hello|hi|greetings|to the honou?rable|to whom it may concern)\b(?:[^,:\n.!?]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|jr|sr|[a-z]))\.){0,40}[,:]\s*/i;
+const GREETING_PREFIX = /^(?:dear|hello|hi|greetings|to the honou?rable|to whom it may concern)\b(?:[^,:\n\u0085\u2028\u2029.!?]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|jr|sr|[a-z]))\.){0,40}[,:]\s*/i;
 /** The start of a line that is only a form of address: "Senator Durbin," "Rep. Kim," "Members of Congress:" */
 const ADDRESS_TITLE =
   /^(?:the\s+)?(?:senators?|representatives?|congress(?:wo)?m[ae]n|congressmembers?|congressional representatives?|rep\.|rep|sen\.|sen|members? of congress|lawmakers|my legislators?|honou?rable|delegates?|del\.|resident commissioner)(?![\p{L}])/iu;
@@ -106,7 +106,7 @@ function dropGreeting(text: string): string {
     if (m && t.length > m[0].length) {
       const rest = t.slice(m[0].length).replace(/^\n+/, "");
       t = /^[a-z]+(?![\p{L}])/u.test(rest) ? rest.charAt(0).toUpperCase() + rest.slice(1) : rest;
-    } else if (nl !== -1 && /^dear\s+(?:[^\n.!?,:]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|[a-z]))\.){1,50}$/i.test(first.trim()) && first.trim().split(/\s+/).length <= 5) {
+    } else if (nl !== -1 && /^dear\s+(?:[^\n\u0085\u2028\u2029.!?,:]|(?<=\b(?:sen|rep|del|mr|mrs|ms|mx|dr|hon|[a-z]))\.){1,50}$/i.test(first.trim()) && first.trim().split(/\s+/).length <= 5) {
       // "Dear Senator" on a line of its own, without a comma.
       t = t.slice(nl + 1).trim();
     }

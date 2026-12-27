@@ -7,7 +7,7 @@ import type { VerifiedAddress } from "./address.server";
 import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
 import { holdable, holdStatement } from "./held-letters.server";
-import { letterBody, placeLine, storedBody, substantive } from "./letter";
+import { cleanSigner, letterBody, officeLetter, placeLine, storedBody, substantive } from "./letter";
 import { NOT_SENT, senderOutcome } from "./message-copy";
 
 import { fillFields, type OfficeFields } from "./office-fields";
@@ -97,17 +97,20 @@ export function missingTopic(error: string | undefined): boolean {
 
 export function validateSend(req: Pick<SendRequest, "subject" | "message" | "sender"> & { recipients: unknown[] }): string[] {
   const errors: string[] = [];
+  const subject = cleanFormField("$SUBJECT", req.subject);
+  const signer = cleanSigner(req.sender);
+  const email = cleanFormField("$EMAIL", req.sender.email);
   if (!req.recipients.length) errors.push("Choose at least one legislator.");
-  if (!req.subject.trim()) errors.push("Add a subject.");
-  if (req.subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
+  if (!subject.trim()) errors.push("Add a subject.");
+  if (subject.length > MAX_SUBJECT) errors.push(`Keep the subject under ${MAX_SUBJECT} characters.`);
   // Placeholders alone ("[Your full name]") aren't a message.
   const message = cleanFormField("$MESSAGE", req.message);
-  if (substantive(message, req.sender).trim().length < 10) errors.push("Write a message (at least a sentence).");
+  if (substantive(message, signer).trim().length < 10) errors.push("Write a message (at least a sentence).");
   if (req.message.length > MAX_MESSAGE) errors.push(`Keep the message under ${MAX_MESSAGE.toLocaleString("en-US")} characters.`);
-  if (!req.sender.firstName.trim() || !req.sender.lastName.trim()) errors.push("Add your first and last name.");
+  if (!signer.firstName || !signer.lastName) errors.push("Add your first and last name.");
   // The name signs the letter; office forms take short names.
-  else if (req.sender.firstName.trim().length > MAX_NAME || req.sender.lastName.trim().length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.sender.email)) errors.push("Add a valid email address.");
+  else if (signer.firstName.length > MAX_NAME || signer.lastName.length > MAX_NAME) errors.push(`Keep your first and last name under ${MAX_NAME} characters each.`);
+  if (email !== req.sender.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("Add a valid email address.");
   if (req.sender.phone && req.sender.phone.replace(/\D/g, "").length < 10) errors.push("Phone numbers need 10 digits.");
   return errors;
 }
@@ -158,7 +161,8 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       // What the office is sent; the row keeps the subject as the person wrote it.
       const sentSubject = officeSubject(subject, r.chamber);
       const body = storedBody(r.greeting, message, req.sender);
-      const signedBody = letterBody(r.greeting, message, req.sender, placeLine(req.address.components, req.address.state));
+      const place = placeLine(req.address.components, req.address.state);
+      const signedBody = officeLetter(r.greeting, message, req.sender, place);
       const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
       let topic = r.topic;
       const build = () =>
@@ -213,6 +217,11 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
           }
         }
         const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
+        if (held || result.status === "queued") {
+          // Keep the original text on retries only if it sends exactly the same letter.
+          const original = letterBody(r.greeting, message, req.sender, place);
+          if (cleanFormField("$MESSAGE", original) === signedBody) potc.fields.$MESSAGE = original;
+        }
         // Retry only the write. The signed receipt can carry the outcome without a row.
         const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
           const insert = deps.db

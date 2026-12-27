@@ -158,6 +158,19 @@ it("matches the signed letter, office, sender and street independently of option
   expect(calls).toHaveLength(10);
 });
 
+it("reuses a claim when only hidden characters in the sender details differ", async () => {
+  const req = letter(crypto.randomUUID());
+  const { deps, calls } = service();
+  const [first] = await sendMessages(req, deps);
+  expect(first.status).toBe("success");
+  for (const field of ["firstName", "lastName", "email"] as const) {
+    const sender = { ...req.sender, [field]: "\u0000" + req.sender[field] };
+    const [retry] = await sendMessages({ ...req, sender }, deps);
+    expect.soft(retry.submissionId === first.submissionId, field).toBe(true);
+  }
+  expect(calls).toHaveLength(1);
+});
+
 it("keeps existing claims and reuses them when cleaning gives the same letter", async () => {
   const req = { ...letter("1".repeat(10) + "\n2"), subject: "123 456" };
   const { deps, calls } = service();

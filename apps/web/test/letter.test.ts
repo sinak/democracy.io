@@ -51,7 +51,12 @@ describe("letterBody", () => {
 });
 
 describe("publicText", () => {
-  it.each(["\u2028", "\u2029", "\u0085"])("removes a signature after a Unicode line break (case %#)", (br) => {
+  it("still removes a signature split across two lines by a Unicode break", () => {
+    const stored = storedBody("", "1\n" + jo.firstName + "\u2028" + jo.lastName, jo);
+    expect(stored === "\n\n1").toBe(true);
+  });
+
+  it.each(["\u2028", "\u2029", "\u0085", "\r"])("removes a signature after a line break (case %#)", (br) => {
     const body = "1" + br + "2";
     const signature = jo.firstName + " " + jo.lastName;
     const stored = storedBody("", body + br + signature + br + place, jo);

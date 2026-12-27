@@ -4,16 +4,15 @@
 // are left out unless asked for.
 //
 // Privacy: office forms can echo what someone typed back in their error text, so
-// errors leave here as fixed categories. Text is shown only for categories that
-// hold field names or our own wording, or that we can't place, and then only
-// after scrub() and a length cap.
+// errors leave here as fixed categories and details rebuilt by safeDetail().
 import { noFormLabel, noFormOffice } from "@dio/core";
 import { NOT_SENT } from "./message-copy";
+import { phantomReason } from "./phantom-error";
 import { CAPTCHA_GIVE_UP_HOURS, SEND_RANGES, STUCK_AFTER_MINUTES, type SendRange } from "./send-health";
 
 export { SEND_RANGES, type SendRange };
 
-const TEST_SUBJECT = "TEST - please ignore%";
+export const TEST_SUBJECT = "TEST - please ignore%";
 const RECENT_LIMIT = 50;
 const OFFICE_LIMIT = 100;
 const FAILED = "lower(delivery_status) IN ('error', 'failed', 'failure')";
@@ -33,7 +32,7 @@ const OUTCOME = `CASE
   ELSE 'unknown' END`;
 
 /** Failure categories; REASONS below holds their labels. */
-const CATEGORY = `CASE
+export const CATEGORY = `CASE
   WHEN delivery_error IS NULL OR trim(delivery_error) = '' THEN 'none'
   WHEN delivery_error = 'no_contact_form' THEN 'no_form'
   WHEN delivery_error = 'captcha_after_retry' THEN 'captcha_retry'
@@ -87,6 +86,8 @@ export function safeDetail(category: string, raw: string | null): string | null 
     return fields.length ? `Missing: ${[...new Set(fields)].slice(0, 8).join(", ")}` : null;
   }
   if (category === "relay") {
+    const relay = raw.match(/^Relay returned (5\d\d) \(([^()]{1,50})\)$/);
+    if (relay && phantomReason(relay[2]) === relay[2]) return `Status ${relay[1]} (${relay[2]})`;
     const code = raw.match(/\b([45]\d\d)\b/);
     if (code) return `Status ${code[1]}`;
     if (/unreachable/i.test(raw)) return "Unreachable";

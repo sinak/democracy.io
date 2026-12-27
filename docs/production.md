@@ -120,8 +120,17 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
   `https://sender.democracy.io/health` separately and check `/admin/sends` for delivery errors.
 - **Scheduled jobs:** in production, each cron run checks in with a Sentry cron monitor (`hourly-jobs`, `weekly-digest`,
   workers/app.ts), so a run that never happens or hangs raises an alert. Staging doesn't check in.
-- **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when deliveries fail or get stuck, or OpenRouter
-  spending passes 80% (app/lib/alerts.server.ts).
+- **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when OpenRouter spending passes 80%.
+  In production it also checks for widespread failures, a stuck queue and outages on each route
+  (House via Phantom, Senate via Phantom and our own sender).
+  It checks the last hour, adding an hour at a time up to four hours to find three letters.
+  Three catches a slow night at one letter an hour while ignoring one or two isolated failures.
+  The route check skips test letters, cancellations, offices without forms, CAPTCHAs and missing fields.
+  It counts a queued letter only when the first send failed. A route alert requires every attempt
+  in the window to fail. For the House and Senate, the failures must affect at least two offices.
+  One office is enough for our sender. The job sends at most one outage email per route every six hours.
+  A handoff to Action Network prevents an outage alert.
+  Only a confirmed success triggers the one-time recovery email.
 
 ## Security headers
 

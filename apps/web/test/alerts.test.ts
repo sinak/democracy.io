@@ -1,6 +1,25 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LegislatorIndex, NO_FORM_OFFICES, OWN_SENDER_OFFICES } from "@dio/core";
 import { checkAlerts, deliveryHealth, deliveryProblem } from "../app/lib/alerts.server";
-import { freshDb } from "./helpers/d1";
+import { setLegislatorDataForTest } from "../app/lib/legislators.server";
+import { fillOutForm, getFormsResilient } from "../app/lib/potc.server";
+import { sendHealth } from "../app/lib/send-health.server";
+import { sendMessages } from "../app/lib/send.server";
+import { freshDb, insertSubmission } from "./helpers/d1";
+
+vi.mock("cloudflare:workers", () => ({ env: {}, waitUntil() {} }));
+
+it.each([
+  ["Errno::ECONNREFUSED", " (ECONNREFUSED)"],
+  ["HTTP 503 Service Unavailable", " (HTTP 503)"],
+  ["request timed out", " (timeout)"],
+  ["unrecognized text", ""],
+])("keeps only a recognized reason from a 5xx (%s)", async (body, suffix) => {
+  const relay = { url: "http://localhost", secret: crypto.randomUUID() };
+  const msg = { bio_id: "X000001", fields: {}, campaign_tag: "" };
+  await expect(fillOutForm(relay, msg, "", async () => new Response(body, { status: 500 })))
+    .rejects.toMatchObject({ message: `Relay returned 500${suffix}`, retryable: true });
+});
 
 describe("deliveryProblem", () => {
   it("stays quiet with few sends or mostly successes", () => {
@@ -19,6 +38,20 @@ describe("checkAlerts", () => {
     t = await freshDb();
   });
   afterAll(async () => t?.dispose());
+  const own = OWN_SENDER_OFFICES[0];
+  const noForm = NO_FORM_OFFICES[0].bioguide;
+  const index = LegislatorIndex.fromRaw(["X000001", "X000002", "X000003", "X000004", own, noForm].map((bioguide, i) => ({
+    id: { bioguide }, name: { first: "", last: "" },
+    terms: [{ type: i < 2 ? "rep" : "sen", state: "CA", start: "2025-01-03", end: "2031-01-03" }],
+  })), new Date("2026-12-01"));
+  beforeEach(async () => {
+    await t.db.batch([t.db.prepare("DELETE FROM message_submissions"), t.db.prepare("DELETE FROM alert_log")]);
+    setLegislatorDataForTest(index);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   async function addSend(id: string, status: string, minutesAgo: number) {
     const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
@@ -47,6 +80,154 @@ describe("checkAlerts", () => {
 
   const spendAt = (usage: number) =>
     (async () => new Response(JSON.stringify({ data: { usage: 999, usage_monthly: usage, limit: 50, limit_reset: "monthly" } }))) as unknown as typeof fetch;
+
+  function hour(h: number) {
+    vi.setSystemTime(Date.UTC(2026, 11, 1, h));
+    setLegislatorDataForTest(index);
+  }
+
+  function letter(id: string, status: string, error: string | null = null, minutes = 30, subject = "") {
+    return insertSubmission(t.db, {
+      bioguide_id: id, delivery_status: status, delivery_error: error, district: "01",
+      submitted_at: new Date(Date.now() - minutes * 60_000).toISOString(), subject, message_body: "",
+    });
+  }
+
+  it.each([
+    ["House", "X000001", "X000002"],
+    ["Senate", "X000003", "X000004"],
+  ])("requires failures at two %s offices in the same window", async (chamber, first, second) => {
+    const a = env("https://democracy.io");
+    await letter(second, "error", "Relay returned 500", 150);
+    for (let i = 0; i < 3; i++) await letter(first, "error", "Relay returned 500");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent.length).toBe(0);
+
+    await letter(second, "error", "Relay returned 500");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent[0].subject).toContain(chamber);
+  });
+
+  it("spots a House outage among twice as many Senate successes and reports recovery once", async () => {
+    const a = env("https://democracy.io");
+    const alerts = () => a.sent.filter(m => m.subject.includes("House"));
+    hour(0);
+    await letter("X000001", "success");
+    const emailed: number[] = [];
+    for (let h = 1; h <= 35; h++) {
+      hour(h);
+      await t.db.prepare("UPDATE message_submissions SET delivery_status = 'error' WHERE delivery_status = 'queued' AND submitted_at < ?")
+        .bind(new Date(Date.now() - 3 * 3600_000).toISOString()).run();
+      for (const id of ["X000001", "X000001", "X000002"]) {
+        await letter(id, "queued", "Relay returned 500");
+        await letter("X000003", "success");
+        await letter("X000003", "success");
+      }
+      await checkAlerts(a.env, spendAt(0));
+      if (alerts().length > emailed.length) emailed.push(h);
+    }
+    expect(emailed).toEqual([1, 7, 13, 19, 25, 31]);
+    expect(alerts()[0].text).toMatch(/3 of 3.*failed/);
+    expect(alerts()[0].text).toContain("2026-12-01 00:00 UTC");
+    expect(alerts()[0].text).toContain("2 offices");
+    expect(alerts()[0].text).toContain("HTTP 500 from Phantom");
+    hour(36);
+    await letter("X000001", "queued_an");
+    await checkAlerts(a.env, spendAt(0));
+    expect(alerts()).toHaveLength(6);
+    hour(37);
+    await letter("X000002", "success");
+    await checkAlerts(a.env, spendAt(0));
+    hour(38);
+    await checkAlerts(a.env, spendAt(0));
+    expect(alerts()).toHaveLength(7);
+    expect(alerts()[6].subject).toMatch(/working again/);
+  });
+
+  it("widens only on quiet routes, ignores an isolated failure and notices a successful retry", async () => {
+    const a = env("https://democracy.io");
+    hour(1);
+    await letter("X000003", "error", "Relay returned 500");
+    for (let h = 1; h <= 6; h++) {
+      hour(h);
+      await checkAlerts(a.env, spendAt(0));
+    }
+    await letter("X000003", "error", "Relay returned 500");
+    await letter("X000003", "error", "Relay returned 500", 95);
+    await letter("X000003", "queued", null, 0);
+    await letter("X000003", "queued", "Sender retry pending", 0);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent).toHaveLength(0);
+    const retry = await letter("X000004", "queued", "Relay returned 500", 190);
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent).toHaveLength(1);
+    expect(a.sent[0].subject).toContain("Senate");
+    expect(a.sent[0].text).toContain("2026-12-01 02:00 UTC");
+    hour(7);
+    await t.db.prepare("UPDATE message_submissions SET delivery_status = 'success', delivery_error = NULL WHERE id = ?").bind(retry).run();
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent[1].subject).toContain("working again");
+    hour(8);
+    for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent).toHaveLength(2);
+    hour(12);
+    for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
+    await letter("X000003", "success");
+    await checkAlerts(a.env, spendAt(0));
+    expect(a.sent).toHaveLength(2);
+  });
+
+  it("separates our sender and Senate, skipping exclusions and counting handoffs against an outage", async () => {
+    hour(1);
+    const a = env("https://democracy.io");
+    for (const error of ["no_contact_form", "captcha_after_retry", "captcha_required", "Missing parameters ($TOPIC).", "cancelled_by_sender: error"]) {
+      await letter("X000003", "error", error);
+    }
+    await letter(noForm, "error", "Relay returned 500");
+    await letter("X000003", "captcha_needed");
+    await letter("X000003", "error", "Relay returned 500", 10, "TEST - please ignore");
+    for (const id of ["X000001", "X000001", "X000002"]) {
+      await letter(id, "error", "Relay returned 500");
+      await letter(own, "queued", "Sender returned 503");
+    }
+    await letter("X000002", "queued_an");
+    const staging = env("https://staging.democracy.io");
+    await checkAlerts(staging.env, spendAt(0));
+    expect(staging.sent).toHaveLength(0);
+    await checkAlerts(a.env, spendAt(0));
+    const routes = () => a.sent.filter(m => /House|Senate|our sender/i.test(m.subject));
+    expect(routes().map(m => m.subject)).toEqual([expect.stringMatching(/our sender/i)]);
+    for (const id of ["X000003", "X000003", "X000004"]) await letter(id, "error", "Relay returned 500");
+    await checkAlerts(a.env, spendAt(0));
+    expect(routes()[1].subject).toContain("Senate");
+    expect(routes()[1].text).toMatch(/3 of 3.*failed/);
+  });
+
+  it("keeps only the Phantom exception on queued and final failures, in logs and in alerts", async () => {
+    const a = env("https://democracy.io");
+    const relay = { url: "http://localhost", secret: crypto.randomUUID() };
+    const words = Array.from({ length: 3 }, () => crypto.randomUUID().slice(0, 8).replace(/\d/g, d => "ghijklmnop"[Number(d)]));
+    const echoed = `${words[0]} ${words[1]}, 123 ${words[2]} Street`;
+    const fetchImpl = async () => Response.json({ error: `NoMethodError: ${echoed}` }, { status: 500 });
+    const logs = (["warn", "error", "info", "log"] as const).map(k => vi.spyOn(console, k).mockImplementation(() => {}));
+    await getFormsResilient(relay, ["X000001"], { fetchImpl });
+    for (const queued of [true, true, false]) {
+      const bioguideId = queued ? "X000001" : "X000002";
+      await sendMessages({
+        address: { address: "", components: {}, state: "", district: "" },
+        sender: { firstName: "", lastName: "", email: "" }, subject: "", message: "", endpoint: "/write",
+        recipients: [{ bioguideId, chamber: "house", greeting: "", recipientName: "" }],
+      }, { db: t.db, relay, defaultCampaignTag: "", fetchImpl, queue: queued ? { send: async () => {} } : undefined });
+    }
+    await checkAlerts(a.env, spendAt(0));
+    const rows = (await t.db.prepare("SELECT * FROM message_submissions").all()).results;
+    const output = JSON.stringify([rows, logs.map(l => l.mock.calls), a.sent], (_, v) => v instanceof Error ? v.message : v);
+    expect(words.some(word => output.includes(word))).toBe(false);
+    expect(rows.map(r => r.delivery_error)).toEqual(Array(3).fill("Relay returned 500 (NoMethodError)"));
+    expect((await sendHealth(t.db, { range: "24h" })).recent[0].detail).toBe("Status 500 (NoMethodError)");
+    expect(a.sent[0].text).toContain("HTTP 500 from Phantom");
+  });
 
   it("emails once when monthly AI spending passes 80%, and not below it", async () => {
     const a = env("https://staging.democracy.io");

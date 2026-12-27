@@ -177,7 +177,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
         );
       let potc = build();
       const via = ownSenderOffice(r.bioguideId, deps.relay.ownOffices) ? "sender" : undefined;
-      // What the row says if this letter can't be queued after all.
+      // A failed send is different from waiting for a topic lookup.
       let unavailable = "";
       const attempt = async (): Promise<DeliveryResult | { status: "queued" }> => {
         try {
@@ -248,7 +248,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
               result.status,
               "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
               "uid" in result ? (result.uid ?? null) : null,
-              "error" in result ? (result.error ?? null) : null,
+              result.status === "queued" ? unavailable || null : result.error ?? null,
               req.userId ?? null,
               req.campaign?.campaignId ?? null,
               req.campaign?.letterVersionId ?? null,

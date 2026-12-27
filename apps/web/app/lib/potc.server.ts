@@ -3,6 +3,7 @@ import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, 
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
+import { phantomReason } from "./phantom-error";
 import type { AppEnv } from "./config.server";
 
 export interface RelayConfig {
@@ -49,7 +50,8 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
     throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`);
   }
   if (res.status >= 500 || (own && !res.ok)) {
-    throw new RelayUnavailableError(`${name} returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
+    const reason = own ? null : await res.text().then(phantomReason).catch(() => null);
+    throw new RelayUnavailableError(`${name} returned ${res.status}${reason ? ` (${reason})` : ""}`, res.status >= 500 || res.status === 408 || res.status === 429);
   }
   return res;
 }

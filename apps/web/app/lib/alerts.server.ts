@@ -1,8 +1,12 @@
 // Email alerts to ADMIN_EMAIL from the hourly job:
 // - OpenRouter spending passed 80% of the key's limit (once per limit period)
-// - deliveries are failing or stuck (production only, at most every 6 hours)
+// - deliveries are failing or stuck, or a route recovered (production only)
 // Messages hold counts only, never names, addresses or message text.
+import { noFormOffice, ownSenderOffice } from "@dio/core";
 import { senderAddress } from "./email-address";
+import { CANCELLED_PREFIX } from "./held-letters.server";
+import { getLegislatorData } from "./legislators.server";
+import { CATEGORY, TEST_SUBJECT } from "./send-health.server";
 
 export interface AlertEnv {
   DB: D1Database;
@@ -19,6 +23,8 @@ export const ALERT_RULES = {
   windowHours: 2,
   minAttempts: 5,
   failShare: 0.8,
+  routeMin: 3,
+  routeHours: 4,
   stuckAfterMinutes: 60,
   minStuck: 3,
   repeatHours: 6,
@@ -82,20 +88,125 @@ export async function openRouterSpend(
   return { usage: periodUsage ?? d.usage ?? 0, limit: d.limit, reset: d.limit_reset ?? null };
 }
 
-async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number): Promise<boolean> {
+async function sendAlert(env: AlertEnv, subject: string, text: string) {
   if (!env.ADMIN_EMAIL || !env.EMAIL) return false;
-  const last = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(key).first<{ sent_at: string }>();
-  if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
   await env.EMAIL.send({
     to: env.ADMIN_EMAIL,
     from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"),
     subject,
     text,
   });
-  await env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
-    .bind(key, new Date().toISOString())
-    .run();
   return true;
+}
+
+async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number, failedSince?: string): Promise<boolean> {
+  const last = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(key).first<{ sent_at: string }>();
+  if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
+  if (!(await sendAlert(env, subject, text))) return false;
+  const record = env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
+    .bind(key, new Date().toISOString());
+  // A retry can succeed on a row submitted before the alert. Keep the first window until recovery.
+  if (failedSince) {
+    await env.DB.batch([record, env.DB.prepare("INSERT OR IGNORE INTO alert_log (key, sent_at) VALUES (?, ?)").bind(`${key}-since`, failedSince)]);
+  } else await record.run();
+  return true;
+}
+
+const ROUTES = { house: "House delivery via Phantom", senate: "Senate delivery via Phantom", sender: "Delivery through our sender" };
+const EXCLUDED = new Set([
+  "no_form", "no_form_definition", "captcha_retry", "captcha_required", "captcha_failed",
+  "missing_fields", "missing_topic", "over_limit", "submitted_unconfirmed",
+]);
+
+interface Attempt {
+  office: string;
+  at: string;
+  status: string;
+  category: string;
+  error: string | null;
+}
+
+function failureType({ category, error }: Attempt) {
+  const code = error?.match(/^(Relay returned|Sender returned|HTTP|Form lookup returned) ([45]\d\d)\b/);
+  if (code) {
+    if (code[1] === "Sender returned") return `HTTP ${code[2]} from our sender`;
+    // The relay itself answers 502 when it can't reach Phantom.
+    if (code[2] === "502") return "HTTP 502 from the relay";
+    return `HTTP ${code[2]} from Phantom`;
+  }
+  if (category === "relay") return "Could not reach the sending service";
+  if (category === "form_fill") return "Could not fill out the office form";
+  if (category === "bot_wall") return "The office blocked automated visits";
+  return "Other delivery error";
+}
+
+function routeProblem(route: keyof typeof ROUTES, rows: Attempt[], windows: string[]) {
+  for (const start of windows) {
+    const recent = rows.filter(r => r.at >= start);
+    if (recent.length < ALERT_RULES.routeMin) continue;
+    if (recent.some(r => r.status === "success" || r.status === "queued_an")) return null;
+
+    const offices = new Set(recent.map(r => r.office)).size;
+    if (route !== "sender" && offices < 2) return null;
+    const reasons = new Map<string, number>();
+    for (const row of recent) {
+      const reason = failureType(row);
+      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+    }
+    const errors = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([reason, n]) => `${reason} (${n})`);
+    const when = start.slice(0, 16).replace("T", " ");
+    const count = `${recent.length} of ${recent.length} letters failed across ${offices} office${offices === 1 ? "" : "s"}.`;
+    return { start, text: `Since ${when} UTC, ${count}\n${errors.join("\n")}` };
+  }
+  return null;
+}
+
+async function routeAlerts(env: AlertEnv) {
+  const now = Date.now();
+  const since = (hours: number) => new Date(now - hours * 3600_000).toISOString();
+  const windows = Array.from({ length: ALERT_RULES.routeHours }, (_, i) => since(i + 1));
+  // A retry updates the original row. Include the previous check's full window for recovery.
+  const { results } = await env.DB.prepare(
+    `SELECT bioguide_id AS office, submitted_at AS at, delivery_status AS status,
+            ${CATEGORY} AS category, substr(delivery_error, 1, 40) AS error
+       FROM message_submissions
+      WHERE submitted_at BETWEEN ? AND ? AND ltrim(subject) NOT LIKE ?
+        AND delivery_uid IS NULL AND coalesce(delivery_error, '') NOT LIKE ?
+        AND (delivery_status IN ('success', 'queued_an', 'error')
+          OR (delivery_status = 'queued' AND delivery_error IS NOT NULL))`,
+  ).bind(since(ALERT_RULES.routeHours + 1), since(0), TEST_SUBJECT, `${CANCELLED_PREFIX}%`).all<Attempt>();
+  if (!results.length) return false;
+  const { index } = await getLegislatorData();
+  const attempts: Record<keyof typeof ROUTES, Attempt[]> = { house: [], senate: [], sender: [] };
+  for (const row of results) {
+    if (noFormOffice(row.office) || EXCLUDED.has(row.category)) continue;
+    if (row.status === "queued" && !/^(Relay|Sender) (returned|unreachable)\b/.test(row.error ?? "")) continue;
+    const route = ownSenderOffice(row.office) ? "sender" : index.byBioguideId(row.office)?.chamber;
+    if (route) attempts[route].push(row);
+  }
+
+  let sent = false;
+  for (const route of Object.keys(ROUTES) as (keyof typeof ROUTES)[]) {
+    const rows = attempts[route];
+    if (!rows.length) continue;
+    const label = ROUTES[route];
+    const key = `delivery-${route}`;
+    const active = `${key}-since`;
+    const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
+    if (start && rows.some(r => r.status === "success" && r.at >= start)) {
+      if (await sendAlert(env, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`)) {
+        await env.DB.prepare("DELETE FROM alert_log WHERE key = ?").bind(active).run();
+        sent = true;
+      }
+      continue;
+    }
+
+    const problem = routeProblem(route, rows, windows);
+    if (!problem) continue;
+    const subject = `Democracy.io: ${label} is failing`;
+    if (await sendOnce(env, key, subject, `${label}\n${problem.text}`, ALERT_RULES.repeatHours, problem.start)) sent = true;
+  }
+  return sent;
 }
 
 function periodKey(reset: string | null, now = new Date()): string {
@@ -136,6 +247,7 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
         ALERT_RULES.repeatHours,
       );
     }
+    if (await routeAlerts(env)) delivery = true;
   }
   return { spend, delivery };
 }

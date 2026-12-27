@@ -1,3 +1,4 @@
+import { cleanFormField } from "@dio/core";
 import { fingerprint } from "./crypto.server";
 import { heldStatusSql } from "./held-letters.server";
 import { relayOutage } from "./message-copy";
@@ -41,7 +42,7 @@ function claimKey(secret: string, { sender, address }: SendRequest, office: stri
   const street = [c.primaryNumber, c.streetPredirection, c.streetName, c.streetSuffix, c.streetPostdirection].filter(Boolean).join(" ");
   return fingerprint(secret, "send-claim", [
     office, sender.email.trim().toLowerCase(), sender.firstName.trim(), sender.lastName.trim(),
-    subject, body, street, c.zipcode?.slice(0, 5),
+    cleanFormField("$SUBJECT", subject), cleanFormField("$MESSAGE", body), street, c.zipcode?.slice(0, 5),
   ]);
 }
 

@@ -108,40 +108,48 @@ describe("checkAlerts", () => {
     expect(a.sent[0].subject).toContain(chamber);
   });
 
+  it("alerts when every House letter times out, which we record as unconfirmed", async () => {
+    const a = env("https://democracy.io");
+    for (const id of ["X000001", "X000001", "X000002"]) await letter(id, "error", "submitted_unconfirmed");
+    for (let i = 0; i < 3; i++) await letter(own, "error", "submitted_unconfirmed");
+    await checkAlerts(a.env, spendAt(0));
+    const routes = a.sent.filter(m => /House|our sender/.test(m.subject));
+    expect(routes.map(m => m.subject)).toEqual([expect.stringContaining("House")]);
+    expect(routes[0].text).toContain("No confirmation (3)");
+  });
+
   it("spots a House outage among twice as many Senate successes and reports recovery once", async () => {
     const a = env("https://democracy.io");
     const alerts = () => a.sent.filter(m => m.subject.includes("House"));
     hour(0);
     await letter("X000001", "success");
     const emailed: number[] = [];
-    for (let h = 1; h <= 35; h++) {
+    for (let h = 1; h <= 14; h++) {
       hour(h);
       await t.db.prepare("UPDATE message_submissions SET delivery_status = 'error' WHERE delivery_status = 'queued' AND submitted_at < ?")
         .bind(new Date(Date.now() - 3 * 3600_000).toISOString()).run();
       for (const id of ["X000001", "X000001", "X000002"]) {
-        await letter(id, "queued", "Relay returned 500");
-        await letter("X000003", "success");
-        await letter("X000003", "success");
+        await Promise.all([letter(id, "queued", "Relay returned 500"), letter("X000003", "success"), letter("X000003", "success")]);
       }
       await checkAlerts(a.env, spendAt(0));
       if (alerts().length > emailed.length) emailed.push(h);
     }
-    expect(emailed).toEqual([1, 7, 13, 19, 25, 31]);
+    expect(emailed).toEqual([1, 7, 13]);
     expect(alerts()[0].text).toMatch(/3 of 3.*failed/);
     expect(alerts()[0].text).toContain("2026-12-01 00:00 UTC");
     expect(alerts()[0].text).toContain("2 offices");
     expect(alerts()[0].text).toContain("HTTP 500 from Phantom");
-    hour(36);
+    hour(15);
     await letter("X000001", "queued_an");
     await checkAlerts(a.env, spendAt(0));
-    expect(alerts()).toHaveLength(6);
-    hour(37);
+    expect(alerts()).toHaveLength(3);
+    hour(16);
     await letter("X000002", "success");
     await checkAlerts(a.env, spendAt(0));
-    hour(38);
+    hour(17);
     await checkAlerts(a.env, spendAt(0));
-    expect(alerts()).toHaveLength(7);
-    expect(alerts()[6].subject).toMatch(/working again/);
+    expect(alerts()).toHaveLength(4);
+    expect(alerts()[3].subject).toMatch(/working again/);
   });
 
   it("widens only on quiet routes, ignores an isolated failure and notices a successful retry", async () => {

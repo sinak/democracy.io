@@ -196,7 +196,8 @@ function closingWithName(line: string): { closing: string; rest: string } | null
  * keep this, so a public letter never shows more than the first name and state they chose.
  */
 export function withoutSignature(text: string, signer: Signer): string {
-  const lines = text.split("\n");
+  const lineBreak = /[\n\u0085\u2028\u2029]/g;
+  const lines = text.split(lineBreak);
   const filled = lines.map((l, i) => [l.trim(), i] as const).filter(([l]) => l);
   const n = filled.length;
   // A P.S. at the end stays; the sign-off is what's above it.
@@ -231,9 +232,11 @@ export function withoutSignature(text: string, signer: Signer): string {
       }
     }
   }
+  // Keep each remaining line's original separator in the stored letter.
+  const breaks = text.match(lineBreak) ?? [];
   return lines
-    .filter((_, i) => !drop.has(i))
-    .join("\n")
+    .map((line, i) => drop.has(i) ? "" : (breaks[i - 1] ?? "") + line)
+    .join("")
     .replace(/\n{3,}/g, "\n\n")
     .trimEnd();
 }

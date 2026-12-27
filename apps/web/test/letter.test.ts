@@ -51,6 +51,13 @@ describe("letterBody", () => {
 });
 
 describe("publicText", () => {
+  it.each(["\u2028", "\u2029", "\u0085"])("removes a signature after a Unicode line break (case %#)", (br) => {
+    const body = "1" + br + "2";
+    const signature = jo.firstName + " " + jo.lastName;
+    const stored = storedBody("", body + br + signature + br + place, jo);
+    expect(stored === "\n\n" + body).toBe(true);
+  });
+
   it("stores letters without the signature, so public views never hold the sender's name", () => {
     const stored = storedBody("Dear Senator Durbin,", "Please protect public lands.\n\nMy family hikes there.");
     expect(stored).toBe("Dear Senator Durbin,\n\nPlease protect public lands.\n\nMy family hikes there.");

@@ -115,7 +115,7 @@ async function sendOnce(env: AlertEnv, key: string, subject: string, text: strin
 const ROUTES = { house: "House delivery via Phantom", senate: "Senate delivery via Phantom", sender: "Delivery through our sender" };
 const EXCLUDED = new Set([
   "no_form", "no_form_definition", "captcha_retry", "captcha_required", "captcha_failed",
-  "missing_fields", "missing_topic", "over_limit", "submitted_unconfirmed",
+  "missing_fields", "missing_topic", "over_limit",
 ]);
 
 interface Attempt {
@@ -134,6 +134,7 @@ function failureType({ category, error }: Attempt) {
     if (code[2] === "502") return "HTTP 502 from the relay";
     return `HTTP ${code[2]} from Phantom`;
   }
+  if (category === "submitted_unconfirmed") return "No confirmation";
   if (category === "relay") return "Could not reach the sending service";
   if (category === "form_fill") return "Could not fill out the office form";
   if (category === "bot_wall") return "The office blocked automated visits";
@@ -182,6 +183,8 @@ async function routeAlerts(env: AlertEnv) {
     if (noFormOffice(row.office) || EXCLUDED.has(row.category)) continue;
     if (row.status === "queued" && !/^(Relay|Sender) (returned|unreachable)\b/.test(row.error ?? "")) continue;
     const route = ownSenderOffice(row.office) ? "sender" : index.byBioguideId(row.office)?.chamber;
+    // Our sender often can't tell. From Phantom it means a timeout or an odd answer, so a whole route of them is an outage.
+    if (route === "sender" && row.category === "submitted_unconfirmed") continue;
     if (route) attempts[route].push(row);
   }
 

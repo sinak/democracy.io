@@ -2,11 +2,9 @@ import { stateByCode } from "@dio/core";
 import { classifyCopies } from "./copies";
 import { csvCell } from "./csv";
 import { publish } from "./trend";
-import type { Position } from "./asks.server";
 
 export interface AskCount {
   label: string;
-  position: Exclude<Position, "none">;
   letters: number;
 }
 export interface StateCount { state: string; letters: number }
@@ -43,7 +41,6 @@ interface Letter {
   state: string | null;
   body: string;
   label: string | null;
-  position: Position | null;
 }
 
 const byLetters = (a: { letters: number }, b: { letters: number }) => b.letters - a.letters;
@@ -56,12 +53,12 @@ export const inRange = `submitted_at >= date(?1,'-1 day') AND submitted_at < dat
 function breakdown(rows: Letter[]): Breakdown & { asks: AskCount[] } {
   const states = new Map<string, number>();
   const asks = new Map<string, AskCount>();
-  for (const { state, position, label } of rows) {
+  for (const { state, label } of rows) {
     const code = state && stateByCode(state)?.code;
     if (code) states.set(code, (states.get(code) ?? 0) + 1);
-    if (label && position && position !== "none") {
-      const key = position + ":" + label;
-      const ask = asks.get(key) ?? { label, position, letters: 0 };
+    if (label) {
+      const key = label.toLowerCase();
+      const ask = asks.get(key) ?? { label, letters: 0 };
       ask.letters++;
       asks.set(key, ask);
     }
@@ -94,7 +91,7 @@ async function lettersFor(db: D1Database, from: string, to: string) {
   const rows: Letter[] = [];
   // Page the result to keep each D1 response small even for long letters.
   for (;;) {
-    const page = await db.prepare(`SELECT r.area, r.issue, r.state, r.body, a.label, l.position
+    const page = await db.prepare(`SELECT r.area, r.issue, r.state, r.body, a.label
       FROM report_submissions r LEFT JOIN letter_asks l ON l.batch_id=r.batch_id
       LEFT JOIN asks a ON a.id=l.ask_id
       WHERE ${inRange} GROUP BY r.batch_id ORDER BY r.batch_id LIMIT 500 OFFSET ?3`)
@@ -146,7 +143,10 @@ export async function reportStats(db: D1Database, month: string): Promise<Report
     if (month < "2027-02") continue;
     for (const id of [r.area, r.issue]) if (id) previous.set(id, (previous.get(id) ?? 0) + r.n);
   }
-  return { month, previous: publish(last), ...await topicBreakdowns(db, from, monthStart(month, 1), previous) };
+  const stats = await topicBreakdowns(db, from, monthStart(month, 1), previous);
+  // Jump alerts use issue-level requests too. Monthly editions list them only once, by area.
+  for (const topic of stats.topics) if (topic.kind === "issue") topic.asks = [];
+  return { month, previous: publish(last), ...stats };
 }
 
 export async function reportSuggestions(db: D1Database, month: string) {

@@ -1,5 +1,6 @@
+import { redirect } from "react-router";
 import { productionSite, sendOnce, type AlertEnv } from "./alerts.server";
-import { asksPending } from "./asks.server";
+import { asksPending, checkAskLabel } from "./asks.server";
 import { getUser } from "./auth.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { isAdmin } from "./issues.server";
@@ -58,6 +59,9 @@ export async function readReport(env: { DB: D1Database; SESSION_SECRET?: string 
   }
   const r = await getReport(env.DB, month, token !== null, now);
   if (!r) throw missing();
+  if (token !== null && r.status === "approved" && r.publish_at && r.publish_at <= now.toISOString()) {
+    throw redirect("/reports/" + month, { status: 302, headers: { "Cache-Control": "private, no-store" } });
+  }
   // Don't serialize the model, validation material or the scheduled release time.
   const { headline, dek, sections, stats } = r;
   return { month, headline, dek, sections, stats, briefs: r.briefs.map(({ slug, sources }) => ({ slug, sources })) };
@@ -101,29 +105,36 @@ export async function draftReport(db: D1Database, month: string, cfg: StoryConfi
 }
 
 export async function saveReport(db: D1Database, r: Edition, form: FormData) {
-  const field = (key: string, max: number) => cleanText(form.get(key), max);
-  r.headline = field("headline", 100);
-  r.dek = field("dek", 260);
-  if (!r.headline || !r.dek) return false;
-  for (const [i, section] of r.sections.entries()) {
-    section.heading = field(`heading-${i}`, 100);
-    section.paragraphs = section.paragraphs.map((_, j) => field(`paragraph-${i}-${j}`, 500));
-    if (!section.heading || section.paragraphs.some(p => !p)) return false;
+  let error = "";
+  const field = (key: string, name: string, max: number) => {
+    const raw = form.get(key);
+    const value = cleanText(raw, max);
+    if (!value && !error) error = cleanText(raw, Infinity) ? `${name} must be at most ${max} characters.` : `${name} is required.`;
+    return value;
+  };
+  const draft = structuredClone(r);
+  draft.headline = field("headline", "Headline", 100);
+  draft.dek = field("dek", "Dek", 260);
+  for (const [i, section] of draft.sections.entries()) {
+    const name = `Section ${i + 1}`;
+    section.heading = field(`heading-${i}`, `${name} heading`, 100);
+    section.paragraphs = section.paragraphs.map((_, j) => field(`paragraph-${i}-${j}`, `${name} paragraph ${j + 1}`, 500));
   }
-  for (const t of r.stats.topics) {
+  if (error) return { error };
+  for (const t of draft.stats.topics) {
     const merged = new Map<string, typeof t.asks[number]>();
     for (const [i, ask] of t.asks.entries()) {
-      const label = field(`ask-${t.slug}-${i}`, 90);
-      if (!label || /[@<>“”"]|https?:|\d{6}/i.test(label)) return false;
-      // Never combine opposite positions or add back a hidden count.
-      const key = ask.position + ":" + label.toLowerCase();
+      const result = checkAskLabel(form.get(`ask-${t.slug}-${i}`));
+      if ("error" in result) return { error: `${t.name} request ${i + 1}. ${result.error}` };
+      const { label } = result;
+      const key = label.toLowerCase();
       const prior = merged.get(key);
       if (prior) prior.letters = publish(prior.letters + ask.letters)!;
       else merged.set(key, { ...ask, label });
     }
     t.asks = [...merged.values()].sort((a,b) => b.letters - a.letters);
   }
-  return replaceDraft(db, r.month, r.updated_at, content(r));
+  return replaceDraft(db, r.month, r.updated_at, content(draft));
 }
 
 export async function changePublication(db: D1Database, r: Edition, intent: "now" | "schedule" | "unpublish", now = new Date()) {

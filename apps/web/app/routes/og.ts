@@ -13,6 +13,7 @@ import { hasEnded } from "~/lib/campaign-end";
 import { waitUntil } from "cloudflare:workers";
 import { captureException } from "@sentry/cloudflare";
 import { stateBySlug } from "@dio/core";
+import { monthName } from "~/components/report";
 import type { Route } from "./+types/og";
 import { env, siteUrl } from "~/lib/config.server";
 import { getCampaignBySlug, campaignCount, publicOrganizer } from "~/lib/campaigns.server";
@@ -58,7 +59,7 @@ async function findCard(kind: string, key: string): Promise<Found> {
       const { headline, dek } = report;
       return {
         key, version: ogVersion(key, headline, dek), cacheControl: SHORT,
-        draw: async () => ({ card: createElement(SiteCard, { eyebrow: "Monthly report · " + key, headline, sub: dek }) }),
+        draw: async () => ({ card: createElement(SiteCard, { eyebrow: "Monthly report · " + monthName(key), headline, sub: dek }) }),
       };
     }
     case "site": {

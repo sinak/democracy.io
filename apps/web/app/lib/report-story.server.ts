@@ -1,3 +1,4 @@
+import { billNumber } from "./asks.server";
 import { currentBriefs, type Source } from "./news.server";
 import { arr, chatJson, obj, str, type LlmConfig } from "./openrouter.server";
 import type { ReportStats } from "./report-stats.server";
@@ -31,8 +32,9 @@ and 1 to 3 paragraphs under 500 characters each. Each section covers a single to
 or an empty string for the overall totals. Include the topic name. Set cite true only when using its supplied news brief.
 News facts must come only from that brief, in that section. Never suggest that letters influenced votes or caused anything.
 Only use numbers given in the snapshot or the brief you cite. Write quantities as digits. Null means unavailable.
+Use numbered bills, laws and sections only by names found in the snapshot's requests or topics.
 Count letters, never people. These are people writing through Democracy.io, never Americans, voters or the public.
-Areas include their issues. Never infer intent from the topic. Describe the specific asks and positions if available.
+Areas include their issues. Never infer intent from the topic. Describe the specific requests if available.
 When copyShare >= 50, explicitly state in the same section that about that percentage of letters used shared text.
 Do not infer who organized a campaign. Never generalize from these letters to public opinion.`;
 
@@ -67,39 +69,86 @@ function snapshotNumbers(stats: ReportStats) {
   const allowed = new Set([stats.month.slice(0,4)]);
   function walk(v: unknown, key = "") {
     if (typeof v === "number") allowed.add(String(Math.abs(v)) + (["copyShare","change","share"].includes(key) ? "%" : ""));
-    if (typeof v === "string" && (key === "name" || key === "label")) numbers(v).forEach(n => allowed.add(n));
     if (v && typeof v === "object") for (const [k, child] of Object.entries(v)) walk(child, k);
   }
   walk(stats);
   return allowed;
 }
 
+// Legal identifiers are evidence for that name only, never for a letter count.
+const legalReference = new RegExp(
+  billNumber.source + String.raw`|\b(?:section|sec\.?|title|public law|p\.?l\.?|bill|act)\s+\d+(?:-\d+)*[a-z]?\b`, "gi",
+);
+const normalizeName = (s: string) => s.toLowerCase().replace(/^the /, "").replace(/[. ]/g, "");
+
+// Match the full title for dated laws. Drop the action verb before looking for
+// a title in a label so "Protect Clean Water Act of 1972" works in prose too.
+const datedLaw = /\b(?:[A-Z][\w-]* ){1,8}(?:Act|Law) of \d{4}\b/g;
+
+function causalClaim(text: string) {
+  // Look for an author or letter as the cause, in either active or passive voice.
+  // An infinitive after "asked Congress to" describes the request itself.
+  const author = /\b(?:letters?|writers?|democracy\.io)\b/gi;
+  const effect = /\b(?:caus\w*|prompt\w*|led to|lead to|resulted in|spurr?ed|drove|driven|forced|push\w*|sway\w*|influenc\w*|convinc\w*|persuad\w*|trigger\w*|spark\w*|chang\w* (?:the|their) vote|pressure\w*|(?:got|made) (?:congress|lawmakers|legislators|members|senators)|won|brought|tipped|inspired|helped|secured|credit(?:ed)?)\b/i;
+  const describing = /\b(?:ask\w*|urg\w*|want\w*|call\w*|request\w*|oppos\w*|sought|seek\w*|discuss\w*|mention\w*|describ\w*|cover\w*|focus\w*|concern\w*)\b/i;
+  for (const clause of text.split(/[.!?;](?:\s+|$)/)) {
+    for (const subject of clause.matchAll(author)) {
+      const before = clause.slice(0, subject.index);
+      if (/\b(?:in response to|thanks to|because of|pressure from|credit(?:ed)? to)\s+(?:\w+\s+){0,4}$/i.test(before)
+        || (effect.test(before) && /\bby\s+(?:\w+\s+){0,4}$/i.test(before))) return true;
+
+      const after = clause.slice(subject.index + subject[0].length);
+      const verb = effect.exec(after);
+      if (!verb) continue;
+      const between = after.slice(0, verb.index);
+      if (describing.test(between) || /\b(?:about|against|to|on|from|under|a|the)\s*$/i.test(between)) continue;
+      if (/\b(?:were|was|are|is|been)\s*$/i.test(between) && /^\s+by\b/i.test(after.slice(verb.index + verb[0].length))) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 export function storyProblems(stats: ReportStats, story: Story) {
   const problems = new Set<string>();
   const allowed = snapshotNumbers(stats);
+  const names = stats.topics.flatMap(t => [t.name, ...t.asks.map(a => a.label)]);
+  const references = new Set(names.flatMap(name => (name.match(legalReference) ?? []).map(normalizeName)));
+  const titles = stats.topics.flatMap(t => [t.name, ...t.asks.map(a => a.label.replace(/^\S+ /, ""))]);
+  for (const title of titles) for (const law of title.match(datedLaw) ?? []) references.add(normalizeName(law));
   function check(text: string, brief?: Brief) {
     const cited = numbers(brief?.summary ?? "");
-    for (const n of numbers(text)) {
+    function checkReference(name: string) {
+      if (!references.has(normalizeName(name))) {
+        for (const n of numbers(name)) problems.add(`Unsupported number ${n}.`);
+      }
+      return " ";
+    }
+    const prose = text.normalize("NFKC").replace(datedLaw, checkReference).replace(legalReference, checkReference);
+    for (const n of numbers(prose)) {
       if (!allowed.has(n) && !cited.includes(n)) problems.add(`Unsupported number ${n}.`);
     }
-    if (/\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million|billion|half|quarter|twice|double|triple)s?\b/i.test(text))
+    if (/\bone(?:[ -](?:thirds?|fourths?|fifths?|sixths?|sevenths?|eighths?|ninths?|tenths?|percent|per cent)\b|\s*%| (?:out of|in|of|per|to) (?:every )?\d)/i.test(text)
+      || /\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million|billion|half|quarter|twice|double|triple)s?\b/i.test(text))
       problems.add("Use digits for quantities so they can be checked.");
     if (!brief && /\b(?:voted|passed|defeated|introduced|enacted|signed into law|held a hearing|advanced|adopted|rejected|approved)\b/i.test(text))
       problems.add("Cite a supplied brief for legislative events.");
-    if (/\b(?:americans|the public|voters)\b/i.test(text)) problems.add("Refer to people writing through Democracy.io.");
-    if (/[—"“”@]|https?:|\d+[kmb]\b|[‘’][^’]+’/i.test(text)) problems.add("Remove quotations, addresses, URLs and em dashes.");
-    if (/\b(?:caus\w*|prompt\w*|led to|lead to|resulted in|spurr?ed|drove|driven|forced|push\w*|sway\w*|influenc\w*|convinc\w*|persuad\w*|trigger\w*|spark\w*|chang\w* (?:the|their) vote|in response to|thanks to|because of|pressure\w*|(?:got|made) (?:congress|lawmakers|legislators|members|senators)|won|brought|tipped|inspired|helped|secured|credit(?:ed)?)\b/i.test(text))
+    if (/\b(?:americans|voters|the public(?=$|[^\w\s]|\s+(?:writ\w*|wrote|sent|backed|voiced|responded|expressed|said|ask\w*|want\w*|support\w*|oppose\w*|call\w*|demand\w*|weigh\w*|urge\w*|is|was|has|had|are|were|and|or|to|for|in|on|from|at|about|by|of)\b))\b/i.test(text)) problems.add("Refer to people writing through Democracy.io.");
+    if (/[—"“”@]|https?:|\d+[kmb]\b|‘[^’]+’|(?:^|\s)'[^']+'/i.test(text)) problems.add("Remove quotations, addresses, URLs and em dashes.");
+    if (causalClaim(text))
       problems.add("Remove causal claims about letters and legislative action.");
   }
   const lead = story.headline + " " + story.dek;
-  check(lead);
+  check(story.headline);
+  check(story.dek);
   const mentions = (text: string, name: string) => text.toLowerCase().includes(name.toLowerCase());
   for (const s of story.sections) {
     const text = [s.heading, ...s.paragraphs].join(" ");
     const brief = s.cite ? story.briefs.find(b => b.slug === s.topic) : undefined;
     if (s.cite && !brief) problems.add("Only cite a supplied brief for this topic.");
     if (s.topic && !stats.topics.some(t => t.slug === s.topic)) problems.add("Use a topic slug from the snapshot.");
-    check(text, brief);
+    check(s.heading, brief);
+    for (const paragraph of s.paragraphs) check(paragraph, brief);
     for (const t of stats.topics) {
       if (t.slug !== s.topic && !mentions(text, t.name)) continue;
       if ((t.copyShare ?? 0) >= 50 && !text.split(/[.!?]\s+/).some(sentence =>
@@ -138,9 +187,12 @@ export async function writeStory(db: D1Database, stats: ReportStats, cfg: StoryC
     const briefs = (await currentBriefs(db, { now, limit: 200 })).filter(b => featured.has(b.slug) && b.sources.length)
       .map(({ slug, summary, sources }) => ({ slug, summary, sources }));
     let problems: string[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await chatJson(cfg, system + (problems.length ? "\nFix these problems: " + problems.join(" ") : ""),
-        { stats, briefs }, { schema, strictOnce: true, model: cfg.strongModel, fetchImpl, maxTokens: 2600, timeoutMs: 90000 }).catch(() => null);
+    let rejectedStory: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const instruction = attempt ? "\nReturn a corrected version of the rejected story that fixes every listed problem." : "";
+      const raw = await chatJson(cfg, system + instruction,
+        { stats, briefs, ...(attempt ? { rejectedStory, problems } : {}) }, { schema, strictOnce: true, model: cfg.strongModel, fetchImpl, maxTokens: 2600, timeoutMs: 90000 }).catch(() => null);
+      if (raw) rejectedStory = raw;
       const story = parseStory(raw, briefs);
       problems = story ? storyProblems(stats, story) : ["Return valid JSON with a short headline, one-sentence dek and 3 to 5 short sections."];
       if (story && !problems.length) return { ...story, model: cfg.strongModel };

@@ -40,8 +40,11 @@ export async function jumpAlerts(env: AlertEnv, now = new Date()) {
     if (usual === undefined) continue;
     const text = [
       `${topic.letters} letters over the last 7 days. Usual weekly count over the previous 12 weeks: ${publish(usual) ?? "under 5"}.`,
+      ...(since(13) < "2026-12-11T17:28:00.000Z" ? [
+        "Before December 11, 2026, we sorted letters by keyword. Better topic sorting alone could explain this jump.",
+      ] : []),
       `Shared text: ${topic.copyShare === null ? "can't tell" : topic.copyShare + "%"}.`,
-      ...topic.asks.slice(0,5).map(a => `${a.label} (${a.position}) · ${a.letters}`),
+      ...topic.asks.slice(0,5).map(a => `${a.label} · ${a.letters}`),
       ...topic.states.slice(0,5).map(s => `${s.state} · ${s.letters}`),
       `${env.SITE_URL!.replace(/\/$/, "")}/topics/${topic.slug}`,
     ];

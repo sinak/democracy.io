@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { data, Form, Link, useNavigation } from "react-router";
 import type { Route } from "./+types/admin.report";
 import { AdminNav } from "~/components/admin-nav";
 import { Page, buttonOutline, buttonPrimary, inputClass } from "~/components/site";
-import { ReportArticle } from "~/components/report";
+import { CopyCode } from "~/components/copy-code";
+import { monthName, ReportArticle } from "~/components/report";
+import { askCoverage } from "~/lib/asks.server";
 import { env, required } from "~/lib/config.server";
 import { llmFromEnv } from "~/lib/moderation.server";
-import { changePublication, draftReport, getReport, previewToken, releaseTime, requireReportsAdmin, saveReport } from "~/lib/reports.server";
+import { changePublication, draftReport, finishedMonth, getReport, previewToken, releaseTime, requireReportsAdmin, saveReport } from "~/lib/reports.server";
 import { reportSuggestions } from "~/lib/report-stats.server";
 import { storyProblems } from "~/lib/report-story.server";
 
@@ -30,11 +32,13 @@ export async function loader({ request, params: { month } }: Route.LoaderArgs) {
   const release = releaseTime(month);
   const published = !!report.publish_at && report.publish_at <= new Date().toISOString();
   const token = published ? "" : await previewToken(required("SESSION_SECRET"), month);
+  const [suggestions, coverage] = report.status === "draft"
+    ? await Promise.all([reportSuggestions(env.DB, month), askCoverage(env.DB, month)]) : [[], null];
   return {
     report, published, schedule: release.getTime() > Date.now() ? eastern(release) : null,
     preview: token && `${new URL(request.url).origin}/reports/${month}?preview=${token}`,
     warnings: storyProblems(report.stats, report),
-    suggestions: report.status === "draft" ? await reportSuggestions(env.DB, month) : [],
+    suggestions, coverage,
   };
 }
 
@@ -42,19 +46,31 @@ export async function action({ request, params: { month } }: Route.ActionArgs) {
   const r = await load(request, month);
   const form = await request.formData();
   const intent = form.get("intent");
-  const conflict = () => data({ message: "Could not save. Reload to check the current edition and check all fields." }, { status: 409 });
+  const feedback = (message: string, status = 200, values?: Record<string, string>) => data({ message, values }, { status });
+  const conflict = () => feedback("This edition changed. Reload to check the current edition.", 409);
+  const invalid = (message: string) => feedback(message, 400);
   if (form.get("revision") !== r.updated_at) return conflict();
   if (intent === "unpublish" || intent === "schedule" || intent === "now") {
+    if ((intent === "unpublish") !== (r.status === "approved")) return invalid("This publication option is unavailable.");
+    if (intent === "schedule" && releaseTime(month) <= new Date()) return invalid("The scheduled time has passed. Choose Publish now.");
     if (intent !== "unpublish" && storyProblems(r.stats, r).length && !form.has("override"))
-      return data({ message: "Review the warnings before approving." }, { status: 400 });
-    return await changePublication(env.DB, r, intent) ? { message: "Publication updated." } : conflict();
+      return invalid("Review the warnings before approving.");
+    return await changePublication(env.DB, r, intent) ? feedback("Publication updated.") : conflict();
   }
-  if (r.status !== "draft") return conflict();
-  if (intent === "rewrite" && form.get("confirm") === "yes") {
-    return await draftReport(env.DB, month, llmFromEnv(env), { revision: r.updated_at }) ? { message: "Draft regenerated." } : conflict();
+  if (r.status !== "draft") return invalid("Unpublish this edition before editing.");
+  if (intent === "rewrite") {
+    if (!finishedMonth(month)) return invalid("Wait until the month ends in UTC to start over.");
+    if (form.get("confirm") !== "yes") return invalid("Confirm that you want to discard your edits.");
+    return await draftReport(env.DB, month, llmFromEnv(env), { revision: r.updated_at }) ? feedback("Draft regenerated.") : conflict();
   }
-  if (intent === "save" && await saveReport(env.DB, r, form)) return { message: "Draft saved." };
-  return conflict();
+  if (intent !== "save") return invalid("Choose an editing action.");
+  const result = await saveReport(env.DB, r, form);
+  if (typeof result === "boolean") return result ? feedback("Draft saved.") : conflict();
+  const values: Record<string, string> = {};
+  for (const [key, value] of form) {
+    if (typeof value === "string" && /^(headline$|dek$|heading-|paragraph-|ask-)/.test(key)) values[key] = value;
+  }
+  return feedback(result.error, 400, values);
 }
 
 export default function Review({ loaderData: d, actionData }: Route.ComponentProps) {
@@ -62,43 +78,55 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
   const draft = r.status === "draft";
   const busy = useNavigation().state !== "idle";
   const [editing, setEditing] = useState("");
-  const unsaved = editing === r.updated_at;
+  const status = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { status.current?.focus(); }, [actionData]);
+  const values = actionData?.values;
+  const unsaved = editing === r.updated_at || !!values;
   const revision = <input type="hidden" name="revision" value={r.updated_at} />;
   return <Page>
     <main id="content" className="mx-auto max-w-4xl px-5 pt-8 pb-20 sm:px-8">
       <AdminNav />
       <div key={r.updated_at} className="mx-auto my-8 max-w-3xl space-y-5">
-        <h2 className="font-display text-2xl font-semibold">
-          {r.month} · {draft ? "Draft" : d.published ? "Published" : `Scheduled for ${eastern(new Date(r.publish_at!))} at 9 AM Eastern`}
-        </h2>
-        {actionData && <p role="status">{actionData.message}</p>}
+        <h1 className="font-display text-2xl font-semibold">
+          {monthName(r.month)} · {draft ? "Draft" : d.published ? "Published" : `Scheduled for ${eastern(new Date(r.publish_at!))} at 9 AM Eastern`}
+        </h1>
+        {actionData && <p ref={status} role="status" tabIndex={-1}>{actionData.message}</p>}
         {draft && r.model === "template" && <p className="bg-tint p-3">Template draft. AI writing was unavailable or failed validation.</p>}
-        {d.preview ? <label className="grid gap-1">Private reporter link · valid for 14 days
-          <input className={inputClass} readOnly onFocus={e => e.target.select()} value={d.preview} />
-        </label> : <Link to={`/reports/${r.month}`}>View published report</Link>}
+        {d.preview ? <div>
+          <p className="mb-1">Private reporter link · valid for 14 days</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] items-start gap-2">
+            <CopyCode code={d.preview} label="Private reporter link" rows={2} buttonText="Copy link" />
+          </div>
+        </div> : <Link to={`/reports/${r.month}`}>View published report</Link>}
+        {d.coverage && <section className="space-y-2">
+          <h2 className="font-semibold">Current request coverage</h2>
+          <p>{d.coverage.read} letters read for requests, including {d.coverage.none} with no specific request and {d.coverage.unusable} with unusable labels.</p>
+          <p>{d.coverage.waiting} still waiting. {d.coverage.excluded} sent before request tracking began or without text.</p>
+          {d.coverage.waiting > 0 && <p>Start over later to include the waiting letters once they’ve been read.</p>}
+        </section>}
         {d.suggestions.length > 0 && <details>
           <summary className="cursor-pointer font-medium">Suggested issues with at least 5 letters</summary>
           <ul className="my-2">{d.suggestions.map((s,i) => <li key={i}>{s.name} · {s.letters}</li>)}</ul>
           <Link to="/admin/issues">Review issues</Link> and start over to include approved issues.
         </details>}
-        {draft && <details>
+        {draft && <details open={values ? true : undefined}>
           <summary className="cursor-pointer font-medium text-link">Edit story and requests</summary>
           <Form method="post" onChange={() => setEditing(r.updated_at)} className="mt-4 grid gap-4">
             {revision}
-            <label className="grid gap-1">Headline<input required name="headline" className={inputClass} defaultValue={r.headline} maxLength={100} /></label>
-            <label className="grid gap-1">Dek<textarea required name="dek" className={inputClass} defaultValue={r.dek} maxLength={260} /></label>
+            <label className="grid gap-1">Headline<input required name="headline" className={inputClass} defaultValue={values?.headline ?? r.headline} maxLength={100} /></label>
+            <label className="grid gap-1">Dek<textarea required name="dek" className={inputClass} defaultValue={values?.dek ?? r.dek} maxLength={260} /></label>
             {r.sections.map((s,i) => <fieldset key={i} className="grid min-w-0 gap-2">
               <legend className="mb-2 font-semibold">Section {i + 1}</legend>
-              <label className="grid gap-1">Heading<input required name={`heading-${i}`} defaultValue={s.heading} maxLength={100} className={inputClass} /></label>
+              <label className="grid gap-1">Heading<input required name={`heading-${i}`} defaultValue={values?.[`heading-${i}`] ?? s.heading} maxLength={100} className={inputClass} /></label>
               {s.paragraphs.map((p,j) => <label key={j} className="grid gap-1">Paragraph {j + 1}
-                <textarea required name={`paragraph-${i}-${j}`} defaultValue={p} maxLength={500} rows={4} className={inputClass} />
+                <textarea required name={`paragraph-${i}-${j}`} defaultValue={values?.[`paragraph-${i}-${j}`] ?? p} maxLength={500} rows={4} className={inputClass} />
               </label>)}
             </fieldset>)}
-            <p>Matching labels merge within a topic and position. Only this edition changes. Check every label for private details.</p>
-            {r.stats.topics.filter(t => t.asks.length).map(t => <fieldset key={t.slug} className="grid min-w-0 gap-2">
+            <p>Matching labels merge within a policy area. Use 2 to 10 words and include the direction of the request. Only this edition changes. Check every label for private details.</p>
+            {r.stats.topics.filter(t => t.kind === "policy_area" && t.asks.length).map(t => <fieldset key={t.slug} className="grid min-w-0 gap-2">
               <legend className="font-semibold">{t.name}</legend>
-              {t.asks.map((a,i) => <label className="grid gap-1" key={i}>{a.position} · {a.letters} letters
-                <input required name={`ask-${t.slug}-${i}`} defaultValue={a.label} maxLength={90} className={inputClass} />
+              {t.asks.map((a,i) => <label className="grid gap-1" key={i}>Request {i + 1} · {a.letters} letters
+                <input required name={`ask-${t.slug}-${i}`} defaultValue={values?.[`ask-${t.slug}-${i}`] ?? a.label} maxLength={90} className={inputClass} />
               </label>)}
             </fieldset>)}
             <button className={buttonPrimary} name="intent" value="save" disabled={busy}>Save edits and check numbers</button>
@@ -127,7 +155,7 @@ export default function Review({ loaderData: d, actionData }: Route.ComponentPro
         </Form>
         {busy && <p role="status">Updating report…</p>}
       </div>
-      <ReportArticle report={r} csv={d.published ? `/reports/${r.month}.csv` : undefined} />
+      <ReportArticle nested report={r} csv={d.published ? `/reports/${r.month}.csv` : undefined} />
     </main>
   </Page>;
 }

@@ -1,4 +1,5 @@
 import { data, Form, Link, redirect, useNavigation } from "react-router";
+import { monthName } from "~/components/report";
 import type { Route } from "./+types/admin.reports";
 import { AdminNav } from "~/components/admin-nav";
 import { Page, inputClass, buttonPrimary } from "~/components/site";
@@ -40,7 +41,7 @@ export default function Reports({ loaderData: d, actionData }: Route.ComponentPr
       {actionData && <p role="alert">{actionData.error}</p>}
       <ul className="divide-y divide-line">
         {d.reports.map(r => <li className="py-4" key={r.month}>
-          <p className="text-muted">{r.month} · {!r.publish_at ? "Draft" : r.publish_at > d.now ? "Scheduled" : "Published"}</p>
+          <p className="text-muted">{monthName(r.month)} · {!r.publish_at ? "Draft" : r.publish_at > d.now ? "Scheduled" : "Published"}</p>
           <Link to={`/admin/reports/${r.month}`} className="font-display text-2xl">{r.headline}</Link>
         </li>)}
       </ul>

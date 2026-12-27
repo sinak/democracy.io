@@ -49,7 +49,8 @@ try {
   while (await tagAsks(db, cfg, { now, fetchImpl })) { /* drain the fixture queue */ }
   await draftReport(db, month, cfg, { now, fetchImpl, revision: existing?.updated_at });
   const result = await getReport(db, month, true);
-  if (result?.model !== "fixture" || !result.stats.topics[0].asks.length) throw new Error("Fixture failed validation");
+  if (result?.model !== "fixture" || !result.stats.topics.some(t =>
+    t.kind === "policy_area" && t.asks.some(a => a.label === "Expand school meal funding" && a.letters === 60))) throw new Error("Fixture failed validation");
   console.log(`Local draft ready at /admin/reports/${month}`);
 } finally {
   await proxy.dispose();

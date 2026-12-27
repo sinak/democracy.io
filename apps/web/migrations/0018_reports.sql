@@ -16,11 +16,12 @@ CREATE UNIQUE INDEX unclassified_asks ON asks(label) WHERE policy_area_id IS NUL
 CREATE TABLE letter_asks (
   batch_id TEXT PRIMARY KEY NOT NULL,
   ask_id TEXT REFERENCES asks(id),
-  position TEXT NOT NULL CHECK (position IN ('for','against','change','other','none')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('ask','none','unusable')),
   -- Reuse even a "none" answer, without storing another copy of the letter.
   policy_area_id TEXT REFERENCES issues(id),
   text_hash TEXT,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK ((outcome='ask') = (ask_id IS NOT NULL))
 );
 CREATE INDEX letter_asks_reuse ON letter_asks(policy_area_id, text_hash);
 

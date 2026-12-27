@@ -1,9 +1,17 @@
 // Run from apps/web with npx tsx --tsconfig tsconfig.cloudflare.json dev-fixtures/reports.ts, after local migrations.
+import { registerHooks } from "node:module";
 import { getPlatformProxy } from "wrangler";
-import { tagAsks } from "../app/lib/asks.server";
-import { monthStart } from "../app/lib/report-stats.server";
-import { draftReport, getReport } from "../app/lib/reports.server";
 import { reportReply } from "./report-replies.mjs";
+
+// Only Workers can load this module, and the report code never uses it here.
+registerHooks({
+  resolve: (name, context, next) => name === "cloudflare:workers"
+    ? { url: "data:text/javascript,export const env = {}; export function waitUntil() {}", shortCircuit: true }
+    : next(name, context),
+});
+const { tagAsks } = await import("../app/lib/asks.server");
+const { monthStart } = await import("../app/lib/report-stats.server");
+const { draftReport, getReport } = await import("../app/lib/reports.server");
 
 const month = process.argv[2] || monthStart(new Date().toISOString().slice(0,7), -1).slice(0,7);
 if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Use YYYY-MM");

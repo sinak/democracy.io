@@ -10,7 +10,7 @@ import { runScheduledJobs } from "../app/lib/scheduled.server";
 import { WEEKLY_DIGEST_CRON } from "../app/lib/cron";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { recordError } from "../app/lib/feedback.server";
-import { frameHeaders, frameable } from "../app/lib/embed";
+import { SECURITY_HEADERS, withResponseHeaders } from "./response";
 import { legacyRedirect, legacyRedirectHeaders, staleAssetResponse } from "../app/lib/legacy-urls";
 import { sentryOptions, type SentryEnv } from "../app/lib/sentry.server";
 
@@ -20,20 +20,6 @@ const requestHandler = createRequestHandler(
 );
 
 type WorkerEnv = Env & SentryEnv & { RELAY_URL?: string; RELAY_SECRET?: string; SENDER_URL?: string; SENDER_SECRET?: string; SESSION_SECRET?: string };
-
-const SECURITY_HEADERS: Record<string, string> = {
-  "X-Content-Type-Options": "nosniff",
-  // Only the origin, even to ourselves: paths like /sent?r=… carry signed receipts that mustn't reach request logs.
-  "Referrer-Policy": "strict-origin",
-  "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
-  // Browsers that have seen democracy.io once only ever use https. No includeSubDomains or
-  // preload yet: every subdomain would have to serve https first.
-  "Strict-Transport-Security": "max-age=15552000",
-};
-
-// Pages whose URLs carry signed tokens (an address, a receipt, a sign-in or confirm link), and
-// their .data loader requests: never stored by browsers or shared caches, signed in or not.
-const NO_STORE_PATHS = /^\/(?:write|sent|copy|sign-in|auth\/verify|confirm|welcome|account)(?:\.data|\/|$)/i;
 
 /**
  * Sentry cron monitor for each schedule in wrangler.jsonc, with the schedule in Sentry's standard
@@ -67,24 +53,7 @@ const handler = Sentry.withSentry((env: WorkerEnv) => sentryOptions(env), {
       return new Response("Cross-site form submissions aren't accepted.", { status: 403, headers: { "Content-Type": "text/plain" } });
     }
     const res = await requestHandler(request);
-    const out = new Response(res.body, res);
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
-    const url = new URL(request.url);
-    // HTML pages get their full CSP (with a nonce) from entry.server.tsx; keep it.
-    for (const [k, v] of Object.entries(frameHeaders(url))) if (k !== "Content-Security-Policy" || !out.headers.has(k)) out.headers.set(k, v);
-    // Keeps other sites' windows from holding a handle on ours. Embeds are framed, not opened, so they skip it.
-    if (!frameable(url)) out.headers.set("Cross-Origin-Opener-Policy", "same-origin");
-    if (NO_STORE_PATHS.test(url.pathname)) out.headers.set("Cache-Control", "private, no-store");
-    // The header shows whether you're signed in, so pages rendered for a
-    // signed-in visitor must never be stored by a shared cache.
-    // Share images (/og/*) are the same for everyone, so they skip both.
-    if (!new URL(request.url).pathname.startsWith("/og/")) {
-      if (/(?:^|;\s*)dio_session=/.test(request.headers.get("Cookie") ?? "")) {
-        out.headers.set("Cache-Control", "private, no-store");
-      }
-      out.headers.append("Vary", "Cookie");
-    }
-    return out;
+    return withResponseHeaders(request, res);
   },
 
   // Background deliveries when the relay or Phantom was briefly down, and resends of

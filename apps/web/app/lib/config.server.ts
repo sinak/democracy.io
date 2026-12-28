@@ -7,6 +7,10 @@ export interface AppEnv {
   DELIVERY_QUEUE?: Queue<unknown>;
   EMAIL?: { send(msg: { to: string; from: string | { name: string; email: string }; subject: string; html?: string; text?: string }): Promise<{ messageId: string }> };
   SITE_URL?: string;
+  /** Google Analytics ID, production only (docs/analytics.md). Unset: no visits are sent. */
+  GA_MEASUREMENT_ID?: string;
+  /** "1" to allow Google Analytics on localhost too. */
+  GA_DEV?: string;
   RELAY_URL?: string;
   RELAY_SECRET?: string;
   SENDER_URL?: string;

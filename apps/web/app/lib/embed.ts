@@ -138,11 +138,12 @@ export function frameable(url: URL): boolean {
 /**
  * Frame headers for a response. Only the embeddable send flow (/embed, /write
  * and /sent with embed=1) may be framed by other sites; embedded pages ignore
- * the sign-in cookie, so a frame can't act as a signed-in visitor. Everything
- * else (sign-in, account, the assistant confirm page, admin, campaign editing)
- * refuses all frames.
+ * the sign-in cookie, so a frame can't act as a signed-in visitor. Only our
+ * own pages may frame the empty visit counter. Everything else (sign-in,
+ * account, the assistant confirm page, admin, campaign editing) refuses all frames.
  */
 export function frameHeaders(url: URL): Record<string, string> {
+  if (url.pathname === "/visits-frame") return { "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'" };
   return frameable(url)
     ? { "Content-Security-Policy": "frame-ancestors *" }
     : { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'" };

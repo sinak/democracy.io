@@ -138,4 +138,5 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
 workers/app.ts adds HSTS (6 months, no subdomains or preload yet), COOP, and `Cache-Control: private, no-store` on
 pages whose URLs carry signed tokens. HTML pages get a nonce-based Content-Security-Policy from entry.server.tsx
 (app/lib/csp.ts); violations land in /admin/feedback as "CSP blocked …" errors via /api/csp-report. A new outside
-script, font, frame or fetch target needs an entry in app/lib/csp.ts, or browsers will block it.
+script, font, frame or fetch target on those pages needs an entry in app/lib/csp.ts, or browsers will block it.
+The [visit counter](analytics.md) has its own policy on `/visits-frame` only.

@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 27, 2026">
+    <ProsePage title="Privacy policy" updated="December 28, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -142,6 +142,21 @@ export default function Privacy() {
       <p>
         We count visits with Cloudflare Web Analytics, which sets no cookies and doesn't follow you to other sites. It sees which pages
         are opened and how fast they load.
+      </p>
+      <p>
+        We also use Google Analytics to count visits to our public pages. It doesn't run on pages where you write, send or copy
+        a letter, sign in or manage your account. It doesn't run in forms embedded on other sites.
+      </p>
+      <p>
+        Google gets which public pages you opened, how long you stayed and which site or link sent you. For a campaign page, Google
+        learns only that it was a campaign. Google also gets your browser and device details and your IP address.
+        It uses your IP address to work out your rough location.
+      </p>
+      <p>
+        Google Analytics sets cookies that last up to two years so it can tell a return visit from a new one.
+        Its advertising features are off. We load it in a separate, empty frame and tell it only the things listed here,
+        so what you type is never sent to it.{" "}
+        <a href="https://policies.google.com/technologies/partner-sites">How Google uses this information</a>.
       </p>
 
       <h2>Your choices</h2>

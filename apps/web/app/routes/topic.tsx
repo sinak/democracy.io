@@ -190,7 +190,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
     if (!isRouteErrorResponse(error)) reportError(error);
   }, [error]);
   return (
-    <div className="min-h-screen font-sans">
+    <div className="min-h-screen font-sans" data-visit-error="">
       <SiteHeader />
       <main id="content" tabIndex={-1} className="mx-auto max-w-[1180px] px-6 pt-12 pb-20 outline-none">
         <h1 className="font-display text-3xl font-bold">We couldn't find that topic</h1>

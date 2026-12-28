@@ -50,7 +50,8 @@ and links to the builder for colors and fonts.
 ## Framing and clickjacking
 
 - `frameHeaders` (`app/lib/embed.ts`, applied in `workers/app.ts`): only `/embed`,
-  `/write` and `/sent` with `embed=1` send `frame-ancestors *`. Every other
+  `/write` and `/sent` with `embed=1` send `frame-ancestors *`. Only our own pages
+  may frame the [visit counter](analytics.md) at `/visits-frame`. Every other
   response sends `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so sign-in,
   account, the assistant confirm page, admin and campaign editing can't be framed.
 - Embedded pages (the root loader, /write) ignore the sign-in cookie (the cookie is also `SameSite=Lax`, so

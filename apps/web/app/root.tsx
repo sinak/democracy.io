@@ -3,6 +3,7 @@ import {
   isRouteErrorResponse,
   Link,
   useLocation,
+  useMatches,
   useRouteLoaderData,
   Links,
   Meta,
@@ -23,6 +24,8 @@ import { getUser } from "~/lib/auth.server";
 import { EARLY_ERROR_SCRIPT, installErrorReporter, reportError } from "~/lib/report-error";
 import { startSentry } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
+import { measurementId } from "~/lib/visits.server";
+import { createVisits } from "~/lib/visits";
 import { FeedbackButton } from "~/components/feedback-button";
 import { useNonce } from "~/components/nonce";
 import { EmbedFrame, useEmbed } from "~/components/embed";
@@ -37,13 +40,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   // share images then come from this same deployment (production, staging or a PR preview).
   const site = new URL(request.url).origin;
   // Embedded pages never act as (or reveal) a signed-in visitor.
-  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site };
+  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site, visits: false };
   const [user, reports] = await Promise.all([
     getUser(env.DB, request).catch(() => null),
     hasReports(env.DB).catch(() => false),
   ]);
   // Only whether someone is signed in reaches every page; never the email.
-  return { reports, user: user ? { signedIn: true } : null, sentry, site };
+  return { reports, user: user ? { signedIn: true } : null, sentry, site, visits: !!measurementId(request, env) };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -122,8 +125,32 @@ function useReporting() {
   useEffect(() => notePageChange(pathname), [pathname]);
 }
 
-export default function App() {
+// Keep the last public referrer and any block for the whole document, even
+// when the root error boundary replaces App and later hands back to it.
+let visits: ReturnType<typeof createVisits> | undefined;
+
+function useVisits(enabled: boolean) {
+  const { pathname, search } = useLocation();
+  // Recheck the marker when a campaign is published or unpublished at the same URL.
+  const loaderData = useMatches().at(-1)?.loaderData;
+  useEffect(() => () => visits?.leave(), []);
+  useEffect(() => {
+    if (!enabled) return visits?.leave();
+    // Read the committed title and skip StrictMode's discarded first effect.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (document.querySelector("[data-visit-skip]")) return visits?.leave();
+      visits ??= createVisits();
+      visits.view(pathname, search, loaderData != null);
+    });
+    return () => { cancelled = true; };
+  }, [enabled, pathname, search, loaderData]);
+}
+
+export default function App({ loaderData }: Route.ComponentProps) {
   useReporting();
+  useVisits(loaderData.visits);
   // An embedded form has no Feedback button: it would float over the host site's page.
   const embed = useEmbed();
   return (

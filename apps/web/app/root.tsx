@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   isRouteErrorResponse,
   Link,
@@ -22,12 +22,12 @@ import { hasReports } from "~/lib/reports.server";
 import { getUser } from "~/lib/auth.server";
 import { EARLY_ERROR_SCRIPT, installErrorReporter, reportError } from "~/lib/report-error";
 import { startSentry } from "~/lib/diag-client";
-import type { SentryBrowserConfig } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
 import { FeedbackButton } from "~/components/feedback-button";
 import { useNonce } from "~/components/nonce";
 import { EmbedFrame, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed } from "~/lib/embed";
+import { HYDRATION_URL_SCRIPT } from "~/lib/hydration-url";
 import { LEGACY_URL_SCRIPT } from "~/lib/legacy-urls";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
@@ -57,8 +57,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const font = embedOptions?.font ?? "site";
   const preloadSans = font === "site" || font === "sans";
   const preloadSerif = font === "site";
+  const root = useRouteLoaderData<typeof loader>("root");
   // Public settings for the browser's error reporting (lib/diag-client.ts); absent when Sentry is off.
-  const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
+  const sentry = root?.sentry;
+  // The script removes both attributes, so suppress the warning and keep props stable to avoid restoring them.
+  const [initial] = useState(() => ({ url: pathname + search, origin: root?.site }));
   // Inline scripts carry the response's CSP nonce (lib/csp.ts); only the server knows it, and browsers
   // hide it from the DOM, so hydration is told not to compare it.
   const nonce = useNonce();
@@ -67,6 +70,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* First: makes the address match this page before anything reads it (lib/hydration-url.ts). */}
+        <script
+          nonce={nonce}
+          data-url={initial.url}
+          data-origin={initial.origin}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: HYDRATION_URL_SCRIPT }}
+        />
         {/* Handle legacy links, missing TextEncoderStream and stale imports before hydration. */}
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: LEGACY_URL_SCRIPT }} />
         {/* Holds errors from before our code runs, for lib/report-error.ts. */}

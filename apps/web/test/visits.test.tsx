@@ -9,7 +9,7 @@ import { createCampaign, parseCampaignForm } from "../app/lib/campaigns.server";
 import { env } from "../app/lib/config.server";
 import { cleanReferrer, cleanVisit, createVisits } from "../app/lib/visits";
 import App, { ErrorBoundary as RootError, loader as rootLoader } from "../app/root";
-import CampaignPage, { loader as campaignLoader } from "../app/routes/campaign";
+import CampaignPage, { loader as campaignLoader, meta as campaignMeta } from "../app/routes/campaign";
 import { ErrorBoundary } from "../app/routes/topic";
 
 vi.mock("cloudflare:workers", () => ({ env: { SITE_URL: "https://democracy.io", GA_MEASUREMENT_ID: "G-TEST" } }));
@@ -142,11 +142,13 @@ function clientRoot({ doc, win }: ReturnType<typeof browser>) {
   class Element extends EventTarget {
     nodeType = 1;
     ownerDocument = doc;
+    parentNode?: Element;
+    textContent = "";
     style = {};
     children = new Set<Element>();
     attributes = new Map<string, string>();
     constructor(public tagName: string) { super(); }
-    appendChild(child: Element) { this.children.add(child); }
+    appendChild(child: Element) { child.parentNode = this; this.children.add(child); }
     insertBefore(child: Element) { this.appendChild(child); }
     removeChild(child: Element) { this.children.delete(child); return child; }
     setAttribute(name: string, value: string) { this.attributes.set(name, value); }
@@ -166,9 +168,13 @@ function clientRoot({ doc, win }: ReturnType<typeof browser>) {
     }
   }
   const container = new Element("div");
+  // React hoists the campaign's title into the document head.
+  const head = new Element("head");
+  Object.defineProperty(doc, "title", { get: () => head.querySelector("title")?.textContent ?? "" });
   const iframe = doc.createElement;
   Object.assign(doc, {
-    nodeType: 9, defaultView: win,
+    nodeType: 9, defaultView: win, head,
+    getElementsByTagName: (tag: string) => [...head.children].filter(child => child.tagName === tag),
     createElement: (tag: string) => tag === "iframe" ? iframe() : new Element(tag),
     createElementNS: (_: string, tag: string) => new Element(tag),
     createTextNode: () => new Element("#text"),
@@ -283,6 +289,10 @@ describe("campaign visits", () => {
     let organizer = true;
     await setCampaign("draft", "approved");
     const missing = () => { throw new Response("Not found", { status: 404 }); };
+    function CampaignWithTitle(props: ComponentProps<typeof CampaignPage>) {
+      const title = campaignMeta(props as never).find(tag => "title" in tag)?.title;
+      return <><title>{title}</title><CampaignPage {...props} /></>;
+    }
     const router = createMemoryRouter([{
       id: "root", path: "/", Component: withProps(App as never), ErrorBoundary: withError(RootError),
       loader: () => ({ visits: true, user: null }),
@@ -290,8 +300,9 @@ describe("campaign visits", () => {
         { path: "write", Component: () => null },
         { id: "topic", path: "topics/:slug", Component: () => null, ErrorBoundary: withError(ErrorBoundary as never),
           loader: ({ params }) => params.slug === "health" ? { topic: "health" } : missing() },
-        { path: "c/:slug", Component: withProps(CampaignPage as never),
+        { path: "c/:slug", Component: withProps(CampaignWithTitle as never),
           loader: ({ params }) => loadCampaign(params.slug!, organizer) },
+        { path: "senator/:slug", loader: missing, Component: () => null },
         { path: "about", loader: missing, Component: () => null },
       ],
     }]);
@@ -352,7 +363,7 @@ describe("campaign visits", () => {
       organizer = false;
       await setCampaign("published", "approved");
       await navigate("/c/ONE/");
-      expect(events.at(-1)).toMatchObject({ page_location: site + "/c/one" });
+      expect(events.at(-1)).toMatchObject({ page_location: site + "/c/one", page_title: "One · Democracy.io" });
       const named = events.length;
       await revalidate("published", "blocked");
       expect(router.state.errors).toMatchObject({ root: { status: 404 } });
@@ -366,6 +377,25 @@ describe("campaign visits", () => {
       await navigate("/about");
       expect(document.querySelector("h1")?.textContent).toBe("Page not found");
       expect(events.at(-1)).toBe("removed");
+
+      // Leave the named view queued. Back goes from one root 404 to another.
+      await setCampaign("published", "approved");
+      const queued = events.length;
+      await navigate("/c/one");
+      expect(document.querySelector("[data-visit-campaign]")?.getAttribute("data-visit-campaign")).toBe("one");
+      await navigate("/senator/retired");
+      expect(router.state.errors).toMatchObject({ root: { status: 404 } });
+      await setCampaign("published", "blocked");
+      client.win.location = new URL("/c/one", site);
+      await act(async () => { await router.navigate(-1); });
+      expect(router.state.location.pathname).toBe("/c/one");
+      expect(router.state.errors).toMatchObject({ root: { status: 404 } });
+      await navigate("/topics/health");
+      signal();
+      expect(events.slice(queued)).toMatchObject([
+        "removed",
+        { event: "page_view", page_location: site + "/topics/health", page_title: "", page_referrer: site + "/c/campaign" },
+      ]);
     } finally {
       await act(async () => root.unmount());
       router.dispose();
@@ -494,11 +524,11 @@ it.each([
   ]);
 });
 
-it("drops the queued campaign when the root unmounts before the frame is ready", () => {
+it("drops the queued campaign when it returns a 404 before the frame is ready", () => {
   const { view, events, signal, leave } = browser();
   view("/c/old-one/?utm_source=mail", "Old One", "Old-One");
   vi.advanceTimersByTime(10);
-  leave();
+  leave("/c/old-one/");
   view("/about");
   vi.advanceTimersByTime(10);
   signal();
@@ -562,7 +592,7 @@ it("waits for activation and idle, cancels on leaving and keeps undelivered visi
   expect(frames).toHaveLength(0);
   view("/c/one", "Draft one");
   vi.advanceTimersByTime(10);
-  leave();
+  leave("/c/one");
   view("/c/two", "Draft two");
   vi.advanceTimersByTime(10);
   signal();

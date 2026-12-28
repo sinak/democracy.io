@@ -136,7 +136,6 @@ function useVisits(enabled: boolean) {
   const { pathname, search } = useLocation();
   // A campaign can change moderation status at the same URL.
   const loaderData = useMatches().at(-1)?.loaderData;
-  useEffect(() => () => visits?.leave(), []);
   useEffect(() => {
     if (!enabled) return visits?.leave(pathname);
     // Read the committed title and skip StrictMode's discarded first effect.
@@ -177,6 +176,8 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const { pathname, search } = useLocation();
   const embed = useEmbed();
   useReporting();
+  // Back can land on a blocked campaign while this boundary is already mounted.
+  useEffect(() => visits?.leave(pathname), [pathname]);
   // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
   const logged = !isRouteErrorResponse(error) || error.status >= 500;
   useEffect(() => {

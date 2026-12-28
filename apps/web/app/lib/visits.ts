@@ -199,7 +199,7 @@ export function createVisits(landingPath: string) {
     }
   }
 
-  function leave(path = window.location.pathname) {
+  function leave(path: string) {
     forgetCampaign(path);
     pause();
     remove();

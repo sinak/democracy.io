@@ -104,9 +104,12 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
 
 - **Bad release:** `npx wrangler rollback` in `apps/web` (with `CLOUDFLARE_ENV` unset), or run
   **Deploy production** with an older commit as `ref`.
-- **Back to the legacy site:** Workers → `democracy-io` → Settings → Domains & Routes → remove
-  both Custom Domains, then add proxied A records for `democracy.io` and `www` pointing to
-  209.38.77.171. Takes effect within a minute or two. Also take the two entries out of `routes`
+- **Back to the legacy site:** the legacy app has been off since 2026-12-28, so turn it back on
+  first: `ssh democracy-new 'bash /root/dio-legacy-restore.sh'` (backup of its config in
+  `/root/dio-legacy-off-20261228`). Its origin certificate expires on 2027-02-15 and may not have
+  renewed, so check it before switching. Then Workers → `democracy-io` → Settings → Domains &
+  Routes → remove both Custom Domains, then add proxied A records for `democracy.io` and `www`
+  pointing to 209.38.77.171. Takes effect within a minute or two. Also take the two entries out of `routes`
   in `wrangler.jsonc`, or the next deploy attaches them again.
 - **Database:** D1 Time Travel restores to any minute in the last 30 days:
   `npx wrangler d1 time-travel restore democracy-io --timestamp <ISO time>`.

@@ -1,14 +1,18 @@
 # Visit counts
 
 Google Analytics gets the public page path and title, time in the foreground, and the referring
-site and safe path. The first view can include short, filtered `utm_source`, `utm_medium`,
+site, including its safe path only if the first counted view is the landing page.
+The first view can include short, filtered `utm_source`, `utm_medium`,
 `utm_campaign`, `utm_term` and `utm_content` values. Later views refer to the last counted page
 without those tags.
 
-We count a campaign only while anyone can open it. We skip drafts, disabled campaigns and
-campaigns blocked by moderation, even for the organizer. Public campaigns all appear as
-`/c/campaign` with the title “Campaign”. We send only the origin of an external referrer
-and discard all UTM tags on campaign pages, even on the first view. They never carry over.
+Published, approved campaigns use the stored slug and page title, even after their end date.
+They follow the same rules for tags and referrers as other public pages.
+
+Pending, limited and archived campaigns appear as `/c/campaign` with the title “Campaign”,
+as does the slug `campaign` itself. We send only the origin of an external referrer and discard
+all UTM tags. We skip drafts, disabled campaigns and campaigns blocked by moderation, even for
+the organizer.
 
 Google also receives browser and device information and the IP address, and sets analytics cookies.
 Advertising features are off.
@@ -26,6 +30,9 @@ depends on how the code behaves. The browser doesn't prevent Google's code from 
 The app sends cleaned events to the ready frame synchronously so the last interval can reach it
 before removal. The frame sets the clean page details before configuring the tag and on every
 view. Leaving for an uncounted page removes the frame. A blocked tag stops counting for that load.
+
+The campaign loader decides whether to name, group or skip the page. If a campaign stops
+being named, we drop its unsent events and replace its URL in referrers with `/c/campaign`.
 
 To add a page, review its path and title for private data, update the allowlist in
 `apps/web/app/lib/visits.ts` and test both allowed and rejected examples in `apps/web/test/visits.test.tsx`.

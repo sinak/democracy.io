@@ -149,7 +149,8 @@ export default function Privacy() {
       </p>
       <p>
         Google gets which public pages you opened, how long you stayed and which site or link sent you.
-        For a campaign page, we tell Google only that it was a campaign, not which one.
+        If a campaign is published and we've approved it, we tell Google which campaign page you opened.
+        We report other public campaigns only as "a campaign".
         Google also gets your browser and device details and your IP address. It uses your IP address to work out your rough location.
       </p>
       <p>

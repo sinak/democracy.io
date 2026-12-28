@@ -125,24 +125,27 @@ function useReporting() {
   useEffect(() => notePageChange(pathname), [pathname]);
 }
 
+// A 404 can delay App's first mount until after navigation.
+const landingPath = typeof window === "undefined" ? "" : window.location.pathname;
+
 // Keep the last public referrer and any block for the whole document, even
 // when the root error boundary replaces App and later hands back to it.
 let visits: ReturnType<typeof createVisits> | undefined;
 
 function useVisits(enabled: boolean) {
   const { pathname, search } = useLocation();
-  // Recheck the marker when a campaign is published or unpublished at the same URL.
+  // A campaign can change moderation status at the same URL.
   const loaderData = useMatches().at(-1)?.loaderData;
-  useEffect(() => () => visits?.leave(), []);
   useEffect(() => {
-    if (!enabled) return visits?.leave();
+    if (!enabled) return visits?.leave(pathname);
     // Read the committed title and skip StrictMode's discarded first effect.
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      if (document.querySelector("[data-visit-skip]")) return visits?.leave();
-      visits ??= createVisits();
-      visits.view(pathname, search, loaderData != null);
+      if (document.querySelector("[data-visit-skip]")) return visits?.leave(pathname);
+      const campaign = document.querySelector("[data-visit-campaign]")?.getAttribute("data-visit-campaign");
+      visits ??= createVisits(landingPath);
+      visits.view(pathname, search, loaderData != null, campaign);
     });
     return () => { cancelled = true; };
   }, [enabled, pathname, search, loaderData]);
@@ -173,6 +176,8 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const { pathname, search } = useLocation();
   const embed = useEmbed();
   useReporting();
+  // Back can land on a blocked campaign while this boundary is already mounted.
+  useEffect(() => visits?.leave(pathname), [pathname]);
   // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
   const logged = !isRouteErrorResponse(error) || error.status >= 500;
   useEffect(() => {

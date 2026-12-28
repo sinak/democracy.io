@@ -131,7 +131,8 @@ let visits: ReturnType<typeof createVisits> | undefined;
 
 function useVisits(enabled: boolean) {
   const { pathname, search } = useLocation();
-  const loaded = useMatches().at(-1)?.loaderData != null;
+  // Recheck the marker when a campaign is published or unpublished at the same URL.
+  const loaderData = useMatches().at(-1)?.loaderData;
   useEffect(() => () => visits?.leave(), []);
   useEffect(() => {
     if (!enabled) return visits?.leave();
@@ -139,12 +140,12 @@ function useVisits(enabled: boolean) {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      if (document.querySelector("[data-visit-error]")) return visits?.leave();
+      if (document.querySelector("[data-visit-skip]")) return visits?.leave();
       visits ??= createVisits();
-      visits.view(pathname, search, loaded);
+      visits.view(pathname, search, loaderData != null);
     });
     return () => { cancelled = true; };
-  }, [enabled, pathname, search, loaded]);
+  }, [enabled, pathname, search, loaderData]);
 }
 
 export default function App({ loaderData }: Route.ComponentProps) {

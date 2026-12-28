@@ -1,13 +1,14 @@
 import type { AppEnv } from "./config.server";
+import { CANONICAL_HOST } from "./legacy-urls";
 
 export function measurementId(request: Request, env: Pick<AppEnv, "SITE_URL" | "GA_MEASUREMENT_ID" | "GA_DEV">) {
   const id = env.GA_MEASUREMENT_ID;
   if (!id || !/^G-[A-Z0-9]+$/.test(id) || !env.SITE_URL || !URL.canParse(env.SITE_URL)) return null;
   const url = new URL(request.url);
   if (url.origin !== new URL(env.SITE_URL).origin || url.searchParams.getAll("embed").includes("1")) return null;
-  // Wrangler dev inherits production vars, and .dev.vars can point SITE_URL at the dev server.
-  const local = /^(?:127\.0\.0\.1|\[::1\]|(?:.*\.)?localhost)\.?$/.test(url.hostname);
-  return local && env.GA_DEV !== "1" ? null : id;
+  // Wrangler dev inherits production vars, even when .dev.vars overrides SITE_URL.
+  if (url.origin !== `https://${CANONICAL_HOST}` && env.GA_DEV !== "1") return null;
+  return id;
 }
 
 // Runs only in /visits-frame. Give automatic events the same clean page as our

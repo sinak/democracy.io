@@ -148,9 +148,9 @@ export default function Privacy() {
         a letter, sign in or manage your account. It doesn't run in forms embedded on other sites.
       </p>
       <p>
-        Google gets which public pages you opened, how long you stayed and which site or link sent you. For a campaign page, Google
-        learns only that it was a campaign. Google also gets your browser and device details and your IP address.
-        It uses your IP address to work out your rough location.
+        Google gets which public pages you opened, how long you stayed and which site or link sent you.
+        For a campaign page, we tell Google only that it was a campaign, not which one.
+        Google also gets your browser and device details and your IP address. It uses your IP address to work out your rough location.
       </p>
       <p>
         Google Analytics sets cookies that last up to two years so it can tell a return visit from a new one.

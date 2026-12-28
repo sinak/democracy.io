@@ -1,8 +1,10 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { createMemoryRouter, Outlet, RouterProvider, useLocation, useMatches } from "react-router";
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { createMemoryRouter, RouterProvider, UNSAFE_withComponentProps as withProps, UNSAFE_withErrorBoundaryProps as withError } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanReferrer, cleanVisit, createVisits } from "../app/lib/visits";
-import { loader as rootLoader } from "../app/root";
+import App, { ErrorBoundary as RootError, loader as rootLoader } from "../app/root";
+import CampaignPage from "../app/routes/campaign";
 import { ErrorBoundary } from "../app/routes/topic";
 
 vi.mock("cloudflare:workers", () => ({ env: { SITE_URL: "https://democracy.io", GA_MEASUREMENT_ID: "G-TEST" } }));
@@ -29,7 +31,7 @@ describe("public pages", () => {
     }
     expect(clean("/c/private-draft", false)).toBeNull();
     expect(clean("/c/Old-Campaign")?.path).toBe("/c/campaign");
-    expect(cleanVisit("/c/private-draft/", "", "Unpublished", true, true)).toEqual({ path: "/c/campaign", title: "Campaign", query: "" });
+    expect(cleanVisit("/c/one/", "?utm_source=one&utm_campaign=one", "One", true, true)).toEqual({ path: "/c/campaign", title: "Campaign", query: "" });
   });
 
   it("excludes private, embedded, preview and unknown paths", () => {
@@ -68,34 +70,6 @@ it("exposes only a switch in the root loader and disables it for embeds", async 
   expect(data.visits).toBe(true);
   expect(JSON.stringify(data)).not.toContain("G-TEST");
   expect((await root("/?embed=1")).visits).toBe(false);
-});
-
-it("React Router clears the leaf loader data when the topic boundary handles a 404", async () => {
-  function Root() {
-    const { pathname } = useLocation();
-    const loaded = useMatches().at(-1)?.loaderData != null;
-    return <><span>{clean(pathname, loaded)?.path ?? "skipped"}</span><Outlet /></>;
-  }
-  const router = createMemoryRouter([{
-    path: "/", Component: Root, children: [{
-      id: "topic", path: "topics/:slug", Component: () => null, ErrorBoundary,
-      loader({ params }) {
-        if (params.slug !== "health") throw new Response("Not found", { status: 404 });
-        return { topic: { slug: "health" } };
-      },
-    }],
-  }]);
-  try {
-    await router.navigate("/topics/health");
-    expect(renderToStaticMarkup(<RouterProvider router={router} />)).toContain("<span>/topics/health</span>");
-    await router.navigate("/topics/whatever-was-typed");
-    const html = renderToStaticMarkup(<RouterProvider router={router} />);
-    expect(html).toContain("find that topic");
-    expect(html).toContain("<span>skipped</span>");
-    expect(router.state.errors).toMatchObject({ topic: { status: 404 } });
-  } finally {
-    router.dispose();
-  }
 });
 
 // A detached frame can't receive later messages. Record removal in the same
@@ -154,6 +128,119 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// No DOM library in the test runner. Let React DOM commit to a small tree so
+// querySelector sees only attributes on nodes still mounted by the router.
+function clientRoot({ doc, win }: ReturnType<typeof browser>) {
+  class Element extends EventTarget {
+    nodeType = 1;
+    ownerDocument = doc;
+    style = {};
+    children = new Set<Element>();
+    attributes = new Set<string>();
+    constructor(public tagName: string) { super(); }
+    appendChild(child: Element) { this.children.add(child); }
+    insertBefore(child: Element) { this.appendChild(child); }
+    removeChild(child: Element) { this.children.delete(child); return child; }
+    setAttribute(name: string) { this.attributes.add(name); }
+    removeAttribute(name: string) { this.attributes.delete(name); }
+    get firstChild() { return this.children.values().next().value; }
+    set innerHTML(html: string) {
+      if (html === "<script></script>") this.appendChild(new Element("script"));
+    }
+    querySelector(selector: string): Element | null {
+      if (this.tagName === selector || (selector.startsWith("[") && this.attributes.has(selector.slice(1, -1)))) return this;
+      for (const child of this.children) {
+        const found = child.querySelector(selector);
+        if (found) return found;
+      }
+      return null;
+    }
+  }
+  const container = new Element("div");
+  const iframe = doc.createElement;
+  Object.assign(doc, {
+    nodeType: 9, defaultView: win,
+    createElement: (tag: string) => tag === "iframe" ? iframe() : new Element(tag),
+    createElementNS: (_: string, tag: string) => new Element(tag),
+    createTextNode: () => new Element("#text"),
+    querySelector: (selector: string) => container.querySelector(selector),
+  });
+  Object.assign(win, { HTMLIFrameElement: class {} });
+  vi.stubGlobal("matchMedia", () => new EventTarget());
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return createRoot(container as unknown as HTMLElement);
+}
+
+it("counts once in StrictMode and stops for private pages and both error boundaries", async () => {
+  const client = browser();
+  const root = clientRoot(client);
+  const { frames, events, signal } = client;
+  let status = "draft", moderation = "approved";
+  const missing = () => { throw new Response("Not found", { status: 404 }); };
+  const router = createMemoryRouter([{
+    id: "root", path: "/", Component: withProps(App as never), ErrorBoundary: withError(RootError),
+    loader: () => ({ visits: true, user: null }),
+    children: [
+      { path: "write", Component: () => null },
+      { id: "topic", path: "topics/:slug", Component: () => null, ErrorBoundary: withError(ErrorBoundary as never),
+        loader: ({ params }) => params.slug === "health" ? { topic: "health" } : missing() },
+      { path: "c/:slug", Component: withProps(CampaignPage as never),
+        loader: () => ({ c: { slug: "one", title: "One", status, moderation }, isOrganizer: true, count: { people: 0 }, letters: [], site }) },
+      { path: "about", loader: missing, Component: () => null },
+    ],
+  }]);
+  async function navigate(path: string) {
+    await act(async () => { await router.navigate(path); });
+    vi.advanceTimersByTime(10);
+  }
+  async function revalidate(nextStatus: string, nextModeration = "approved") {
+    status = nextStatus;
+    moderation = nextModeration;
+    await act(async () => { await router.revalidate(); });
+    vi.advanceTimersByTime(10);
+  }
+  try {
+    await router.navigate("/topics/health");
+    await act(async () => root.render(<StrictMode><RouterProvider router={router} /></StrictMode>));
+    vi.advanceTimersByTime(10);
+    expect(frames).toHaveLength(1);
+    signal();
+    expect(events).toMatchObject([{ event: "page_view", page_location: site + "/topics/health" }]);
+    await navigate("/write");
+    expect(events.at(-1)).toBe("removed");
+    await navigate("/topics/unknown");
+    expect(router.state.errors).toMatchObject({ topic: { status: 404 } });
+    expect(router.state.loaderData.topic).toBeUndefined();
+    expect(document.querySelector("h1")?.textContent).toContain("find that topic");
+    expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
+    expect(frames).toHaveLength(1);
+
+    await navigate("/c/one");
+    expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
+    expect(frames).toHaveLength(1);
+    await revalidate("published");
+    expect(frames).toHaveLength(2);
+    signal();
+    expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/c/campaign" });
+    await revalidate("draft");
+    expect(events.at(-1)).toBe("removed");
+    await revalidate("disabled");
+    await revalidate("published", "blocked");
+    expect(frames).toHaveLength(2);
+
+    await navigate("/topics/health");
+    expect(frames).toHaveLength(3);
+    signal();
+    expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/topics/health" });
+    await navigate("/about");
+    expect(document.querySelector("h1")?.textContent).toBe("Page not found");
+    expect(events.at(-1)).toBe("removed");
+  } finally {
+    await act(async () => root.unmount());
+    router.dispose();
+  }
+});
+
 it("queues until our frame is ready, counts once per path and carries first-view tags only", () => {
   const { view, frames, signal, events } = browser();
   view("/?utm_source=mail&street=a#secret", "Home");
@@ -163,6 +250,7 @@ it("queues until our frame is ready, counts once per path and carries first-view
   expect(frames).toHaveLength(0);
   vi.advanceTimersByTime(50);
   expect(frames[0]).toMatchObject({ src: "/visits-frame", referrerPolicy: "no-referrer", "aria-hidden": "true", tabIndex: -1 });
+  frames[0].onload!();
   view("/topics/health?utm_source=other", "Health");
   signal("ready", "https://other.test");
   signal("ready", site, new EventTarget());
@@ -206,14 +294,16 @@ it("sends each visible interval once before removal, then counts a return from /
 
 it("normalizes a trailing slash but distinguishes two campaign pages before masking", () => {
   const { view, events, signal } = browser();
-  view("/c/one");
+  view("/c/one?utm_campaign=one&utm_source=mail");
   view("/c/one/");
   view("/c/two");
+  view("/about?utm_campaign=one");
   vi.advanceTimersByTime(10);
   signal();
   expect(events).toMatchObject([
-    { page_location: "https://democracy.io/c/campaign", page_title: "Campaign", page_referrer: "https://news.test/story" },
+    { page_location: "https://democracy.io/c/campaign", page_title: "Campaign", page_referrer: "https://news.test" },
     { page_location: "https://democracy.io/c/campaign", page_title: "Campaign", page_referrer: "https://democracy.io/c/campaign" },
+    { page_location: "https://democracy.io/about", page_referrer: "https://democracy.io/c/campaign" },
   ]);
 });
 

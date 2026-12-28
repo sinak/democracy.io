@@ -3,7 +3,13 @@
 Google Analytics gets the public page path and title, time in the foreground, and the referring
 site and safe path. The first view can include short, filtered `utm_source`, `utm_medium`,
 `utm_campaign`, `utm_term` and `utm_content` values. Later views refer to the last counted page
-without those tags. Campaigns all appear as `/c/campaign` with the title “Campaign”.
+without those tags.
+
+We count a campaign only while anyone can open it. We skip drafts, disabled campaigns and
+campaigns blocked by moderation, even for the organizer. Public campaigns all appear as
+`/c/campaign` with the title “Campaign”. We send only the origin of an external referrer
+and discard all UTM tags on campaign pages, even on the first view. They never carry over.
+
 Google also receives browser and device information and the IP address, and sets analytics cookies.
 Advertising features are off.
 
@@ -28,7 +34,8 @@ A parameterized page must return loader data. Check that its error page is skipp
 ## Turning it off and testing
 
 Remove `GA_MEASUREMENT_ID` from the production vars in `apps/web/wrangler.jsonc` and redeploy.
-Staging omits it. Requests must match the origin of `SITE_URL`. Local hosts also require `GA_DEV=1`.
+Staging omits it. The request origin must always match the origin of `SITE_URL`.
+Any origin other than `https://democracy.io` also requires `GA_DEV=1`.
 
 Run `npm run test --workspace apps/web -- visits` for an offline check, including the served script.
 Leave `GA_DEV` unset for ordinary development. For a browser check, first intercept requests in

@@ -31,11 +31,16 @@ describe("analytics switch", () => {
     }
   });
 
-  it.each(["localhost", "127.0.0.1", "[::1]", "web.localhost"])("requires an explicit opt-in at %s", host => {
-    const local = { ...env, SITE_URL: `http://${host}:5173` };
-    const request = new Request(local.SITE_URL);
-    expect(measurementId(request, local)).toBeNull();
-    expect(measurementId(request, { ...local, GA_DEV: "1" })).toBe("G-TEST");
+  it.each([
+    "http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "http://web.localhost:5173",
+    "http://192.168.1.2:5173", "http://macbook.local:5173", "https://tunnel.test",
+    "http://democracy.io", "https://democracy.io:5173", "https://staging.democracy.io",
+  ])("requires an explicit opt-in at %s even when SITE_URL matches", origin => {
+    const dev = { ...env, SITE_URL: origin };
+    const request = new Request(origin);
+    expect(measurementId(request, dev)).toBeNull();
+    expect(measurementId(request, { ...dev, GA_DEV: "1" })).toBe("G-TEST");
+    expect(measurementId(request, { ...env, GA_DEV: "1" })).toBeNull();
   });
 });
 
@@ -62,8 +67,8 @@ it.each(["", "other=a; dio_session=abc"])("preserves the frame's own headers thr
     "cache-control": "private, no-store, no-transform",
     "referrer-policy": "no-referrer",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' https://www.googletagmanager.com; ` +
-      "connect-src https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; " +
-      "img-src https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; " +
+      "connect-src https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com; " +
+      "img-src https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com; " +
       "frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
   });
   expect(routeTemplate("/visits-frame")).toBe("/visits-frame");
@@ -104,7 +109,7 @@ async function runFrame() {
 it("signals the tag's load or failure only to our origin", async () => {
   const { tag, posts, body } = await runFrame();
   expect(tag.src).toBe("https://www.googletagmanager.com/gtag/js?id=G-TEST");
-  expect(body.style).toMatchObject({ height: "10000px" });
+  expect(body).toMatchObject({ id: "visits-frame", style: { height: "10000px" } });
   expect(posts).toEqual([]);
   tag.onload!(new Event("load"));
   expect(posts).toEqual([[{ type: "democracy-io:visits-ready" }, site]]);

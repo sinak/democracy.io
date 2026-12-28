@@ -6,7 +6,7 @@ export function loader({ request }: { request: Request }) {
   const id = measurementId(request, env);
   if (!id) return new Response(null, { status: 404 });
   const nonce = makeNonce();
-  const hosts = "https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com";
+  const hosts = "https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://www.googletagmanager.com";
   const csp = [
     "default-src 'none'",
     `script-src 'nonce-${nonce}' https://www.googletagmanager.com`,

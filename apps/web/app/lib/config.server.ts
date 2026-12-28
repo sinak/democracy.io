@@ -9,7 +9,7 @@ export interface AppEnv {
   SITE_URL?: string;
   /** Google Analytics ID, production only (docs/analytics.md). Unset: no visits are sent. */
   GA_MEASUREMENT_ID?: string;
-  /** "1" to allow Google Analytics on localhost too. */
+  /** "1" to allow a matching SITE_URL origin outside https://democracy.io. */
   GA_DEV?: string;
   RELAY_URL?: string;
   RELAY_SECRET?: string;

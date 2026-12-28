@@ -32,7 +32,7 @@ If either setting is missing, offices on the [own sender list](own-sender.md) fa
 | - | - | - |
 | `SITE_URL` | `https://democracy.io` | Used in emails, canonical links and the MCP address shown on `/assistants`. |
 | `GA_MEASUREMENT_ID` | `G-1MYD224GDE` in production only | Google Analytics for public pages on the exact origin of `SITE_URL`. Remove to turn it off. See [Visit counts](analytics.md). |
-| `GA_DEV` | unset | Local hosts require `1` to enable Google Analytics. Stub the tag first as described in [Visit counts](analytics.md). |
+| `GA_DEV` | unset | Any origin other than `https://democracy.io` requires `1` to enable Google Analytics. The origin must still match `SITE_URL`. Stub the tag first as described in [Visit counts](analytics.md). |
 | `RELAY_URL` | `https://relay.democracy.io` | The fixed-IP relay in front of Phantom. |
 | `EMAIL_FROM` | `Democracy.io <hello@democracy.io>` | Must be a verified sender on the Cloudflare Email Sending domain. |
 | `OPENROUTER_MODEL` | `openai/gpt-6-luna` | Everyday model: questions, editor, topics, issue tagging, first-pass moderation, and topic news research. Chosen 2026-12-08 after `scripts/compare-models.ts`: the only model that passed every task, at about the same cost as Gemma 4 31B. |

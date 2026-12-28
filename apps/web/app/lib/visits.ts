@@ -16,6 +16,8 @@ export function cleanVisit(pathname: string, search: string, title: string, load
   if (params.getAll("embed").includes("1")) return null;
   const report = REPORT.test(path) && !params.has("preview");
   if (!FIXED.test(path) && !(loaded && (SLUG.test(path) || report))) return null;
+  // Even a tag or the referring page's path can name the campaign.
+  if (path.startsWith("/c/")) return { path: "/c/campaign", title: "Campaign", query: "" };
 
   const tags = new URLSearchParams();
   if (first) {
@@ -25,14 +27,14 @@ export function cleanVisit(pathname: string, search: string, title: string, load
       if (value && /^[a-zA-Z0-9 ._|:+-]{1,100}$/.test(value)) tags.set(key, value);
     }
   }
-  const campaign = path.startsWith("/c/");
-  return { path: campaign ? "/c/campaign" : path, title: campaign ? "Campaign" : title.slice(0, 200), query: tags.toString() };
+  return { path, title: title.slice(0, 200), query: tags.toString() };
 }
 
-export function cleanReferrer(raw: string, origin: string) {
+export function cleanReferrer(raw: string, origin: string, originOnly = false) {
   try {
     const url = new URL(raw);
     if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.origin === origin) return "";
+    if (originOnly) return url.origin;
     const path = url.pathname;
     return /^[a-zA-Z0-9._~/-]+$/.test(path) && url.origin.length + path.length <= 1024 ? url.origin + path : url.origin;
   } catch {
@@ -187,7 +189,7 @@ export function createVisits() {
     current = {
       page_location: url + (page.query ? "?" + page.query : ""),
       page_title: page.title,
-      page_referrer: previous || cleanReferrer(doc.referrer, origin),
+      page_referrer: previous || cleanReferrer(doc.referrer, origin, path.startsWith("/c/")),
     };
     previous = url;
     send("page_view", elapsed());

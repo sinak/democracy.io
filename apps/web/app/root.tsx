@@ -125,6 +125,9 @@ function useReporting() {
   useEffect(() => notePageChange(pathname), [pathname]);
 }
 
+// A 404 can delay App's first mount until after navigation.
+const landingPath = typeof window === "undefined" ? "" : window.location.pathname;
+
 // Keep the last public referrer and any block for the whole document, even
 // when the root error boundary replaces App and later hands back to it.
 let visits: ReturnType<typeof createVisits> | undefined;
@@ -142,7 +145,7 @@ function useVisits(enabled: boolean) {
       if (cancelled) return;
       if (document.querySelector("[data-visit-skip]")) return visits?.leave(pathname);
       const campaign = document.querySelector("[data-visit-campaign]")?.getAttribute("data-visit-campaign");
-      visits ??= createVisits();
+      visits ??= createVisits(landingPath);
       visits.view(pathname, search, loaderData != null, campaign);
     });
     return () => { cancelled = true; };

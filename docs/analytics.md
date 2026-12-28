@@ -1,7 +1,8 @@
 # Visit counts
 
 Google Analytics gets the public page path and title, time in the foreground, and the referring
-site and safe path. The first view can include short, filtered `utm_source`, `utm_medium`,
+site, including its safe path only if the first counted view is the landing page.
+The first view can include short, filtered `utm_source`, `utm_medium`,
 `utm_campaign`, `utm_term` and `utm_content` values. Later views refer to the last counted page
 without those tags.
 

@@ -51,7 +51,8 @@ export function cleanReferrer(raw: string, origin: string, originOnly = false) {
 type Page = { page_location: string; page_title: string; page_referrer: string };
 type Visit = Page & { type: "democracy-io:visit"; event: "page_view" | "user_engagement"; engagement_time_msec: number };
 
-export function createVisits() {
+export function createVisits(landingPath: string) {
+  const landing = withoutTrailingSlash(landingPath).toLowerCase();
   const origin = window.location.origin;
   const doc = document as Document & { prerendering?: boolean };
   let queue: Visit[] = [];
@@ -218,7 +219,7 @@ export function createVisits() {
     current = {
       page_location: url + (page.query ? "?" + page.query : ""),
       page_title: page.title,
-      page_referrer: previous || cleanReferrer(doc.referrer, origin, page.path === GROUPED),
+      page_referrer: previous || cleanReferrer(doc.referrer, origin, page.path === GROUPED || key !== landing),
     };
     previous = url;
     send("page_view", elapsed());

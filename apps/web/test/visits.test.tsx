@@ -81,7 +81,7 @@ it("exposes only a switch in the root loader and disables it for embeds", async 
 
 // A detached frame can't receive later messages. Record removal in the same
 // list so sending engagement too late fails the test.
-function browser() {
+function browser(landing = "/") {
   vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   const events: unknown[] = [];
   const frames: ReturnType<typeof iframe>[] = [];
@@ -99,7 +99,7 @@ function browser() {
     };
   }
   const win = Object.assign(new EventTarget(), {
-    location: new URL(site),
+    location: new URL(landing, site),
     requestIdleCallback: (fn: () => void) => setTimeout(fn, 10),
     cancelIdleCallback: clearTimeout,
   });
@@ -114,7 +114,7 @@ function browser() {
   vi.stubGlobal("MessageEvent", class extends Event {
     constructor(type: string, init: MessageEventInit) { super(type); Object.assign(this, init); }
   });
-  const visits = createVisits();
+  const visits = createVisits(win.location.pathname);
   function view(href: string, title = "Page", campaign?: string) {
     doc.title = title;
     const url = new URL(href, site);
@@ -180,6 +180,40 @@ function clientRoot({ doc, win }: ReturnType<typeof browser>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   return createRoot(container as unknown as HTMLElement);
 }
+
+it.each([
+  ["/c/secret-draft", "https://org.example"],
+  ["/about", "https://org.example/actions/secret-draft"],
+])("uses the document landing path when App first mounts after loading %s", async (landing, referrer) => {
+  const client = browser(landing);
+  client.doc.referrer = "https://org.example/actions/secret-draft";
+  const root = clientRoot(client);
+  vi.resetModules();
+  const { default: App, ErrorBoundary } = await import("../app/root");
+  const router = createMemoryRouter([{
+    id: "root", path: "/", Component: withProps(App as never), ErrorBoundary: withError(ErrorBoundary),
+    loader: () => ({ visits: true, user: null }),
+    children: [
+      { path: "c/:slug", loader: () => { throw new Response("Not found", { status: 404 }); }, Component: () => null },
+      { path: "about", Component: () => null },
+    ],
+  }]);
+  try {
+    await router.navigate(landing);
+    await act(async () => root.render(<RouterProvider router={router} />));
+    if (landing !== "/about") {
+      expect(document.querySelector("h1")?.textContent).toBe("Page not found");
+      client.win.location = new URL("/about", site);
+      await act(async () => { await router.navigate("/about"); });
+    }
+    vi.advanceTimersByTime(10);
+    client.signal();
+    expect(client.events).toMatchObject([{ event: "page_view", page_location: site + "/about", page_referrer: referrer }]);
+  } finally {
+    await act(async () => root.unmount());
+    router.dispose();
+  }
+});
 
 describe("campaign visits", () => {
   let cookie: string;
@@ -363,8 +397,17 @@ it("queues until our frame is ready, counts once per path and carries first-view
   ]);
 });
 
+it("sends only the external origin after landing on an uncounted page", () => {
+  const { view, events, signal } = browser("/write");
+  view("/write");
+  view("/about");
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([{ page_location: site + "/about", page_referrer: "https://news.test" }]);
+});
+
 it("sends each visible interval once before removal, then counts a return from /write", () => {
-  const { view, frames, signal, events, visibility, win } = browser();
+  const { view, frames, signal, events, visibility, win } = browser("/about/");
   view("/about?utm_source=news", "About");
   vi.advanceTimersByTime(90);
   signal();
@@ -391,7 +434,7 @@ it("sends each visible interval once before removal, then counts a return from /
 });
 
 it("normalizes a trailing slash but distinguishes two campaign pages before masking", () => {
-  const { view, events, signal } = browser();
+  const { view, events, signal } = browser("/c/one");
   view("/c/one?utm_campaign=one&utm_source=mail");
   view("/c/one/");
   view("/c/two");
@@ -406,7 +449,7 @@ it("normalizes a trailing slash but distinguishes two campaign pages before mask
 });
 
 it("uses the stored slug, title, safe tags and referrer path for a named campaign", () => {
-  const { view, events, signal } = browser();
+  const { view, events, signal } = browser("/c/One");
   view("/c/ONE/?utm_source=mail&utm_term=a%40b.org&other=x", "One · Democracy.io", "one");
   view("/c/one", "One · Democracy.io", "one");
   view("/c/one-more?utm_campaign=one-more", "One more");
@@ -422,7 +465,7 @@ it.each([
   ["/c/one", undefined], ["/c/one", ""], ["/c/one", "two"], ["/c/one", "one?x"],
   ["/c/one--two", "one--two"], ["/c/CAMPAIGN", "campaign"],
 ])("groups %s with marker %s and discards tags and the referrer path", (path, marker) => {
-  const { view, events, signal } = browser();
+  const { view, events, signal } = browser(path);
   view(path + "?utm_campaign=secret", "Secret", marker);
   vi.advanceTimersByTime(10);
   signal();

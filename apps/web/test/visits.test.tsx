@@ -1,10 +1,15 @@
-import { act, StrictMode } from "react";
+import { act, StrictMode, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createMemoryRouter, RouterProvider, UNSAFE_withComponentProps as withProps, UNSAFE_withErrorBoundaryProps as withError } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { freshDb } from "./helpers/d1";
+import { consumeSignInToken, createSignInToken, sessionCookie } from "../app/lib/auth.server";
+import { createCampaign, parseCampaignForm } from "../app/lib/campaigns.server";
+import { env } from "../app/lib/config.server";
 import { cleanReferrer, cleanVisit, createVisits } from "../app/lib/visits";
 import App, { ErrorBoundary as RootError, loader as rootLoader } from "../app/root";
-import CampaignPage from "../app/routes/campaign";
+import CampaignPage, { loader as campaignLoader } from "../app/routes/campaign";
 import { ErrorBoundary } from "../app/routes/topic";
 
 vi.mock("cloudflare:workers", () => ({ env: { SITE_URL: "https://democracy.io", GA_MEASUREMENT_ID: "G-TEST" } }));
@@ -24,12 +29,14 @@ describe("public pages", () => {
     expect(clean("/about/")?.path).toBe("/about");
   });
 
-  it("requires a successful loader for every parameter and masks campaigns", () => {
+  it("requires a successful loader for every parameter and masks campaigns by default", () => {
     for (const path of ["/topics/health", "/senator/adam-schiff", "/representative/young-kim", "/legislators/new-york", "/reports/2026-11"]) {
       expect(clean(path)?.path).toBe(path);
       expect(clean(path, false)).toBeNull();
     }
     expect(clean("/c/private-draft", false)).toBeNull();
+    expect(cleanVisit("/c/one", "", "One", false, true, "one")).toBeNull();
+    expect(cleanVisit("/c/old-slug", "", "Old", true, true, "Old-Slug")?.path).toBe("/c/Old-Slug");
     expect(clean("/c/Old-Campaign")?.path).toBe("/c/campaign");
     expect(cleanVisit("/c/one/", "?utm_source=one&utm_campaign=one", "One", true, true)).toEqual({ path: "/c/campaign", title: "Campaign", query: "" });
   });
@@ -75,7 +82,7 @@ it("exposes only a switch in the root loader and disables it for embeds", async 
 // A detached frame can't receive later messages. Record removal in the same
 // list so sending engagement too late fails the test.
 function browser() {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   const events: unknown[] = [];
   const frames: ReturnType<typeof iframe>[] = [];
   function iframe() {
@@ -108,10 +115,11 @@ function browser() {
     constructor(type: string, init: MessageEventInit) { super(type); Object.assign(this, init); }
   });
   const visits = createVisits();
-  function view(href: string, title = "Page") {
+  function view(href: string, title = "Page", campaign?: string) {
     doc.title = title;
     const url = new URL(href, site);
-    visits.view(url.pathname, url.search, true);
+    win.location = url;
+    visits.view(url.pathname, url.search, true, campaign);
   }
   function signal(kind = "ready", origin = site, source = frames.at(-1)!.contentWindow) {
     win.dispatchEvent(Object.assign(new Event("message"), { origin, source, data: { type: "democracy-io:visits-" + kind } }));
@@ -136,12 +144,13 @@ function clientRoot({ doc, win }: ReturnType<typeof browser>) {
     ownerDocument = doc;
     style = {};
     children = new Set<Element>();
-    attributes = new Set<string>();
+    attributes = new Map<string, string>();
     constructor(public tagName: string) { super(); }
     appendChild(child: Element) { this.children.add(child); }
     insertBefore(child: Element) { this.appendChild(child); }
     removeChild(child: Element) { this.children.delete(child); return child; }
-    setAttribute(name: string) { this.attributes.add(name); }
+    setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+    getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     removeAttribute(name: string) { this.attributes.delete(name); }
     get firstChild() { return this.children.values().next().value; }
     set innerHTML(html: string) {
@@ -166,79 +175,168 @@ function clientRoot({ doc, win }: ReturnType<typeof browser>) {
     querySelector: (selector: string) => container.querySelector(selector),
   });
   Object.assign(win, { HTMLIFrameElement: class {} });
+  vi.stubGlobal("HTMLInputElement", class {});
   vi.stubGlobal("matchMedia", () => new EventTarget());
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   return createRoot(container as unknown as HTMLElement);
 }
 
-it("counts once in StrictMode and stops for private pages and both error boundaries", async () => {
-  const client = browser();
-  const root = clientRoot(client);
-  const { frames, events, signal } = client;
-  let status = "draft", moderation = "approved";
-  const missing = () => { throw new Response("Not found", { status: 404 }); };
-  const router = createMemoryRouter([{
-    id: "root", path: "/", Component: withProps(App as never), ErrorBoundary: withError(RootError),
-    loader: () => ({ visits: true, user: null }),
-    children: [
-      { path: "write", Component: () => null },
-      { id: "topic", path: "topics/:slug", Component: () => null, ErrorBoundary: withError(ErrorBoundary as never),
-        loader: ({ params }) => params.slug === "health" ? { topic: "health" } : missing() },
-      { path: "c/:slug", Component: withProps(CampaignPage as never),
-        loader: () => ({ c: { slug: "one", title: "One", status, moderation }, isOrganizer: true, count: { people: 0 }, letters: [], site }) },
-      { path: "about", loader: missing, Component: () => null },
-    ],
-  }]);
-  async function navigate(path: string) {
-    await act(async () => { await router.navigate(path); });
-    vi.advanceTimersByTime(10);
-  }
-  async function revalidate(nextStatus: string, nextModeration = "approved") {
-    status = nextStatus;
-    moderation = nextModeration;
-    await act(async () => { await router.revalidate(); });
-    vi.advanceTimersByTime(10);
-  }
-  try {
-    await router.navigate("/topics/health");
-    await act(async () => root.render(<StrictMode><RouterProvider router={router} /></StrictMode>));
-    vi.advanceTimersByTime(10);
-    expect(frames).toHaveLength(1);
-    signal();
-    expect(events).toMatchObject([{ event: "page_view", page_location: site + "/topics/health" }]);
-    await navigate("/write");
-    expect(events.at(-1)).toBe("removed");
-    await navigate("/topics/unknown");
-    expect(router.state.errors).toMatchObject({ topic: { status: 404 } });
-    expect(router.state.loaderData.topic).toBeUndefined();
-    expect(document.querySelector("h1")?.textContent).toContain("find that topic");
-    expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
-    expect(frames).toHaveLength(1);
+describe("campaign visits", () => {
+  let cookie: string;
+  beforeAll(async () => {
+    const local = await freshDb();
+    env.DB = local.db;
+    const token = await createSignInToken(env.DB, "organizer@example.test", null);
+    const session = (await consumeSignInToken(env.DB, token))!;
+    cookie = (await sessionCookie.serialize(session.sessionToken)).split(";")[0];
+    for (const title of ["One", "Campaign"]) {
+      const form = new FormData();
+      form.set("title", title);
+      await createCampaign(env.DB, session.user, parseCampaignForm(form));
+    }
+    return local.dispose;
+  });
 
-    await navigate("/c/one");
-    expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
-    expect(frames).toHaveLength(1);
-    await revalidate("published");
-    expect(frames).toHaveLength(2);
-    signal();
-    expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/c/campaign" });
-    await revalidate("draft");
-    expect(events.at(-1)).toBe("removed");
-    await revalidate("disabled");
-    await revalidate("published", "blocked");
-    expect(frames).toHaveLength(2);
+  function setCampaign(status: string, moderation: string, slug = "one", ends: string | null = null) {
+    return env.DB.prepare("UPDATE campaigns SET status = ?, moderation_status = ?, ends_at = ? WHERE slug = ?")
+      .bind(status, moderation, ends, slug).run();
+  }
 
-    await navigate("/topics/health");
-    expect(frames).toHaveLength(3);
-    signal();
-    expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/topics/health" });
-    await navigate("/about");
-    expect(document.querySelector("h1")?.textContent).toBe("Page not found");
-    expect(events.at(-1)).toBe("removed");
-  } finally {
-    await act(async () => root.unmount());
+  function loadCampaign(slug: string, organizer = true) {
+    const request = new Request(site + "/c/" + slug, { headers: organizer ? { cookie } : {} });
+    return campaignLoader({ params: { slug }, request } as never);
+  }
+
+  it.each([
+    ["published", "approved", "named"],
+    ["published", "pending", "grouped"],
+    ["published", "limited", "grouped"],
+    ["published", "blocked", "skip"],
+    ["archived", "approved", "grouped"],
+    ["archived", "pending", "grouped"],
+    ["archived", "limited", "grouped"],
+    ["archived", "blocked", "skip"],
+    ["draft", "approved", "skip"],
+    ["draft", "pending", "skip"],
+    ["draft", "limited", "skip"],
+    ["draft", "blocked", "skip"],
+    ["disabled", "approved", "skip"],
+    ["disabled", "pending", "skip"],
+    ["disabled", "limited", "skip"],
+    ["disabled", "blocked", "skip"],
+    ["published", "approved", "named", "ONE", "2020-01-01T00:00:00Z"],
+    ["published", "approved", "grouped", "CAMPAIGN"],
+  ])("campaign loader and page %#: %s %s → %s", async (status, moderation, expected, slug = "ONE", ends) => {
+    await setCampaign(status, moderation, slug, ends);
+    const data = await loadCampaign(slug);
+    expect(data.visit).toBe(expected);
+    if (ends) expect(data.c.ends?.passed).toBe(true);
+    const props = { loaderData: data } as ComponentProps<typeof CampaignPage>;
+    const router = createMemoryRouter([{ path: "/", element: <CampaignPage {...props} /> }]);
+    const html = renderToStaticMarkup(<RouterProvider router={router} />);
     router.dispose();
-  }
+    expect(html.match(/data-visit-[\w-]+="[^"]*"/g) ?? []).toEqual(
+      expected === "named" ? ['data-visit-campaign="one"'] : expected === "skip" ? ['data-visit-skip=""'] : [],
+    );
+    if (expected === "skip") await expect(loadCampaign(slug, false)).rejects.toMatchObject({ init: { status: 404 } });
+    else expect((await loadCampaign(slug, false)).visit).toBe(expected);
+  });
+
+  it("counts once in StrictMode and stops for private pages and both error boundaries", async () => {
+    const client = browser();
+    const root = clientRoot(client);
+    const { frames, events, signal } = client;
+    let organizer = true;
+    await setCampaign("draft", "approved");
+    const missing = () => { throw new Response("Not found", { status: 404 }); };
+    const router = createMemoryRouter([{
+      id: "root", path: "/", Component: withProps(App as never), ErrorBoundary: withError(RootError),
+      loader: () => ({ visits: true, user: null }),
+      children: [
+        { path: "write", Component: () => null },
+        { id: "topic", path: "topics/:slug", Component: () => null, ErrorBoundary: withError(ErrorBoundary as never),
+          loader: ({ params }) => params.slug === "health" ? { topic: "health" } : missing() },
+        { path: "c/:slug", Component: withProps(CampaignPage as never),
+          loader: ({ params }) => loadCampaign(params.slug!, organizer) },
+        { path: "about", loader: missing, Component: () => null },
+      ],
+    }]);
+    async function navigate(path: string) {
+      client.win.location = new URL(path, site);
+      await act(async () => { await router.navigate(path); });
+      vi.advanceTimersByTime(10);
+    }
+    async function revalidate(nextStatus: string, nextModeration = "approved") {
+      await setCampaign(nextStatus, nextModeration);
+      await act(async () => { await router.revalidate(); });
+      vi.advanceTimersByTime(10);
+    }
+    try {
+      await router.navigate("/topics/health");
+      await act(async () => root.render(<StrictMode><RouterProvider router={router} /></StrictMode>));
+      vi.advanceTimersByTime(10);
+      expect(frames).toHaveLength(1);
+      signal();
+      expect(events).toMatchObject([{ event: "page_view", page_location: site + "/topics/health" }]);
+      await navigate("/write");
+      expect(events.at(-1)).toBe("removed");
+      await navigate("/topics/unknown");
+      expect(router.state.errors).toMatchObject({ topic: { status: 404 } });
+      expect(router.state.loaderData.topic).toBeUndefined();
+      expect(document.querySelector("h1")?.textContent).toContain("find that topic");
+      expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
+      expect(frames).toHaveLength(1);
+
+      await navigate("/c/ONE/");
+      expect(document.querySelector("[data-visit-skip]")).toBeTruthy();
+      expect(frames).toHaveLength(1);
+      await revalidate("published");
+      expect(frames).toHaveLength(2);
+      signal();
+      expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/c/one" });
+      const before = events.length;
+      await revalidate("published", "pending");
+      await revalidate("published", "limited");
+      await revalidate("published");
+      await revalidate("published", "blocked");
+      expect(events.slice(before)).toMatchObject([
+        { event: "page_view", page_location: site + "/c/campaign", page_title: "Campaign", page_referrer: site + "/c/campaign" },
+        { event: "page_view", page_location: site + "/c/one", page_referrer: site + "/c/campaign" },
+        "removed",
+      ]);
+      await revalidate("draft");
+      expect(events.at(-1)).toBe("removed");
+      await revalidate("disabled");
+      await revalidate("published", "blocked");
+      expect(frames).toHaveLength(2);
+
+      await navigate("/topics/health");
+      expect(frames).toHaveLength(3);
+      signal();
+      expect(events.at(-1)).toMatchObject({ event: "page_view", page_location: site + "/topics/health", page_referrer: site + "/c/campaign" });
+
+      organizer = false;
+      await setCampaign("published", "approved");
+      await navigate("/c/ONE/");
+      expect(events.at(-1)).toMatchObject({ page_location: site + "/c/one" });
+      const named = events.length;
+      await revalidate("published", "blocked");
+      expect(router.state.errors).toMatchObject({ root: { status: 404 } });
+      expect(document.querySelector("h1")?.textContent).toBe("Page not found");
+      await navigate("/topics/health");
+      signal();
+      expect(events.slice(named)).toMatchObject([
+        "removed",
+        { event: "page_view", page_location: site + "/topics/health", page_referrer: site + "/c/campaign" },
+      ]);
+      await navigate("/about");
+      expect(document.querySelector("h1")?.textContent).toBe("Page not found");
+      expect(events.at(-1)).toBe("removed");
+    } finally {
+      await act(async () => root.unmount());
+      router.dispose();
+    }
+  });
 });
 
 it("queues until our frame is ready, counts once per path and carries first-view tags only", () => {
@@ -304,6 +402,97 @@ it("normalizes a trailing slash but distinguishes two campaign pages before mask
     { page_location: "https://democracy.io/c/campaign", page_title: "Campaign", page_referrer: "https://news.test" },
     { page_location: "https://democracy.io/c/campaign", page_title: "Campaign", page_referrer: "https://democracy.io/c/campaign" },
     { page_location: "https://democracy.io/about", page_referrer: "https://democracy.io/c/campaign" },
+  ]);
+});
+
+it("uses the stored slug, title, safe tags and referrer path for a named campaign", () => {
+  const { view, events, signal } = browser();
+  view("/c/ONE/?utm_source=mail&utm_term=a%40b.org&other=x", "One · Democracy.io", "one");
+  view("/c/one", "One · Democracy.io", "one");
+  view("/c/one-more?utm_campaign=one-more", "One more");
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([
+    { event: "page_view", page_location: site + "/c/one?utm_source=mail", page_title: "One · Democracy.io", page_referrer: "https://news.test/story" },
+    { event: "page_view", page_location: site + "/c/campaign", page_title: "Campaign", page_referrer: site + "/c/one" },
+  ]);
+});
+
+it.each([
+  ["/c/one", undefined], ["/c/one", ""], ["/c/one", "two"], ["/c/one", "one?x"],
+  ["/c/one--two", "one--two"], ["/c/CAMPAIGN", "campaign"],
+])("groups %s with marker %s and discards tags and the referrer path", (path, marker) => {
+  const { view, events, signal } = browser();
+  view(path + "?utm_campaign=secret", "Secret", marker);
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([
+    { event: "page_view", page_location: site + "/c/campaign", page_title: "Campaign", page_referrer: "https://news.test" },
+  ]);
+});
+
+it.each([
+  ["/c/ONE/edit", "/c/one", "/c/campaign"],
+  ["/c/ONE/edit", "/about", "/about"],
+  ["/c/%4Fne/edit", "/about", "/about"],
+])("forgets a named campaign before leaving %s for %s", (editor, next, expected) => {
+  const { view, events, signal } = browser();
+  view("/c/One", "One", "one");
+  vi.advanceTimersByTime(10);
+  signal();
+  view(editor);
+  view(next);
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([
+    { event: "page_view", page_location: site + "/c/one" },
+    "removed",
+    { event: "page_view", page_location: site + expected, page_referrer: site + "/c/campaign" },
+  ]);
+});
+
+it("drops the queued campaign when the root unmounts before the frame is ready", () => {
+  const { view, events, signal, leave } = browser();
+  view("/c/old-one/?utm_source=mail", "Old One", "Old-One");
+  vi.advanceTimersByTime(10);
+  leave();
+  view("/about");
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([
+    "removed",
+    { event: "page_view", page_location: site + "/about", page_referrer: site + "/c/campaign" },
+  ]);
+});
+
+it("drops queued views and engagement when the same campaign becomes grouped", () => {
+  const { view, events, signal, visibility } = browser();
+  view("/c/ONE/?utm_campaign=secret", "Secret", "one");
+  vi.advanceTimersByTime(10);
+  visibility("hidden");
+  visibility("visible");
+  vi.advanceTimersByTime(20);
+  view("/c/ONE/", "Secret");
+  signal();
+  expect(events).toMatchObject([
+    { event: "page_view", page_location: site + "/c/campaign", page_title: "Campaign", page_referrer: site + "/c/campaign" },
+  ]);
+});
+
+it("cleans queued and current referrers when an earlier campaign becomes private", () => {
+  const { view, events, signal } = browser();
+  view("/c/one?utm_source=one", "One", "one");
+  view("/c/two", "Two", "two");
+  vi.advanceTimersByTime(10);
+  view("/c/ONE/stats");
+  view("/about");
+  vi.advanceTimersByTime(10);
+  signal();
+  expect(events).toMatchObject([
+    "removed",
+    { event: "page_view", page_location: site + "/c/two", page_referrer: site + "/c/campaign" },
+    { event: "user_engagement", page_location: site + "/c/two", page_referrer: site + "/c/campaign" },
+    { event: "page_view", page_location: site + "/about", page_referrer: site + "/c/two" },
   ]);
 });
 

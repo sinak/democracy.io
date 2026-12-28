@@ -1,8 +1,8 @@
 // Only public pages. A slug in the address bar isn't public until its loader
 // succeeds (in particular, the topic route handles its own 404s).
 const FIXED = /^\/(?:|campaigns|topics|legislators|reports|about|privacy|terms|assistants|embed-code)$/;
-// Campaign slugs may have capitals; they are never sent.
 const SLUG = /^\/(?:(?:topics|legislators|senator|representative)\/[a-z0-9-]{1,80}|c\/[A-Za-z0-9-]{1,80})$/;
+const GROUPED = "/c/campaign";
 const REPORT = /^\/reports\/\d{4}-(?:0[1-9]|1[0-2])$/;
 const UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
 
@@ -10,14 +10,20 @@ function withoutTrailingSlash(path: string) {
   return path.replace(/([^/])\/$/, "$1");
 }
 
-export function cleanVisit(pathname: string, search: string, title: string, loaded: boolean, first: boolean) {
-  const path = withoutTrailingSlash(pathname);
+export function cleanVisit(pathname: string, search: string, title: string, loaded: boolean, first: boolean, campaign?: string | null) {
+  let path = withoutTrailingSlash(pathname);
   const params = new URLSearchParams(search);
   if (params.getAll("embed").includes("1")) return null;
   const report = REPORT.test(path) && !params.has("preview");
   if (!FIXED.test(path) && !(loaded && (SLUG.test(path) || report))) return null;
-  // Even a tag or the referring page's path can name the campaign.
-  if (path.startsWith("/c/")) return { path: "/c/campaign", title: "Campaign", query: "" };
+  if (path.startsWith("/c/")) {
+    // Only the loader knows the stored spelling and whether we can send it.
+    const slug = path.slice(3).toLowerCase();
+    if (!campaign || campaign.toLowerCase() !== slug || slug === "campaign" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(campaign)) {
+      return { path: GROUPED, title: "Campaign", query: "" };
+    }
+    path = "/c/" + campaign;
+  }
 
   const tags = new URLSearchParams();
   if (first) {
@@ -48,7 +54,7 @@ type Visit = Page & { type: "democracy-io:visit"; event: "page_view" | "user_eng
 export function createVisits() {
   const origin = window.location.origin;
   const doc = document as Document & { prerendering?: boolean };
-  const queue: Visit[] = [];
+  let queue: Visit[] = [];
   let previous = "";
   let current: Page | null = null;
   let pathname = "";
@@ -171,25 +177,48 @@ export function createVisits() {
     since ??= Math.floor(performance.now());
   }
 
-  function leave() {
+  // The frame may still be loading, and queued events survive leave().
+  function forgetCampaign(path: string) {
+    try {
+      path = decodeURI(path);
+    } catch {
+      // A bad escape further down the path needn't hide the slug.
+    }
+    const campaign = /^\/c\/[^/]+/i.exec(path)?.[0].toLowerCase();
+    if (!campaign || campaign === GROUPED) return;
+    const matches = (url: string) => url.split("?")[0].toLowerCase() === origin + campaign;
+    if (matches(previous)) {
+      previous = origin + GROUPED;
+      since = null;
+    }
+    if (current && matches(current.page_referrer)) current.page_referrer = origin + GROUPED;
+    queue = queue.filter(event => !matches(event.page_location));
+    for (const event of queue) {
+      if (matches(event.page_referrer)) event.page_referrer = origin + GROUPED;
+    }
+  }
+
+  function leave(path = window.location.pathname) {
+    forgetCampaign(path);
     pause();
     remove();
   }
 
-  function view(path: string, search: string, loaded: boolean) {
+  function view(path: string, search: string, loaded: boolean, campaign?: string | null) {
     if (blocked) return;
-    const page = cleanVisit(path, search, doc.title, loaded, !previous);
-    if (!page) return leave();
-    // Compare real paths locally so two different campaigns still count twice.
-    const key = withoutTrailingSlash(path);
-    if (current && pathname === key) return;
-    const start = !current;
+    const page = cleanVisit(path, search, doc.title, loaded, !previous, campaign);
+    if (!page) return leave(path);
+    // Two campaigns can share a bucket, and one campaign can change buckets.
+    const key = withoutTrailingSlash(path).toLowerCase();
     const url = origin + page.path;
+    if (current && pathname === key && previous === url) return;
+    if (page.path === GROUPED) forgetCampaign(path);
+    const start = !current;
     pathname = key;
     current = {
       page_location: url + (page.query ? "?" + page.query : ""),
       page_title: page.title,
-      page_referrer: previous || cleanReferrer(doc.referrer, origin, path.startsWith("/c/")),
+      page_referrer: previous || cleanReferrer(doc.referrer, origin, page.path === GROUPED),
     };
     previous = url;
     send("page_view", elapsed());

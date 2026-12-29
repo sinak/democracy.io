@@ -53,12 +53,19 @@ const base: SendRequest = {
 };
 
 describe("sendMessages", () => {
-  it("delivers, asks for CAPTCHAs, queues when the relay is down, and records each office", async () => {
+  it("delivers, asks for CAPTCHAs, queues when the relay is down, and records each office", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2027-01-02T10:00:00Z") });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const successAt = (at: string) => () => {
+      vi.setSystemTime(Date.parse(at));
+      return json({ status: "success" });
+    };
+    const deliveredAt = (id: string) => db.prepare("SELECT delivered_at FROM message_submissions WHERE id = ?").bind(id).first("delivered_at");
     const queued: QueuedDelivery[] = [];
     const seen: Array<{ path: string; body: any }> = [];
     const fetchImpl = fakeRelay(
       {
-        S001150: () => json({ status: "success" }),
+        S001150: successAt("2027-01-02T10:00:05Z"),
         K000397: () => json({ status: "captcha_needed", url: "https://captcha/img.png", uid: "uid-1" }),
         P000145: () => new Response("bad gateway", { status: 502 }),
       },
@@ -93,24 +100,31 @@ describe("sendMessages", () => {
       ["S001150", "success", 0, null],
     ]);
 
+    expect(await deliveredAt(out[0].submissionId)).toBe("2027-01-02T10:00:05.000Z");
+    expect(await deliveredAt(out[1].submissionId)).toBeNull();
+    expect(await deliveredAt(out[2].submissionId)).toBeNull();
+
     // Solving the CAPTCHA: a wrong answer gets a new image, a right one delivers.
     const captchaFetch = fakeRelay({
       "captcha:wrong": () => json({ status: "captcha_needed", url: "https://captcha/2.png", uid: "uid-2" }),
-      "captcha:right": () => json({ status: "success" }),
+      "captcha:right": successAt("2027-01-02T10:01:00Z"),
     });
     const kim = out[1].submissionId;
     expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "wrong")).status).toBe("captcha_needed");
     expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "right")).status).toBe("success");
     expect((await solveCaptcha({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: captchaFetch }, kim, "right")).status).toBe("error");
 
+    expect(await deliveredAt(out[1].submissionId)).toBe("2027-01-02T10:01:00.000Z");
+
     // The queue retries while the relay is down, then records the outcome.
     const down = fakeRelay({ P000145: () => new Response("", { status: 503 }) });
-    const up = fakeRelay({ P000145: () => json({ status: "success" }) });
+    const up = fakeRelay({ P000145: successAt("2027-01-02T10:02:00Z") });
     const relay = { url: "http://relay.test", secret: SECRET };
     expect(await processQueuedDelivery({ db, relay, fetchImpl: down }, queued[0], 1)).toBe("retry");
     expect(await processQueuedDelivery({ db, relay, fetchImpl: up }, queued[0], 2)).toBe("done");
     const p = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(queued[0].submissionId).first<{ delivery_status: string }>();
     expect(p?.delivery_status).toBe("success");
+    expect(await deliveredAt(queued[0].submissionId)).toBe("2027-01-02T10:02:00.000Z");
     // Queue messages can arrive twice; a delivered message is never sent again.
     const mustNotCall = (() => {
       throw new Error("relay called twice");
@@ -126,8 +140,8 @@ describe("sendMessages", () => {
       .run();
     const down = fakeRelay({ X: () => new Response("", { status: 503 }) });
     expect(await processQueuedDelivery({ db, relay: { url: "http://relay.test", secret: SECRET }, fetchImpl: down }, job, 8)).toBe("done");
-    const row = await db.prepare("SELECT delivery_status FROM message_submissions WHERE id = ?").bind(job.submissionId).first<{ delivery_status: string }>();
-    expect(row?.delivery_status).toBe("error");
+    const row = await db.prepare("SELECT delivery_status, delivered_at FROM message_submissions WHERE id = ?").bind(job.submissionId).first();
+    expect(row).toEqual({ delivery_status: "error", delivered_at: null });
   });
 
   it("never hands a queued message to Phantom once the office has no contact form", async () => {

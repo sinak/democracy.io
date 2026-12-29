@@ -1,6 +1,6 @@
 // A batch handoff is never a reason to send again. Only the sender can turn
 // an offer into an ordinary queued resend.
-import { ownSenderOffice, type POTCMessage } from "@dio/core";
+import { ownSenderOffice, RECAPTCHA_OFFICES, type POTCMessage } from "@dio/core";
 import { openValue, randomToken, sealValue, sha256Hex } from "./crypto.server";
 import type { HeldDeps, HeldPayload } from "./held-letters.server";
 import { letterStatus, newLetterTag, validLetterTag } from "./potc.server";
@@ -8,8 +8,10 @@ import { letterStatus, newLetterTag, validLetterTag } from "./potc.server";
 const DAY = 86400_000;
 const CHECKS_PER_RUN = 100;
 const CHECK_BUDGET_MS = 4 * 60_000;
-// Phantom records nothing for the Senate offices it reaches through the Senate's own system (over half
-// of them), so a wide net is needed. When it clears its records a few old ones can survive, so one isn't enough.
+// No record means nothing if Phantom has cleared its records. A letter can't be delivered before the first
+// batch after its handoff, so older deliveries still on record show that its own would be too.
+// Phantom records nothing for over half of Senate offices, so a wide net is needed. A few old records
+// can survive a clearing, so one isn't enough.
 const CONTROLS_TRIED = 10;
 const CONTROLS_NEEDED = 2;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -76,6 +78,15 @@ async function confirm(deps: HeldDeps, row: Pick<BatchRow, "submission_id" | "ca
   return result.meta.changes === 1;
 }
 
+// Batches start about 20 minutes past 00, 06, 12 and 18 UTC and take up to 25. If they follow US time they'll
+// start an hour earlier in summer. So any time from 45 minutes before those hours to 75 after may be in a batch.
+export function firstPossibleBatch(handoff: number) {
+  const interval = 6 * 3600_000;
+  const early = 45 * 60_000;
+  const start = Math.floor((handoff + early) / interval) * interval - early;
+  return handoff < start + 2 * 3600_000 ? handoff : start + interval;
+}
+
 export async function checkBatchLetters(deps: HeldDeps, now: number) {
   const { db } = deps;
   const deadline = Date.now() + CHECK_BUDGET_MS;
@@ -92,16 +103,20 @@ export async function checkBatchLetters(deps: HeldDeps, now: number) {
   let answered = false;
   async function passesControl(row: BatchRow) {
     if (!deps.senateOffices) return false;
-    offices ??= deps.senateOffices().then(ids => JSON.stringify(ids.filter(id => !ownSenderOffice(id, deps.relay.ownOffices))));
+    offices ??= deps.senateOffices().then(ids => JSON.stringify(ids.filter(id =>
+      !ownSenderOffice(id, deps.relay.ownOffices) && !RECAPTCHA_OFFICES.includes(id))));
     const senate = await offices;
     if (senate === "[]") return false;
+    // Each try of a held letter could have been handed off under the same tag, so count from the first.
+    // Only a resend the sender asked for has a new tag.
+    const limit = firstPossibleBatch(Date.parse(row.resent ? row.outcome_at : row.submitted_at));
     const candidates = await db.prepare(
       `SELECT campaign_tag, bioguide_id FROM message_submissions INDEXED BY message_submissions_submitted_at_idx
-       WHERE delivery_status = 'success' AND submitted_at < ?1 AND julianday(submitted_at) < julianday(?1) AND campaign_tag != ?2
-         AND bioguide_id IN (SELECT value FROM json_each(?3))
+       WHERE submitted_at >= ?1 AND submitted_at < ?2 AND delivered_at < ?2
+         AND delivery_status = 'success' AND campaign_tag != ?3 AND bioguide_id IN (SELECT value FROM json_each(?4))
          AND length(campaign_tag) BETWEEN 34 AND 73 AND substr(campaign_tag, -33, 1) = '-'
-       ORDER BY submitted_at DESC LIMIT ?4`,
-    ).bind(row.submitted_at, row.campaign_tag, senate, CONTROLS_TRIED).all<{ campaign_tag: string; bioguide_id: string }>();
+       ORDER BY delivered_at DESC LIMIT ?5`,
+    ).bind(iso(limit - 6 * DAY), iso(limit), row.campaign_tag, senate, CONTROLS_TRIED).all<{ campaign_tag: string; bioguide_id: string }>();
     let recorded = 0;
     for (const { campaign_tag: tag, bioguide_id: office } of candidates.results) {
       if (!validLetterTag(tag)) continue;

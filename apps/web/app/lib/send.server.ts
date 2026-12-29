@@ -216,6 +216,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
             result = await attempt();
           }
         }
+        const deliveredAt = result.status === "success" ? new Date().toISOString() : null;
         const held = result.status === "error" && Boolean(deps.hold?.secret) && holdable(r.bioguideId, result.error, subject, deps.relay.ownOffices);
         // Retry only the write. The signed receipt can carry the outcome without a row.
         const saved = await saveWithRetry(NOT_SAVED, r.bioguideId, async () => {
@@ -224,9 +225,9 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
               `INSERT INTO message_submissions (
                  id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
                  subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
-                 campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
+                 campaign_org_name, campaign_org_url, delivery_status, delivered_at, delivery_url, delivery_uid, delivery_error,
                  user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT (id) DO NOTHING`,
             )
             .bind(
@@ -249,6 +250,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
               req.campaign?.orgName ?? null,
               req.campaign?.orgUrl ?? null,
               result.status,
+              deliveredAt,
               "captchaUrl" in result ? (result.captchaUrl ?? null) : null,
               "uid" in result ? (result.uid ?? null) : null,
               result.status === "queued" ? unavailable?.message ?? null : result.error ?? null,
@@ -339,8 +341,8 @@ export async function solveCaptcha(
   if (result.status === "success" || result.status === "queued_an") {
     const now = Date.now();
     await saveWithRetry(NOT_SAVED, row.bioguide_id, () => {
-      const write = deps.db.prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
-        .bind(result.status, result.error ?? null, submissionId);
+      const write = deps.db.prepare("UPDATE message_submissions SET delivery_status = ?, delivered_at = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
+        .bind(result.status, result.status === "success" ? new Date(now).toISOString() : null, result.error ?? null, submissionId);
       const copy = result.status === "queued_an"
         ? deps.db.prepare("UPDATE held_letters SET state = 'watching', outcome_at = ?, expires_at = ? WHERE submission_id = ? AND state = 'captcha' AND changes() = 1")
           .bind(new Date(now).toISOString(), new Date(now + 3 * 86400_000).toISOString(), submissionId)
@@ -451,16 +453,17 @@ export async function processQueuedDelivery(
   // Nobody is there to solve a CAPTCHA in the background; record it so the
   // sender can be told to use the office's own form.
   const status = result.status === "captcha_needed" ? "error" : result.status;
+  const deliveredAt = status === "success" ? new Date().toISOString() : null;
   const error = result.status === "captcha_needed" ? "captcha_after_retry" : (result.error ?? null);
   // Retry the write, never the POST. An overlapping failure may already have made a hold.
   const stop = status === "success" || status === "queued_an" || error === "submitted_unconfirmed";
   const hold = !stop && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage) ? deps.hold.secret : null;
   const saved = await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
     const update = deps.db.prepare(
-      `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic), campaign_tag = ?
+      `UPDATE message_submissions SET delivery_status = ?, delivered_at = ?, delivery_error = ?, topic = coalesce(?, topic), campaign_tag = ?
        WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND (delivery_error LIKE ? OR EXISTS
          (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state IN ('waiting', 'queued', 'sending')))))`,
-    ).bind(status, error, topic ?? null, potc.campaign_tag, job.submissionId, stop ? 1 : 0, status === "queued_an" ? null : `${CANCELLED_PREFIX}%`);
+    ).bind(status, deliveredAt, error, topic ?? null, potc.campaign_tag, job.submissionId, stop ? 1 : 0, status === "queued_an" ? null : `${CANCELLED_PREFIX}%`);
     const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
     if (status === "queued_an") {
       // A late handoff can replace an outage hold, but never recreate a cancelled copy.

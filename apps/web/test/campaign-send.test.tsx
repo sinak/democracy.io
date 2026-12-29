@@ -122,8 +122,8 @@ it("keeps the sender's address in an element of its own", async () => {
   const request = new Request(`https://democracy.io/write?a=${address}`);
   const data = await writeLoader({ request } as never);
   const html = render(<Write {...({ loaderData: data } as ComponentProps<typeof Write>)} />);
-  // iPhones turn an address into a link. React allows that only where the address is an element's whole
-  // content; beside other elements it rebuilds the page and drops what was typed (error 418, triage #94).
+  // iPhones link a ZIP code like 02109-9998 as a phone number. React allows that only where the address is an
+  // element's whole content; beside other elements it rebuilds the page and drops what was typed (triage #94).
   expect(data.address.label).toBe("test");
   expect(html).toMatch(/<(\w+)[^>]*>test<\/\1>/);
 });

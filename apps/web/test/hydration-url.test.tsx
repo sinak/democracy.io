@@ -9,18 +9,25 @@ import { Layout } from "../app/root";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 
-function headScripts(url: string, root?: { site: string }) {
+function head(url: string, root?: { site: string }) {
   const Routes = createRoutesStub([{ id: "root", path: "*", Component: () => <Layout>Content</Layout> }]);
   const html = renderToStaticMarkup(
     <NonceContext.Provider value="test-nonce">
       <Routes initialEntries={[url]} hydrationData={{ loaderData: { root } }} />
     </NonceContext.Provider>,
   );
-  const head = html.split("</head>")[0];
-  return [...head.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
+  return html.split("</head>")[0];
+}
+
+function headScripts(url: string, root?: { site: string }) {
+  return [...head(url, root).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)];
 }
 
 const site = "https://democracy.io";
+
+it.each(["/", "/write?a=x", "/embed?embed=1"])("keeps iPhones from turning ZIP codes into phone links before hydration on %s", (url) => {
+  expect(head(url)).toContain('<meta name="format-detection" content="telephone=no"/>');
+});
 
 function startup(
   href: string,

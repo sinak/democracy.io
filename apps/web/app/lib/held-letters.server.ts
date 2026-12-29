@@ -565,9 +565,9 @@ export async function processResend(deps: HeldDeps, job: QueuedResend): Promise<
             expires_at = ?, last_tried_at = NULL WHERE ${mine}`)
           .bind(state, batch && row.resent ? null : notice, iso(at), lease(deps), batch ? iso(at + 3 * 86400_000) : row.expires_at, row.submission_id, job.claim),
       deps.db.prepare(
-        `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, delivery_url = NULL, topic = coalesce(?, topic), campaign_tag = ?
+        `UPDATE message_submissions SET delivery_status = ?, delivered_at = ?, delivery_error = ?, delivery_url = NULL, topic = coalesce(?, topic), campaign_tag = ?
          WHERE id = ? AND changes() = 1`,
-      ).bind(result.status, error, potc.fields.$TOPIC ?? null, potc.campaign_tag, row.submission_id),
+      ).bind(result.status, delivered ? iso(at) : null, error, potc.fields.$TOPIC ?? null, potc.campaign_tag, row.submission_id),
     ]);
     const test = batch && TEST_SUBJECT.test(potc.fields.$SUBJECT ?? "");
     const r = await record(test).catch(() => record(batch));

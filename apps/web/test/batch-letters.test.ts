@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { LegislatorIndex, OWN_SENDER_OFFICES, verifyRelayRequest, type POTCMessage } from "@dio/core";
 import { env } from "../app/lib/config.server";
 import { deleteAccount } from "../app/lib/auth.server";
+import { firstPossibleBatch } from "../app/lib/batch-letters.server";
 import { crossSiteBlocked } from "../app/lib/cross-site.server";
 import { openValue, sha256Hex } from "../app/lib/crypto.server";
 import { heldDeps } from "../app/lib/held-letters-env.server";
@@ -95,16 +96,28 @@ const run = () => runHeldLetters(deps());
 const post = (url: string) => action({ request: new Request(url, { method: "POST" }) });
 const get = (url: string) => loader({ request: new Request(url) });
 const copy = (id: string) => db.prepare("SELECT * FROM held_letters WHERE submission_id = ?").bind(id).first<any>();
-const record = (id: string) => db.prepare("SELECT delivery_status, delivery_error, campaign_tag FROM message_submissions WHERE id = ?").bind(id).first<any>();
+const record = (id: string) => db.prepare("SELECT delivery_status, delivery_error, delivered_at, campaign_tag FROM message_submissions WHERE id = ?").bind(id).first<any>();
 async function send(input = letter) {
   const { secret, relay } = deps();
   const [result] = await sendMessages(input, { db, relay, guard: { secret }, hold: { secret }, defaultCampaignTag: "test" });
   now = Date.now();
   return result.submissionId;
 }
-async function control(bioguide_id = senate, hours = -1) {
+// Handed off at 14:15, so no batch could have taken it before 17:15.
+async function sendBetweenBatches(submitted = "2027-01-02T14:15:00.000Z", resent = 0) {
+  const id = await send();
+  now = Date.parse("2027-01-02T14:15:00Z");
+  await db.batch([
+    db.prepare("UPDATE message_submissions SET submitted_at = ? WHERE id = ?").bind(submitted, id),
+    db.prepare("UPDATE held_letters SET outcome_at = ?, expires_at = ?, resent = ? WHERE submission_id = ?")
+      .bind(new Date(now).toISOString(), new Date(now + 72 * hour).toISOString(), resent, id),
+  ]);
+  return id;
+}
+async function control(bioguide_id = senate, hours = -1, deliveredHours: number | null = hours) {
   const campaign_tag = "test-" + crypto.randomUUID().replaceAll("-", "");
-  await insertSubmission(db, { bioguide_id, campaign_tag, submitted_at: new Date(now + hours * hour).toISOString() });
+  await insertSubmission(db, { bioguide_id, campaign_tag, submitted_at: new Date(now + hours * hour).toISOString(),
+    delivered_at: deliveredHours === null ? null : new Date(now + deliveredHours * hour).toISOString() });
   delivered.set(campaign_tag, bioguide_id);
   return campaign_tag;
 }
@@ -132,7 +145,7 @@ it("seals the handoff without blocking a fresh send after an hour and removes it
   expect((await db.prepare(`DELETE FROM send_claims WHERE ${EXPIRED_CLAIM}`).bind(new Date(now + 2 * hour).toISOString()).run()).meta.changes).toBe(1);
   delivered.set(fills[0].campaign_tag, office);
   await run();
-  expect(await record(id)).toMatchObject({ delivery_status: "success", delivery_error: null });
+  expect(await record(id)).toMatchObject({ delivery_status: "success", delivery_error: null, delivered_at: null });
   expect(await copy(id)).toBeNull();
   expect(mail).toHaveLength(0);
 });
@@ -156,6 +169,7 @@ it("keeps a handoff after a CAPTCHA", async () => {
   const id = await send();
   expect((await copy(id)).state).toBe("captcha");
   expect((await solveCaptcha(deps(), id, "answer")).status).toBe("queued_an");
+  expect((await record(id)).delivered_at).toBeNull();
   expect((await copy(id)).state).toBe("watching");
 });
 
@@ -174,6 +188,64 @@ it("keeps campaign metadata and gives each letter a different random tag", async
   expect(await db.prepare("SELECT count(*) AS n FROM message_submissions WHERE campaign_id = 'campaign'").first("n")).toBe(2);
 });
 
+it.each([
+  ["14:15", "17:15"], ["17:14", "17:15"], ["17:15", "17:15"], ["17:42", "17:42"],
+  ["18:25", "18:25"], ["19:14", "19:14"], ["19:15", "23:15"], ["23:20", "23:20"],
+  ["22:00", "23:15"], ["01:15", "05:15"],
+])("sets the cutoff for a %s UTC handoff to %s", (handoff, limit) => {
+  expect(firstPossibleBatch(Date.parse(`2027-01-02T${handoff}:00Z`))).toBe(Date.parse(`2027-01-02T${limit}:00Z`));
+});
+
+it("keeps handoffs on both sides of New Year inside the same window", () => {
+  expect(firstPossibleBatch(Date.parse("2026-12-31T23:59:59.999Z"))).toBe(Date.parse("2026-12-31T23:59:59.999Z"));
+  expect(firstPossibleBatch(Date.parse("2027-01-01T00:01:00Z"))).toBe(Date.parse("2027-01-01T00:01:00Z"));
+});
+
+it("offers a resend when only deliveries between handoff and the next window remain", async () => {
+  const id = await sendBetweenBatches();
+  await control(senate, -4);
+  await control(senate, -3);
+  delivered.clear();
+  await control(senate, 1);
+  await control(senate, 2);
+  now += 25 * hour;
+  await run();
+  expect((await copy(id)).state).toBe("offered");
+  expect(mail).toHaveLength(1);
+});
+
+it.each([[0, "watching", 0], [1, undefined, 1]] as const)("counts from the first try unless the sender asked for a resend (%i)", async (resent, state, mails) => {
+  const id = await sendBetweenBatches("2027-01-01T14:15:00.000Z", resent);
+  await controls();
+  now += 25 * hour;
+  await run();
+  expect((await copy(id))?.state).toBe(state);
+  expect(mail).toHaveLength(mails);
+});
+
+it.each([3, 4, null])("ignores earlier submissions delivered at or after the limit or at an unknown time (%s)", async hours => {
+  const id = await sendBetweenBatches();
+  await control(senate, -4, hours);
+  await control(senate, -3, hours);
+  now += 25 * hour;
+  await run();
+  expect((await copy(id)).state).toBe("watching");
+  expect(mail).toHaveLength(0);
+  expect(checks).toEqual([fills[0].campaign_tag]);
+});
+
+it("tries the ten latest deliveries, including a late success from a hold", async () => {
+  const id = await sendBetweenBatches();
+  for (let i = 1; i <= 10; i++) await control(senate, -i);
+  delivered.clear();
+  await control(senate, -11, 1);
+  await control(senate, -12, 2);
+  now += 25 * hour;
+  await run();
+  expect((await copy(id)).state).toBe("offered");
+  expect(checks).toHaveLength(3);
+});
+
 it("doesn't mistake cleared records for missing deliveries and tries only ten cached controls", async () => {
   const a = await send();
   await send({ ...letter, subject: "Another letter" });
@@ -190,14 +262,15 @@ it("doesn't mistake cleared records for missing deliveries and tries only ten ca
   expect([mail.length, alerts.length, jobs.length]).toEqual([0, 0, 0]);
 });
 
-it.each([[senate, 1], [house, -1], [own, -1]] as const)("excludes ineligible controls (%s, %i hours)", async (office, hours) => {
-  const id = await send();
-  await control();
+it.each([[senate, 4], [house, -1], [own, -1], [office, -1], [senate, -142]] as const)("excludes ineligible controls (%s, %i hours)", async (office, hours) => {
+  const id = await sendBetweenBatches();
+  // The cutoff is three hours after handoff, so this is exactly six days before it.
+  const eligible = await control(senate, -141);
   await control(office, hours);
   await control(office, hours);
   now += 25 * hour;
   await run();
-  expect(checks).toHaveLength(2);
+  expect(checks).toEqual([fills[0].campaign_tag, eligible]);
   expect((await copy(id)).state).toBe("watching");
   expect([mail.length, alerts.length]).toEqual([0, 0]);
 });
@@ -310,6 +383,8 @@ it.each(["double", "concurrent"])("accepts %s POSTs and repeated jobs only once,
   expect(fills[1].campaign_tag).toBe(next);
   expect(fills[1].fields.$MESSAGE).toContain("Please support school funding.");
   expect(Date.parse((await copy(id)).expires_at)).toBe(now + 72 * hour);
+  // Handed off, not delivered: a later confirmation mustn't make it look dated.
+  expect((await record(id)).delivered_at).toBeNull();
   now += 25 * hour;
   await run();
   expect(checks.at(-3)).toBe(next);

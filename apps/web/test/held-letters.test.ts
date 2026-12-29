@@ -473,6 +473,20 @@ describe("holding letters a broken form rejected", () => {
 });
 
 describe("sending held letters again", () => {
+  it("dates delivery when the resend succeeds, even if the answer takes time", async ({ onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2027-01-02T10:00:00Z") });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { submissionId, bioguideId } = await holdOne();
+    const { d, queued } = deps({ answer: () => {
+      vi.setSystemTime(Date.parse("2027-01-02T10:00:05Z"));
+      return json({ status: "success" });
+    } });
+    await retryOfficeNow(d, bioguideId);
+    await processResend(d, queued[0].body);
+    const row = await db.prepare("SELECT delivery_status, delivered_at FROM message_submissions WHERE id = ?").bind(submissionId).first();
+    expect(row).toEqual({ delivery_status: "success", delivered_at: "2027-01-02T10:00:05.000Z" });
+  });
+
   it("waits until a try is due, then queues one letter per office", async () => {
     const a = await holdOne("a@example.com");
     const b = await holdOne("b@example.com");

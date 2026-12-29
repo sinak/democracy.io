@@ -20,6 +20,23 @@ function statements(sql: string): string[] {
 
 let dispose: () => Promise<void>;
 let db: D1Database;
+let existing: string;
+
+// The previous Worker can still be sending and solving CAPTCHAs during rollout.
+async function previousWorkerSend() {
+  const id = crypto.randomUUID();
+  await db.prepare(`INSERT INTO message_submissions (
+      id, batch_id, endpoint, request_ip_hash, bioguide_id, recipient_name, topic, subject, message_body,
+      subject_length, message_length, state_abbreviation, district, county, campaign_tag, campaign_uuid,
+      campaign_org_name, campaign_org_url, delivery_status, delivery_url, delivery_uid, delivery_error,
+      user_id, campaign_id, letter_version_id, issue_id, is_public, public_signature, moderation_status, personalization
+    ) VALUES (?, 'batch', 'test', NULL, 'Z000001', NULL, NULL, 'a', 'b',
+      1, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'captcha_needed', NULL, 'challenge', NULL,
+      NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL) ON CONFLICT (id) DO NOTHING`).bind(id).run();
+  await db.prepare(`UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ?
+    WHERE id = ? AND delivery_status = 'captcha_needed'`).bind("success", null, id).run();
+  return id;
+}
 
 beforeAll(async () => {
   // persist: false gives each run a fresh, empty database.
@@ -32,6 +49,7 @@ beforeAll(async () => {
   db = proxy.env.DB;
   dispose = proxy.dispose;
   for (const file of readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()) {
+    if (file === "0020_delivered_at.sql") existing = await previousWorkerSend();
     const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
     await db.batch(statements(sql).map((s) => db.prepare(s)));
   }
@@ -39,6 +57,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await dispose();
+});
+
+it("keeps existing successes and accepts the previous Worker's writes without guessing delivery times", async () => {
+  for (const id of [existing, await previousWorkerSend()]) {
+    const row = await db.prepare("SELECT delivery_status, delivered_at FROM message_submissions WHERE id = ?").bind(id).first();
+    expect(row).toEqual({ delivery_status: "success", delivered_at: null });
+  }
 });
 
 let n = 0;

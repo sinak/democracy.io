@@ -6,7 +6,6 @@ import { promptForOwnAi } from "~/lib/own-ai-prompt";
 import { buttonDark, buttonOutline } from "./site";
 import { VoiceNote } from "./voice-note";
 import { NewTab, reveal, useOutside } from "./embed";
-import { useEarlyText } from "./early-text";
 
 type Tab = "words" | "ai";
 /**
@@ -191,7 +190,8 @@ function FindYourWords({
   /** The box being dictated into gets the recording colour. */
   const voiceBorder = (key: string) => (voiceOwner === key ? "border-link" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
-  useEarlyText("#vent", "", setVent);
+  // Words typed before the page finished loading, or restored by the browser, would be cleared by the next render.
+  useEffect(() => setVent((was) => ventRef.current?.value ?? was), []);
   const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
   // Each box's text as it is now ("vent", "q0"…), and as dictation last left it.
   const textNow = useRef<Record<string, string>>({});

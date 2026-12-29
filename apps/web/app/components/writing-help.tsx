@@ -191,7 +191,8 @@ function FindYourWords({
   const voiceBorder = (key: string) => (voiceOwner === key ? "border-link" : "border-field");
   const ventRef = useRef<HTMLTextAreaElement>(null);
   // Words typed before the page finished loading, or restored by the browser, would be cleared by the next render.
-  useEffect(() => setVent((was) => ventRef.current?.value ?? was), []);
+  // Before paint, so a saved fact tapped as the page starts is added to them rather than lost.
+  useLayoutEffect(() => setVent((was) => ventRef.current?.value ?? was), []);
   const answerRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
   // Each box's text as it is now ("vent", "q0"…), and as dictation last left it.
   const textNow = useRef<Record<string, string>>({});

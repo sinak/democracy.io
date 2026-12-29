@@ -88,7 +88,6 @@ export async function deliver(i: DeliverInput): Promise<SendOutcome[]> {
         personalization: personalization(i.joined.version, i.message, i.subject, i.sender),
         letterVersionId: i.joined.version.id,
         cwcCampaignUuid: i.joined.version.cwc_campaign_uuid,
-        tag: `democracy.io-c-${i.joined.campaign.slug}`.slice(0, 64),
         orgName: i.joined.campaign.organization_name ?? undefined,
         orgUrl: i.joined.campaign.organization_url ?? undefined,
       }

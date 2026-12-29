@@ -1,6 +1,7 @@
 // Wires held letters (lib/held-letters.server.ts) to the Worker's bindings, for the queue consumer, cron and admin page.
 import { noFormOffice } from "@dio/core";
-import { env } from "./config.server";
+import { batchAlerts } from "./alerts.server";
+import { env, siteUrl } from "./config.server";
 import { sendEmail } from "./email.server";
 import { formsFor, recipientName } from "./flow.server";
 import type { HeldDeps, Office, QueuedResend } from "./held-letters.server";
@@ -40,7 +41,10 @@ export function heldDeps(): HeldDeps | null {
     relay: relayConfig(env),
     secret: env.SESSION_SECRET,
     queue: env.DELIVERY_QUEUE ? { send: async (body: QueuedResend, opts) => void (await env.DELIVERY_QUEUE!.send(body, opts)) } : undefined,
-    send: (m) => sendEmail(m),
+    site: siteUrl(),
+    senateOffices: async () => (await getLegislatorData()).index.all.filter(l => l.chamber === "senate").map(l => l.bioguideId),
+    batchAlerts: (unavailable, now) => batchAlerts(env, unavailable, now),
+    send: env.EMAIL_MODE === "log" ? undefined : (m) => sendEmail(m),
     office: officeContact,
     topicFor: currentTopic,
   };

@@ -32,5 +32,10 @@ export function withResponseHeaders(request: Request, res: Response) {
     }
     out.headers.append("Vary", "Cookie");
   }
+  if (/^\/resend(?:\.data|\/|$)/i.test(url.pathname)) {
+    out.headers.set("Cache-Control", "private, no-store, no-transform");
+    out.headers.set("Referrer-Policy", "same-origin");
+    out.headers.set("X-Robots-Tag", "noindex");
+  }
   return out;
 }

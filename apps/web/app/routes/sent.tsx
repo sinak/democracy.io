@@ -153,6 +153,7 @@ export async function action({ request }: Route.ActionArgs) {
     if (!result.outcomes.some((o) => o.id === id)) return data({ error: "That message isn't on this page.", id }, { status: 400 });
     const res = await cancelHeld(env.DB, id);
     if (res === "sending") return data({ error: "We're trying to send this one right now, so it can't be stopped. Reload in a few minutes to see how it went.", id }, { status: 409 });
+    if (res === "queued_an") return data({ error: "Action Network already has this message, so we can't recall it. We've deleted our encrypted copy.", id }, { status: 409 });
     // Delivered, or already cancelled or given up: the reloaded receipt shows which.
     throw redirect(receiptHref(url, embed, r));
   }
@@ -292,7 +293,9 @@ export default function Sent({ loaderData, actionData }: Route.ComponentProps) {
                 </span>
               </div>
               <DeliveryNote status={o.awaitingResult ? "awaiting_result" : o.noRecord ? "no_record" : o.status} office={loaderData.offices[o.bioguideId]} />
-              {o.status === "queued_an" && <p className="text-sm text-body">{ACTION_NETWORK_NOTE}</p>}
+              {o.status === "queued_an" && (
+                <p className="text-sm text-body">{actionData && actionData.id === o.id ? actionData.error : ACTION_NETWORK_NOTE}</p>
+              )}
               {o.status === "captcha_needed" && (
                 <Form method="post" className="flex flex-col gap-2.5">
                   <input type="hidden" name="r" value={r} />

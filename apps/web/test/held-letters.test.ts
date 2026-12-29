@@ -121,7 +121,7 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(out.status).toBe("queued_an");
     expect(out.error).toBeUndefined();
     expect(await status(out.submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
-    expect(await heldRow(out.submissionId)).toBeNull();
+    expect(await heldRow(out.submissionId)).toMatchObject({ state: "watching" });
     await runHeldLetters(d);
     expect([seen.length, jobs.length, queued.length, sent.length]).toEqual([1, 0, 0, 0]);
     const [other] = await sendMessages(req([office]), {
@@ -142,7 +142,7 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(await processQueuedDelivery(consumer, jobs[0], 1)).toBe("done");
     await processQueuedDelivery(consumer, jobs[0], 2);
     expect(await status(out.submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
-    expect(await heldRow(out.submissionId)).toBeNull();
+    expect(await heldRow(out.submissionId)).toMatchObject({ state: "watching" });
     const id = await insertSubmission(db, { bioguide_id: "B001243", delivery_status: "captcha_needed", delivery_uid: "uid" });
     expect((await solveCaptcha(consumer, id, "answer")).status).toBe("queued_an");
     await solveCaptcha(consumer, id, "again");
@@ -161,6 +161,52 @@ describe("Action Network reCAPTCHA queue", () => {
     return id;
   }
 
+  it("never looks up a legacy tag after handoff", async () => {
+    const id = await oldHold(1);
+    await db.prepare("UPDATE message_submissions SET campaign_tag = 'old-campaign' WHERE id = ?").bind(id).run();
+    const { d, seen, sent } = deps();
+    await runHeldLetters(d);
+    await runHeldLetters({ ...d, now: () => Date.now() + 25 * 3600_000 });
+    expect(seen).toHaveLength(0);
+    expect(sent.map(m => m.subject)).toEqual(["Your message to Sen. Test is on its way"]);
+    expect((await heldRow(id)).state).toBe("watching");
+    await runHeldLetters({ ...d, now: () => Date.now() + 73 * 3600_000 });
+    expect(await heldRow(id)).toBeNull();
+    expect((await status(id))?.delivery_status).toBe("queued_an");
+  });
+
+  it("tells a held letter's sender it was delivered if the batch already sent it", async () => {
+    const id = await oldHold(5);
+    const tag = `democracy.io-${"a".repeat(32)}`;
+    await db.prepare("UPDATE message_submissions SET campaign_tag = ? WHERE id = ?").bind(tag, id).run();
+    const row = await db.prepare("SELECT payload FROM held_letters WHERE submission_id = ?").bind(id).first<{ payload: string }>();
+    const { potc } = (await openValue<{ potc: POTCMessage }>(HOLD_SECRET, "held-letter", row!.payload, id))!;
+    await db.prepare("UPDATE held_letters SET payload = ? WHERE submission_id = ?")
+      .bind(await sealValue(HOLD_SECRET, "held-letter", { potc: { ...potc, campaign_tag: tag } }, id), id).run();
+    const { d, sent } = deps();
+    const fetchImpl: typeof fetch = async () => json({ successes: { [potc.bio_id]: 1 } });
+    await runHeldLetters({ ...d, fetchImpl });
+    await runHeldLetters({ ...d, fetchImpl });
+    expect(sent.map(m => m.subject)).toEqual(["Your message to Sen. Test was delivered"]);
+    expect((await status(id))?.delivery_status).toBe("success");
+    expect(await heldRow(id)).toBeNull();
+  });
+
+  it("replaces an old hold's invalid tag before its next send", async () => {
+    const id = await oldHold(1, schatz.bioguideId);
+    let stored;
+    const { d, queued, seen } = deps({ answer: async () => {
+      stored = await db.prepare("SELECT campaign_tag FROM message_submissions WHERE id = ?").bind(id).first("campaign_tag");
+      return failure();
+    } });
+    await retryOfficeNow(d, schatz.bioguideId);
+    await processResend(d, queued[0].body);
+    expect(stored).toMatch(/^[a-z0-9.-]{1,40}-[a-f0-9]{32}$/);
+    expect(seen[0].campaign_tag).toBe(stored);
+    const opened = await openValue<{ potc: POTCMessage }>(HOLD_SECRET, "held-letter", (await heldRow(id)).payload, id);
+    expect(opened?.potc.campaign_tag).toBe(stored);
+  });
+
   it("emails the sender once about the handoff without including their words or details", async () => {
     const id = await oldHold(1);
     const { d, sent } = deps();
@@ -174,11 +220,11 @@ describe("Action Network reCAPTCHA queue", () => {
       expect(body).toContain("December 13");
       expect(body).toContain("Action Network");
       expect(body).toContain("6 hours");
-      expect(body).toContain("confirmation");
-      expect(body).toContain("deleted the contact details");
+      expect(body).toContain("email you if your message doesn’t seem to have arrived");
+      expect(body).not.toContain("deleted the contact details");
       expect(body).not.toMatch(/reef|coral|\bJo\b|Rivera|Main St|Honolulu|jo@example|https?:|href=/i);
     }
-    expect(await heldRow(id)).toBeNull();
+    expect(await heldRow(id)).toMatchObject({ state: "watching" });
     await runHeldLetters(d);
     expect(sent).toHaveLength(1);
   });
@@ -190,10 +236,9 @@ describe("Action Network reCAPTCHA queue", () => {
     const { d, sent } = deps();
     await runHeldLetters({ ...d, now: () => now, send: async () => { throw new Error("email down"); } });
     expect(await heldRow(id)).toMatchObject({
-      state: "notifying", notify: "queued_an", claim: null,
-      outcome_at: new Date(now).toISOString(), next_try_at: new Date(now + 3600_000).toISOString(),
+      state: "watching", notify: "queued_an", claim: null,
+      next_try_at: new Date(now + 3600_000).toISOString(),
     });
-    expect(await cancelHeld(db, id)).toBe("queued_an");
     expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
     expect(await heldSummary(db)).toEqual([]);
     expect((await messageHistory(db, "u1")).results[0].recipients).toBe("Sen. Test (On its way via Action Network)");
@@ -202,8 +247,9 @@ describe("Action Network reCAPTCHA queue", () => {
     await runHeldLetters({ ...d, now: () => now + 3600_000 });
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toContain("is on its way");
-    expect(await heldRow(id)).toBeNull();
+    expect(await heldRow(id)).toMatchObject({ state: "watching", notify: null });
     expect(await cancelHeld(db, id)).toBe("queued_an");
+    expect(await heldRow(id)).toBeNull();
   });
 
   it("drops a persistently failing notice three days after the handoff", async () => {
@@ -274,7 +320,7 @@ describe("Action Network reCAPTCHA queue", () => {
     for (const email of sent) expect(email.subject).toContain("is on its way");
     for (const id of [due, expired, pending]) {
       expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
-      expect(await heldRow(id)).toBeNull();
+      expect(await heldRow(id)).toMatchObject({ state: "watching" });
     }
   });
 
@@ -288,11 +334,11 @@ describe("Action Network reCAPTCHA queue", () => {
     expect(seen).toHaveLength(0);
     expect(sent).toHaveLength(0);
     expect((await status(id))?.delivery_status).toBe("queued_an");
-    expect(await heldRow(id)).toMatchObject({ state: "notifying", notify: "queued_an", claim: null });
+    expect(await heldRow(id)).toMatchObject({ state: "watching", notify: "queued_an", claim: null });
     await runHeldLetters(d);
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toContain("is on its way");
-    expect(await heldRow(id)).toBeNull();
+    expect(await heldRow(id)).toMatchObject({ state: "watching" });
   });
 
   it.each(["success", "captcha_needed"])("ignores a late Phantom %s after retirement took the sending claim", async (statusCode) => {
@@ -311,13 +357,13 @@ describe("Action Network reCAPTCHA queue", () => {
       return json({ status: statusCode });
     });
     await processResend({ ...d, fetchImpl }, queued[0].body);
-    expect(await heldRow(submissionId)).toMatchObject({ state: "notifying", claim: null, notify: "queued_an" });
+    expect(await heldRow(submissionId)).toMatchObject({ state: "watching", claim: null, notify: "queued_an" });
     expect(await status(submissionId)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
     expect(sent).toHaveLength(0);
     await runHeldLetters({ ...d, now: () => now + 3600_000 });
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toContain("is on its way");
-    expect(await heldRow(submissionId)).toBeNull();
+    expect(await heldRow(submissionId)).toMatchObject({ state: "watching" });
   });
 });
 
@@ -764,7 +810,8 @@ describe("delivery outages", () => {
     expect(held).toBe("waiting");
     expect(await status(id)).toEqual({ delivery_status, delivery_error });
     expect(await retryOfficeNow(deps().d, office.bioguideId)).toBe("none");
-    expect(await heldRow(id)).toBeNull();
+    if (delivery_status === "queued_an") expect(await heldRow(id)).toMatchObject({ state: "watching" });
+    else expect(await heldRow(id)).toBeNull();
   });
 
   it("doesn't restore a hold deleted with the account when both deliveries fail alike", async () => {
@@ -932,8 +979,8 @@ describe("delivery outages", () => {
       RECAPTCHA_OFFICES.pop();
     }
     expect((await status(id))?.delivery_status).toBe("queued_an");
-    expect(await heldRow(id)).toBeNull();
-    expect(seen).toHaveLength(1);
+    expect(await heldRow(id)).toMatchObject({ state: "watching" });
+    expect(seen.filter(x => x.bio_id)).toHaveLength(1);
     expect(sent[0].text).toMatch(/delivery service was down/i);
     expect(sent[0].text).toContain("Action Network");
   });
@@ -951,7 +998,7 @@ describe("delivery outages", () => {
     await processResend(d, queued[0].body);
     expect(seen).toHaveLength(1);
     expect(await status(id)).toEqual({ delivery_status: "queued_an", delivery_error: `an_assumed: ${FORM_ERROR}` });
-    expect(await heldRow(id)).toBeNull();
+    expect(await heldRow(id)).toMatchObject({ state: "watching" });
     expect(sent).toHaveLength(1);
     expect(sent[0].text).toMatch(/delivery service was down/i);
     expect(sent[0].text).toContain("Action Network");

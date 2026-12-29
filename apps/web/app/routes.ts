@@ -7,6 +7,7 @@ export default [
   // Send flow
   route("write", "routes/write.tsx"),
   route("sent", "routes/sent.tsx"),
+  route("resend", "routes/resend.ts"),
   route("copy", "routes/copy.tsx"),
   route("api/topics", "routes/api.topics.ts"),
   route("api/words", "routes/api.words.ts"),

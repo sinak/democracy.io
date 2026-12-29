@@ -521,7 +521,7 @@ it.each([false, true])("explains the handoff on the receipt and requested copy (
   for (const view of views) {
     expect(view).toContain("Action Network");
     expect(view).toContain("usually within about 6 hours");
-    expect(view).toContain("We don’t receive a delivery confirmation");
+    expect(view).toContain("We’ll check for a confirmation and email you if your message doesn’t seem to have arrived");
   }
 });
 

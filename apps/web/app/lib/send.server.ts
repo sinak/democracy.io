@@ -2,9 +2,10 @@
 // right away (an office may ask for a CAPTCHA they need to solve). If the relay
 // or Phantom is briefly down, the delivery goes to a Cloudflare Queue and is
 // retried in the background.
-import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
+import { cleanFormField, makePOTCMessage, noFormOffice, officeSubject, ownSenderOffice, phantomHandsOff, type Legislator, type MessageSender, type POTCMessage, type ServerCampaign } from "@dio/core";
 import type { VerifiedAddress } from "./address.server";
-import { fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
+import { saveBatchCopy } from "./batch-letters.server";
+import { newLetterTag, validLetterTag, fillOutCaptcha, fillOutForm, pinSender, RelayUnavailableError, type DeliveryResult, type RelayConfig } from "./potc.server";
 import { claimSend, releaseSend, type SendGuard } from "./send-claims.server";
 import { CANCELLED_PREFIX, holdable, holdStatement } from "./held-letters.server";
 import { cleanSigner, letterBody, placeLine, storedBody, substantive } from "./letter";
@@ -162,7 +163,7 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
       const sentSubject = officeSubject(subject, r.chamber);
       const body = storedBody(r.greeting, message, req.sender);
       const signedBody = letterBody(r.greeting, message, req.sender, placeLine(req.address.components, req.address.state));
-      const campaignTag = `${deps.defaultCampaignTag}-${crypto.randomUUID().replace(/-/g, "")}`;
+      const campaignTag = newLetterTag(deps.defaultCampaignTag);
       let topic = r.topic;
       const build = () =>
         makePOTCMessage(
@@ -262,7 +263,9 @@ export async function sendMessages(req: SendRequest, deps: SendDeps): Promise<Se
             );
           // The row keeps delivery_status 'error' while held, so nothing counts it as sent until a resend succeeds.
           if (held) await deps.db.batch([insert, await holdStatement(deps.db, deps.hold!.secret, submissionId, potc, Date.now(), via)]);
-          else await insert.run();
+          else if (result.status === "queued_an" || (result.status === "captcha_needed" && phantomHandsOff(r.bioguideId, deps.relay.ownOffices))) {
+            await saveBatchCopy(deps.db, insert, submissionId, potc, deps.hold?.secret, result.status === "captcha_needed");
+          } else await insert.run();
         });
         if (!saved) {
           outcome.unsaved = true;
@@ -334,10 +337,16 @@ export async function solveCaptcha(
   }
   // The office has answered: a failed write must not turn that into an error page. The new receipt carries the outcome.
   if (result.status === "success" || result.status === "queued_an") {
-    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
-      .prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ?")
-      .bind(result.status, result.error ?? null, submissionId)
-      .run());
+    const now = Date.now();
+    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => {
+      const write = deps.db.prepare("UPDATE message_submissions SET delivery_status = ?, delivery_url = NULL, delivery_uid = NULL, delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
+        .bind(result.status, result.error ?? null, submissionId);
+      const copy = result.status === "queued_an"
+        ? deps.db.prepare("UPDATE held_letters SET state = 'watching', outcome_at = ?, expires_at = ? WHERE submission_id = ? AND state = 'captcha' AND changes() = 1")
+          .bind(new Date(now).toISOString(), new Date(now + 3 * 86400_000).toISOString(), submissionId)
+        : deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND state = 'captcha'").bind(submissionId);
+      return deps.db.batch([write, copy]).catch(() => write.run());
+    });
   } else if (result.status === "captcha_needed") {
     // A wrong answer gets a fresh CAPTCHA image.
     const saved = await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
@@ -349,10 +358,11 @@ export async function solveCaptcha(
   } else {
     // The office's form rejected it (for example, its CAPTCHA session expired). Stop counting it as delivered.
     // A second press can lose its session because the first one worked: never overwrite that.
-    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db
-      .prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
-      .bind(result.error ?? "captcha_failed", submissionId)
-      .run());
+    await saveWithRetry(NOT_SAVED, row.bioguide_id, () => deps.db.batch([
+      deps.db.prepare("UPDATE message_submissions SET delivery_status = 'error', delivery_error = ? WHERE id = ? AND delivery_status = 'captcha_needed'")
+        .bind(result.error ?? "captcha_failed", submissionId),
+      deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND state = 'captcha'").bind(submissionId),
+    ]));
   }
   if (result.error === "captcha_required") return { status: "error", error: NOT_SENT.captcha_required.note };
   return result;
@@ -369,9 +379,9 @@ export async function processQueuedDelivery(
 ): Promise<"done" | "retry"> {
   // Queue deliveries can repeat (at-least-once); never send twice once an attempt succeeded.
   const current = await deps.db
-    .prepare("SELECT delivery_status, delivery_error, topic FROM message_submissions WHERE id = ?")
+    .prepare("SELECT delivery_status, delivery_error, topic, campaign_tag FROM message_submissions WHERE id = ?")
     .bind(job.submissionId)
-    .first<{ delivery_status: string; delivery_error: string | null; topic: string | null }>();
+    .first<{ delivery_status: string; delivery_error: string | null; topic: string | null; campaign_tag: string | null }>();
   // No row: the person wasn't told it's on its way, and we couldn't tell whether it had already gone.
   if (current?.delivery_status !== "queued") return "done";
   // The office lost its contact form while this waited: don't hand it to Phantom.
@@ -396,7 +406,15 @@ export async function processQueuedDelivery(
   }
   // A topic an earlier attempt picked is on the row (the queue message itself can't change).
   const f = job.potc.fields;
-  const potc = !f.$TOPIC && current?.topic ? { ...job.potc, fields: { ...f, $TOPIC: current.topic } } : job.potc;
+  let potc = !f.$TOPIC && current?.topic ? { ...job.potc, fields: { ...f, $TOPIC: current.topic } } : job.potc;
+  if (!validLetterTag(potc.campaign_tag)) {
+    // Queue messages are immutable. Reuse a replacement saved by an earlier try.
+    const tag = validLetterTag(current.campaign_tag) ? current.campaign_tag : newLetterTag();
+    const updated = await deps.db.prepare("UPDATE message_submissions SET campaign_tag = ? WHERE id = ? AND delivery_status = 'queued'")
+      .bind(tag, job.submissionId).run();
+    if (!updated.meta.changes) return "done";
+    potc = { ...potc, campaign_tag: tag };
+  }
   let outage = false;
   const fill = async (msg: POTCMessage): Promise<DeliveryResult | "retry"> => {
     try {
@@ -439,14 +457,20 @@ export async function processQueuedDelivery(
   const hold = !stop && deps.hold?.secret && holdable(job.potc.bio_id, error, f.$SUBJECT, relay.ownOffices, outage) ? deps.hold.secret : null;
   const saved = await saveWithRetry(NOT_SAVED, job.potc.bio_id, async () => {
     const update = deps.db.prepare(
-      `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic)
+      `UPDATE message_submissions SET delivery_status = ?, delivery_error = ?, topic = coalesce(?, topic), campaign_tag = ?
        WHERE id = ? AND (delivery_status = 'queued' OR (? AND delivery_status = 'error' AND (delivery_error LIKE ? OR EXISTS
-         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state != 'notifying'))))`,
-    ).bind(status, error, topic ?? null, job.submissionId, stop ? 1 : 0, `${CANCELLED_PREFIX}%`);
-    if (stop) {
+         (SELECT 1 FROM held_letters WHERE submission_id = message_submissions.id AND state IN ('waiting', 'queued', 'sending')))))`,
+    ).bind(status, error, topic ?? null, potc.campaign_tag, job.submissionId, stop ? 1 : 0, status === "queued_an" ? null : `${CANCELLED_PREFIX}%`);
+    const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
+    if (status === "queued_an") {
+      // A late handoff can replace an outage hold, but never recreate a cancelled copy.
+      if (!await saveBatchCopy(deps.db, update, job.submissionId, sent, deps.hold?.secret)) {
+        await deps.db.prepare(`UPDATE message_submissions SET delivery_status = 'queued_an', delivery_error = ?
+          WHERE id = ? AND delivery_status = 'error' AND delivery_error LIKE ?`).bind(error, job.submissionId, `${CANCELLED_PREFIX}%`).run();
+      }
+    } else if (stop) {
       await deps.db.batch([update, deps.db.prepare("DELETE FROM held_letters WHERE submission_id = ? AND changes() = 1").bind(job.submissionId)]);
     } else if (hold) {
-      const sent = topic ? { ...potc, fields: { ...potc.fields, $TOPIC: topic } } : potc;
       await deps.db.batch([update, await holdStatement(deps.db, hold, job.submissionId, sent, Date.now(), own ? "sender" : undefined, error)]);
     } else {
       await update.run();

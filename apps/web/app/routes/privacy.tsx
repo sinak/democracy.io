@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 28, 2026">
+    <ProsePage title="Privacy policy" updated="December 29, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -59,8 +59,13 @@ export default function Privacy() {
           If the delivery service is down, we try again for a few hours. If it still fails, or an office's form rejects your message,
           we may hold it for up to {HOLD_DAYS} days to try again. We encrypt the message and the details needed to send it
           (your name, address, email and phone number). You can cancel a waiting message on the page you see right after sending.
-          That receipt lasts a few hours. Cancelling deletes the encrypted copy right away. Otherwise, we delete it after we
+          That receipt lasts a few hours. Cancelling deletes the encrypted copy right away. Unless it goes into a batch, we delete it after we
           email you the outcome. If the email fails, we keep the copy for about three more days to retry the email.
+        </li>
+        <li>
+          For some offices, we keep an encrypted copy of your message and contact details while you finish a CAPTCHA
+          and until we confirm delivery. We delete it within 3 days of handing it to Action Network. If you choose to
+          send it again, the 3 days start over at the next handoff. We may email you about delivery.
         </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.

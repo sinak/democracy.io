@@ -285,3 +285,28 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
   }
   return { spend, delivery };
 }
+
+export async function batchAlerts(env: AlertEnv, unavailable: boolean, now: number) {
+  const { DB } = env;
+  const since = "batch-lookups-since";
+  if (unavailable) {
+    await DB.prepare("INSERT OR IGNORE INTO alert_log (key, sent_at) VALUES (?, ?)").bind(since, new Date(now).toISOString()).run();
+    const start = await DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(since).first<string>("sent_at");
+    if (start && Date.parse(start) <= now - 86400_000) {
+      await sendOnce(env, "batch-lookups", "Democracy.io can't check batch deliveries",
+        "Delivery lookups have been unavailable for 24 hours. We can't tell whether the letters arrived.", 24, now);
+    }
+  } else {
+    await DB.prepare("DELETE FROM alert_log WHERE key = ?").bind(since).run();
+  }
+
+  const { results } = await DB.prepare(
+    `SELECT bioguide_id, count(*) AS n FROM held_letters WHERE state IN ('offered', 'missing')
+     GROUP BY bioguide_id ORDER BY n DESC`,
+  ).all<{ bioguide_id: string; n: number }>();
+  if (!results.length) return;
+  const total = results.reduce((sum, row) => sum + row.n, 0);
+  const summary = `${total} letter${total === 1 ? "" : "s"} to ${results.length} office${results.length === 1 ? "" : "s"} ${total === 1 ? "has" : "have"} no recorded delivery after 24 hours.`;
+  await sendOnce(env, "batch-missing", "Democracy.io: unconfirmed batch deliveries",
+    [summary, ...results.map(row => `${row.bioguide_id}: ${row.n}`)].join("\n"), 24, now);
+}

@@ -82,12 +82,11 @@ describe('makePOTCMessage', () => {
   });
 
   it('takes campaign ID and organization only from the server-side campaign', () => {
-    const out = makePOTCMessage(
-      message(),
-      { cwcCampaignUuid: '6f1c2e3a-0000-4000-8000-000000000001', tag: 'iran-war-powers', orgName: 'Teachers for Peace', orgUrl: 'https://example.org' },
-      'democracy.io',
-    );
-    expect(out.campaign_tag).toBe('iran-war-powers');
+    const campaign = {
+      cwcCampaignUuid: '6f1c2e3a-0000-4000-8000-000000000001', tag: 'shared', orgName: 'Teachers for Peace', orgUrl: 'https://example.org',
+    };
+    const out = makePOTCMessage(message(), campaign, 'democracy.io');
+    expect(out.campaign_tag).toBe('democracy.io');
     expect(out.fields.$CAMPAIGN_UUID).toBe('6f1c2e3a-0000-4000-8000-000000000001');
     expect(out.fields.$ORG_NAME).toBe('Teachers for Peace');
   });

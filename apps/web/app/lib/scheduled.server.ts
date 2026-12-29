@@ -17,6 +17,7 @@ import { checkAlerts } from "./alerts.server";
 import { updateSendCounts } from "./send-counts.server";
 import { WEEKLY_DIGEST_CRON } from "./cron";
 import { senderAddress } from "./email-address";
+import { expireBatchCopies } from "./batch-letters.server";
 import { runHeldLetters } from "./held-letters.server";
 import { EXPIRED_CLAIM } from "./send-claims.server";
 import { heldDeps } from "./held-letters-env.server";
@@ -54,6 +55,8 @@ interface CronEnv {
 export async function runScheduledJobs(env: CronEnv, cron: string): Promise<void> {
   const now = new Date().toISOString();
   await env.DB.batch([
+    // Expiry must work even if the session secret or another hourly step is unavailable.
+    expireBatchCopies(env.DB, now),
     // Kept a day past expiry so "Get a new link" on a dead link still knows where it was going.
     env.DB.prepare("DELETE FROM sign_in_tokens WHERE expires_at < ?").bind(daysAgo(1)),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),

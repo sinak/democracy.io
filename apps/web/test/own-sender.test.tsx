@@ -399,6 +399,16 @@ it("keeps existing holds and extends the previous notify CHECK", async () => {
   expect(await db.prepare("SELECT state, via FROM held_letters WHERE submission_id = 'previous-worker'").first()).toEqual({ state: "waiting", via: null });
   await expect(db.prepare("UPDATE held_letters SET via = 'other'").run()).rejects.toThrow(/CHECK/);
   expect((await change()).meta.changes).toBe(1);
+  await db.prepare("UPDATE held_letters SET via = 'sender' WHERE submission_id = 'old'").run();
+  await migrate("0019_batch_letters");
+  expect(await db.prepare(`SELECT ${columns}, via FROM held_letters WHERE submission_id = 'old'`).first()).toEqual({
+    submission_id: "old", bioguide_id: theirs, payload: "sealed", state: "notifying", claim: "claim", attempts: 4,
+    next_try_at: "a", queued_at: "b", started_at: "c", last_tried_at: "d", notify: "submitted_unconfirmed", outcome_at: "e",
+    created_at: "f", expires_at: "g", via: "sender",
+  });
+  expect(await db.prepare("SELECT state, via FROM held_letters WHERE submission_id = 'previous-worker'").first()).toEqual({ state: "waiting", via: null });
+  await db.prepare("INSERT INTO held_letters (submission_id, bioguide_id, payload, next_try_at, created_at, expires_at) VALUES ('rolling', ?, 'sealed', 'a', 'b', 'c')").bind(theirs).run();
+  expect(await db.prepare("SELECT state, resent FROM held_letters WHERE submission_id = 'rolling'").first()).toEqual({ state: "waiting", resent: 0 });
 });
 
 function render(page: React.ReactNode) {

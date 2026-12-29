@@ -130,6 +130,30 @@ type FormEntry = { defunct?: boolean; contact_url?: string; required_actions?: u
 
 const BIOGUIDE_ID = /^[A-Z]\d{6}$/;
 
+export function validLetterTag(tag: unknown): tag is string {
+  return typeof tag === "string" && /^[a-z0-9.-]{1,40}-[0-9a-f]{32}$/.test(tag);
+}
+
+export function newLetterTag(prefix = "democracy.io") {
+  return `${/^[a-z0-9.-]{1,40}$/.test(prefix) ? prefix : "democracy.io"}-${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+/** Only a well-formed answer can mean no delivery. */
+export async function letterStatus(cfg: RelayConfig, tag: string, office: string, fetchImpl: typeof fetch = fetch): Promise<boolean | null> {
+  if (!validLetterTag(tag)) return null;
+  try {
+    const res = await relayPost(cfg, false, "/letter-status", { campaign_tag: tag }, fetchImpl, FORM_LOOKUP_TIMEOUT_MS);
+    if (res.status !== 200) return null;
+    const body = await res.json() as { successes?: unknown };
+    const counts = body.successes;
+    if (Object.keys(body).length !== 1 || !validFormsEnvelope(counts) ||
+        !Object.values(counts).every(n => typeof n === "number" && Number.isSafeInteger(n) && n > 0)) return null;
+    return Object.hasOwn(counts, office);
+  } catch {
+    return null;
+  }
+}
+
 /** A map keyed by bioguide ids (an error body like {"status":"error"} isn't one). */
 export function validFormsEnvelope(data: unknown): data is Record<string, unknown> {
   return Boolean(data) && typeof data === "object" && !Array.isArray(data) && Object.keys(data as object).every((k) => BIOGUIDE_ID.test(k));
@@ -274,7 +298,7 @@ export const AN_ASSUMED_PREFIX = "an_assumed: ";
 export const FORM_FILL_ERROR = /error has occurred while filling out the remote form/i;
 
 export interface DeliveryResult {
-  /** queued_an is a handoff to Action Network. We get no later delivery confirmation. */
+  /** queued_an is a handoff to Action Network. */
   status: "success" | "captcha_needed" | "queued_an" | "error";
   captchaUrl?: string;
   uid?: string;

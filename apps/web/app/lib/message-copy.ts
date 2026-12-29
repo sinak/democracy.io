@@ -4,7 +4,7 @@ import { letterBody, type Signer } from "./letter";
 import { fillFields, type OfficeFields } from "./office-fields";
 
 export const ACTION_NETWORK_STATUS = "On its way via Action Network";
-export const ACTION_NETWORK_NOTE = "Action Network sends these messages in batches, usually within about 6 hours. We don’t receive a delivery confirmation.";
+export const ACTION_NETWORK_NOTE = "Action Network has your message. It sends messages in batches, usually within about 6 hours. We’ll check for a confirmation and email you if your message doesn’t seem to have arrived.";
 
 export const OUTAGE_NOTE = "The delivery service was down. We'll try again.";
 

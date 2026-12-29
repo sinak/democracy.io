@@ -163,8 +163,10 @@ Use the sender's Compose logs and `/admin/sends` to check office IDs, timings
 and outcome codes. Never log names, email addresses, street addresses, phone
 numbers, letter text, request bodies, filled pages or screenshots. Keep
 secrets out of logs. Treat the journal as private operational data. The
-Worker seals held letters with the session secret and removes the hold
-after the outcome email goes out.
+Worker seals held letters with the session secret and removes our sender's
+holds after the outcome email goes out. Phantom batch copies are checked
+separately for up to three days. Our sender's deliveries cannot serve as
+controls for those checks.
 
 ## Roll back an office
 

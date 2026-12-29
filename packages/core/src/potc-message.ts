@@ -1,6 +1,6 @@
 // Builds the payload Phantom of the Capitol (POTC) expects for /fill-out-form.
 // Ported from backend/src/helpers/potc.ts on master, with one change: campaign
-// details (UUID, tag, organization) are passed in by the server from the
+// details (UUID, organization) are passed in by the server from the
 // database, never taken from the user's request.
 
 /** USPS unit designators that need no number ("Rear", "Ph"); "Apt" alone is not a unit. */
@@ -61,7 +61,6 @@ export interface OutgoingMessage {
 export interface ServerCampaign {
   /** The CWC campaign UUID of the letter version being sent. */
   cwcCampaignUuid: string;
-  tag: string;
   orgName?: string;
   orgUrl?: string;
 }
@@ -100,7 +99,7 @@ export function officeSubject(subject: string, chamber: 'senate' | 'house'): str
 export function makePOTCMessage(
   message: OutgoingMessage,
   campaign: ServerCampaign | null,
-  defaultCampaignTag: string,
+  letterTag: string,
 ): POTCMessage {
   const components = message.canonicalAddress.components;
   const sender = message.sender;
@@ -151,7 +150,7 @@ export function makePOTCMessage(
   return {
     bio_id: message.bioguideId,
     fields: clean,
-    campaign_tag: campaign?.tag || defaultCampaignTag,
+    campaign_tag: letterTag,
   };
 }
 

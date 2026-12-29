@@ -740,7 +740,7 @@ function SendsChart({ d, timeZone }: { d: Data; timeZone: string }) {
         </div>
       </details>
       <p className="text-[14px] text-muted">
-        Waiting includes messages queued with Action Network (we get no delivery confirmation), local retries and a CAPTCHA the sender may still finish (we wait {CAPTCHA_GIVE_UP_HOURS} hours). Older unfinished CAPTCHAs count
+        Waiting includes messages queued with Action Network, local retries and a CAPTCHA the sender may still finish (we wait {CAPTCHA_GIVE_UP_HOURS} hours). Older unfinished CAPTCHAs count
         under Failed above.
       </p>
     </section>

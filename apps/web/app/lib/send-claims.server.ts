@@ -16,7 +16,7 @@ const MAX_CLAIM_TRIES = 4;
 export const EXPIRED_CLAIM = `send_claims.expires_at <= ?1
   AND NOT EXISTS (SELECT 1 FROM message_submissions WHERE id = send_claims.submission_id AND delivery_status = 'queued'
                   AND julianday(submitted_at) > julianday(?1) - 1)
-  AND NOT EXISTS (SELECT 1 FROM held_letters WHERE submission_id = send_claims.submission_id AND state != 'notifying')`;
+  AND NOT EXISTS (SELECT 1 FROM held_letters WHERE submission_id = send_claims.submission_id AND state IN ('waiting', 'queued', 'sending'))`;
 
 export interface SendGuard {
   secret: string;

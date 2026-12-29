@@ -73,6 +73,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* iPhones link numbers that look like phone numbers while the page loads, such as the ZIP code 02109-9998.
+            React then rebuilds the page and drops what was typed (error 418). Our own tel: links still work. */}
+        <meta name="format-detection" content="telephone=no" />
         {/* First: makes the address match this page before anything reads it (lib/hydration-url.ts). */}
         <script
           nonce={nonce}

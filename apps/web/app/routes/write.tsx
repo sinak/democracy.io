@@ -598,7 +598,9 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
                 <div className="mt-3 flex items-start justify-between gap-4 text-[15px] leading-snug">
                   <p className="text-body">
                     <span className="mb-0.5 block text-[12px] font-semibold tracking-[0.1em] text-muted uppercase">From</span>
-                    {d.address.label}
+                    {/* In its own element, so a browser that links part of it (root.tsx, format-detection) leaves
+                        its text the same and React keeps the page. */}
+                    <span>{d.address.label}</span>
                   </p>
                   <Link to={startHref} className="shrink-0 font-medium underline">
                     Change address

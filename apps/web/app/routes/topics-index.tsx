@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useRouteLoaderData } from "react-router";
 import type { Route } from "./+types/topics-index";
 import { Page, SITE_URL } from "~/components/site";
 import { env } from "~/lib/config.server";
@@ -37,13 +37,14 @@ export function headers() {
 
 export default function Topics({ loaderData }: Route.ComponentProps) {
   const { trending, directory, rising } = loaderData;
+  const root = useRouteLoaderData("root") as { reports?: boolean } | undefined;
   return (
     <Page>
       <main className="mx-auto max-w-[1180px] px-6 pt-12 pb-20">
         <h1 className="font-display text-[clamp(2rem,5vw,2.75rem)] font-bold">Topics</h1>
         <p className="mt-2 max-w-2xl text-lg text-body">
           What people are writing to Congress about. Counts only appear once at least five people have written, and never
-          show who wrote.
+          show who wrote. {root?.reports && <Link to="/reports">Read the monthly reports</Link>}
         </p>
 
         <section className="mt-10" aria-labelledby="trending">

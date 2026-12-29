@@ -1,6 +1,6 @@
 // A guest's copy of their message, opened from the link in their "Email me a copy" email
 // (lib/message-copy.server.ts). The signed link is the only key, so the page is never cached or indexed.
-import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS, NOT_SENT } from "~/lib/message-copy";
+import { ACTION_NETWORK_NOTE, ACTION_NETWORK_STATUS, NOT_SENT, OUTAGE_NOTE } from "~/lib/message-copy";
 import { DeliveryNote } from "~/components/delivery-note";
 import type { Route } from "./+types/copy";
 import { Link } from "react-router";
@@ -14,7 +14,7 @@ const OFFICE_STATUS: Record<string, { text: string; tone: string }> = {
   queued_an: { text: ACTION_NETWORK_STATUS, tone: "text-body" },
   queued: { text: "Still sending", tone: "text-body" },
   captcha_needed: { text: "Not delivered yet: the office's form asks for a CAPTCHA", tone: "text-link" },
-  held: { text: "Waiting for a form fix: we'll send it and email you", tone: "text-body" },
+  held: { text: "Waiting for a form fix. We'll email you the outcome.", tone: "text-body" },
   cancelled: { text: "Not sent: you cancelled it", tone: "text-muted" },
   error: { text: "Didn't go through", tone: "text-danger" },
 };
@@ -47,7 +47,12 @@ export default function Copy({ loaderData: { copy } }: Route.ComponentProps) {
               {copy.offices.map((o) => (
                 <li key={o.name} className="flex flex-wrap gap-x-2">
                   <span className="font-semibold text-ink">{o.name}</span>
-                  <span className={OFFICE_STATUS[o.status]?.tone ?? "text-muted"}>{OFFICE_STATUS[o.status]?.text ?? "Status unknown"}</span>
+                  <span className={OFFICE_STATUS[o.status]?.tone ?? "text-muted"}>
+                    {o.outage && o.status === "held" ? `${OUTAGE_NOTE} We'll email you the outcome.`
+                      : o.outage && o.status === "queued" ? OUTAGE_NOTE
+                      : o.outage && o.status === "error" ? "The delivery service was down. We couldn't deliver your message."
+                      : OFFICE_STATUS[o.status]?.text ?? "Status unknown"}
+                  </span>
                   <DeliveryNote status={o.status} office={o} />
                 </li>
               ))}

@@ -15,7 +15,7 @@ export function meta({ matches }: Route.MetaArgs) {
 
 export default function Privacy() {
   return (
-    <ProsePage title="Privacy policy" updated="December 23, 2026">
+    <ProsePage title="Privacy policy" updated="December 28, 2026">
       <p>Democracy.io helps you write to your members of Congress. We keep as little about you as we can. We never sell it, and we share it only as described below.</p>
 
       <h2>What happens when you send a message</h2>
@@ -42,7 +42,8 @@ export default function Privacy() {
         <li>
           So that pressing Send again doesn't deliver the same letter twice, we make a one-way fingerprint of each letter from
           the office, your name, email, street address, subject and message. It can't be turned back into those details. We keep
-          only the fingerprint and a random message ID, use them for an hour and delete the fingerprint within about two hours.
+          the fingerprint and a random message ID for an hour, or longer if your message is still queued or on hold.
+          We delete expired fingerprints hourly.
         </li>
         <li>
           Once an office has your message, its own privacy practices apply. Offices may reply to you, and some add people who write in to their
@@ -55,20 +56,28 @@ export default function Privacy() {
         </li>
         <li>We store a record of each message: who it went to, the subject and text, your state and district, and whether it was delivered. We don't store your street address, email or phone with it.</li>
         <li>
-          If an office's contact form is broken when you send, we keep your message and the details the office needs (your name, address, email
-          and phone), encrypted, so we can send it once the form is fixed. We email you when it's delivered. If it still can't be delivered
-          after {HOLD_DAYS} days, we stop and email you other ways to reach the office. Either way, we delete those details once we've emailed
-          you. You can also cancel it on the page you see right after sending, which deletes them at once.
+          If the delivery service is down, we try again for a few hours. If it still fails, or an office's form rejects your message,
+          we may hold it for up to {HOLD_DAYS} days to try again. We encrypt the message and the details needed to send it
+          (your name, address, email and phone number). You can cancel a waiting message on the page you see right after sending.
+          That receipt lasts a few hours. Cancelling deletes the encrypted copy right away. Otherwise, we delete it after we
+          email you the outcome. If the email fails, we keep the copy for about three more days to retry the email.
         </li>
         <li>
           We publish only totals, such as how many people wrote to an office or about a topic each week, by state or district.
           These never include names, message text or anything else that identifies you. They include messages sent through the
           earlier version of Democracy.io, counted the same way.
+          We also publish a monthly report on what people are asking Congress for, made from the same kind of totals.
+          We compare letters with each other on our own servers to tell organized campaigns from letters people write themselves.
         </li>
         <li>We store a one-way hash of your IP address to stop abuse. We can't turn it back into your IP address.</li>
       </ul>
 
       <h2>AI features</h2>
+      <p>
+        After you send a letter, an AI model reads it, through OpenRouter, to sort it by topic and by what it asks Congress
+        to do, such as voting for or against a bill. We keep that label with our record of the letter and use it in totals.
+        We also show the model labels it has used before, so similar letters get the same one. We ask providers not to store it or train on it.
+      </p>
       <p>
         Topic suggestions, "Find your words" and moderation send text to an AI model through OpenRouter. What you write or dictate in "Find
         your words" (or your draft, if you ask for suggestions on it) is sent with the names of the legislators you're writing to. It is
@@ -93,7 +102,7 @@ export default function Privacy() {
         <li>
           We don't link guest messages to an account unless you choose to save them from the receipt in the same browser.
           A cookie keeps a random reference and the message IDs for each send. After saving, your account ID replaces the
-          message IDs in the cookie. If you send the same letter again within an hour, the cookie also keeps a keyed
+          message IDs in the cookie. If we recognize a repeat send, the cookie also keeps a keyed
           fingerprint of the email address on it, so only an account with that address can save it. The cookie can last up to 7 hours after your last send. You have 6 hours to start saving,
           plus an hour to finish signing in. When you save a message this way, the sign-in email and our sign-in records
           carry only that random reference, not the message IDs.
@@ -133,6 +142,22 @@ export default function Privacy() {
       <p>
         We count visits with Cloudflare Web Analytics, which sets no cookies and doesn't follow you to other sites. It sees which pages
         are opened and how fast they load.
+      </p>
+      <p>
+        We also use Google Analytics to count visits to our public pages. It doesn't run on pages where you write, send or copy
+        a letter, sign in or manage your account. It doesn't run in forms embedded on other sites.
+      </p>
+      <p>
+        Google gets which public pages you opened, how long you stayed and which site or link sent you.
+        If a campaign is published and we've approved it, we tell Google which campaign page you opened.
+        We report other public campaigns only as "a campaign".
+        Google also gets your browser and device details and your IP address. It uses your IP address to work out your rough location.
+      </p>
+      <p>
+        Google Analytics sets cookies that last up to two years so it can tell a return visit from a new one.
+        Its advertising features are off. We load it in a separate, empty frame and tell it only the things listed here,
+        so what you type is never sent to it.{" "}
+        <a href="https://policies.google.com/technologies/partner-sites">How Google uses this information</a>.
       </p>
 
       <h2>Your choices</h2>

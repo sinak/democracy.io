@@ -8,10 +8,12 @@
  * Each image is drawn once per version and kept in Cloudflare's cache.
  */
 import { createElement, type ReactElement } from "react";
+import { getReport } from "~/lib/reports.server";
 import { hasEnded } from "~/lib/campaign-end";
 import { waitUntil } from "cloudflare:workers";
 import { captureException } from "@sentry/cloudflare";
 import { stateBySlug } from "@dio/core";
+import { monthName } from "~/components/report";
 import type { Route } from "./+types/og";
 import { env, siteUrl } from "~/lib/config.server";
 import { getCampaignBySlug, campaignCount, publicOrganizer } from "~/lib/campaigns.server";
@@ -20,6 +22,7 @@ import { getLegislatorData } from "~/lib/legislators.server";
 import { legislatorCardText } from "~/lib/legislator-page";
 import {
   SITE_CARDS,
+  reportImageLine,
   campaignHasImage,
   campaignImageFields,
   campaignImageVersion,
@@ -51,6 +54,15 @@ const KEY = /^[A-Za-z0-9-]{1,100}$/;
 
 async function findCard(kind: string, key: string): Promise<Found> {
   switch (kind) {
+    case "report": {
+      const report = await getReport(env.DB, key);
+      if (!report) return null;
+      const { headline, dek } = report;
+      return {
+        key, version: ogVersion(key, headline, reportImageLine(dek)), cacheControl: SHORT,
+        draw: async () => ({ card: createElement(SiteCard, { report: true, eyebrow: "Monthly report · " + monthName(key), headline, sub: reportImageLine(dek) }) }),
+      };
+    }
     case "site": {
       if (!Object.hasOwn(SITE_CARDS, key)) return null;
       const c = SITE_CARDS[key as SiteCardKey];
@@ -151,10 +163,10 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
 
   try {
-    // Images that can't be taken down (everything but campaigns): a stored copy for the ?v asked
+    // Images that can't be taken down (everything but campaigns and reports): a stored copy for the ?v asked
     // for answers without a database lookup. Only versions we drew ourselves are ever stored.
     const v = new URL(request.url).searchParams.get("v");
-    if (cache && v && /^[a-z0-9]{1,10}$/.test(v) && kind !== "campaign") {
+    if (cache && v && /^[a-z0-9]{1,10}$/.test(v) && kind !== "campaign" && kind !== "report") {
       const hit = await cache.match(cacheKeyFor(kind, m[1], v)).catch(() => undefined);
       if (hit) return pngResponse(await hit.arrayBuffer(), hit.headers.get("Cache-Control") ?? LONG, head);
     }

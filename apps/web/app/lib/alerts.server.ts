@@ -1,8 +1,12 @@
 // Email alerts to ADMIN_EMAIL from the hourly job:
 // - OpenRouter spending passed 80% of the key's limit (once per limit period)
-// - deliveries are failing or stuck (production only, at most every 6 hours)
+// - deliveries are failing or stuck, or a route recovered (production only)
 // Messages hold counts only, never names, addresses or message text.
+import { noFormOffice, ownSenderOffice } from "@dio/core";
 import { senderAddress } from "./email-address";
+import { CANCELLED_PREFIX } from "./held-letters.server";
+import { getLegislatorData } from "./legislators.server";
+import { CATEGORY, TEST_SUBJECT } from "./send-health.server";
 
 export interface AlertEnv {
   DB: D1Database;
@@ -19,6 +23,8 @@ export const ALERT_RULES = {
   windowHours: 2,
   minAttempts: 5,
   failShare: 0.8,
+  routeMin: 3,
+  routeHours: 4,
   stuckAfterMinutes: 60,
   minStuck: 3,
   repeatHours: 6,
@@ -53,9 +59,9 @@ export async function deliveryHealth(db: D1Database, now = Date.now()): Promise<
          sum(CASE WHEN submitted_at >= ? AND delivery_status IN ('success', 'queued_an', 'error') THEN 1 ELSE 0 END) AS attempts,
          sum(CASE WHEN submitted_at >= ? AND delivery_status = 'error' THEN 1 ELSE 0 END) AS failures,
          sum(CASE WHEN delivery_status = 'queued' AND submitted_at < ? THEN 1 ELSE 0 END) AS stuck
-       FROM message_submissions WHERE submitted_at >= ?`,
+       FROM message_submissions WHERE submitted_at >= ? AND coalesce(delivery_error, '') NOT LIKE ?`,
     )
-    .bind(since, since, stuckBefore, dayAgo)
+    .bind(since, since, stuckBefore, dayAgo, `${CANCELLED_PREFIX}%`)
     .first<{ attempts: number | null; failures: number | null; stuck: number | null }>();
   return { attempts: r?.attempts ?? 0, failures: r?.failures ?? 0, stuck: r?.stuck ?? 0 };
 }
@@ -82,20 +88,158 @@ export async function openRouterSpend(
   return { usage: periodUsage ?? d.usage ?? 0, limit: d.limit, reset: d.limit_reset ?? null };
 }
 
-async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number): Promise<boolean> {
+export function productionSite(env: AlertEnv) {
+  return /^https:\/\/(www\.)?democracy\.io\/?$/.test(env.SITE_URL ?? "");
+}
+
+export async function sendOnce(env: AlertEnv, key: string, subject: string, text: string, repeatAfterHours?: number, now = Date.now()): Promise<boolean> {
   if (!env.ADMIN_EMAIL || !env.EMAIL) return false;
-  const last = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(key).first<{ sent_at: string }>();
-  if (last && (repeatAfterHours === undefined || Date.now() - Date.parse(last.sent_at) < repeatAfterHours * 3600_000)) return false;
+  const at = new Date(now).toISOString();
+  const before = repeatAfterHours === undefined ? null : new Date(now - repeatAfterHours * 3600_000).toISOString();
+  // Claim before sending. Two overlapping cron invocations can't both win.
+  const claim = await env.DB.prepare(`INSERT INTO alert_log (key, sent_at) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at WHERE alert_log.sent_at <= ?`)
+    .bind(key, at, before).run();
+  if (!claim.meta.changes) return false;
   await env.EMAIL.send({
     to: env.ADMIN_EMAIL,
     from: senderAddress(env.EMAIL_FROM ?? "Democracy.io <hello@democracy.io>"),
     subject,
     text,
+  }).catch(async (error) => {
+    await env.DB.prepare("DELETE FROM alert_log WHERE key=? AND sent_at=?").bind(key, at).run();
+    throw error;
   });
-  await env.DB.prepare("INSERT INTO alert_log (key, sent_at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at")
-    .bind(key, new Date().toISOString())
-    .run();
   return true;
+}
+
+// Long enough to stop an overlapping run. The weekly job runs 17 minutes before an hourly one.
+const RECOVERY_GAP_HOURS = 0.25;
+
+const ROUTES = { house: "House delivery via Phantom", senate: "Senate delivery via Phantom", sender: "Delivery through our sender" };
+const EXCLUDED = new Set([
+  "no_form", "no_form_definition", "captcha_retry", "captcha_required", "captcha_failed",
+  "missing_fields", "missing_topic", "over_limit",
+]);
+
+interface Attempt {
+  office: string;
+  at: string;
+  status: string;
+  category: string;
+  error: string | null;
+}
+
+function failureType({ category, error }: Attempt) {
+  const code = error?.match(/^(Relay returned|Sender returned|HTTP|Form lookup returned) ([45]\d\d)\b/);
+  if (code) {
+    if (code[1] === "Sender returned") return `HTTP ${code[2]} from our sender`;
+    // The relay answers 502 when it can't reach Phantom; Cloudflare answers 52x and 530 when it can't reach the relay.
+    if (code[2] === "502" || /^5[23]/.test(code[2])) return `HTTP ${code[2]} from the relay`;
+    return `HTTP ${code[2]} from Phantom`;
+  }
+  if (category === "submitted_unconfirmed") return "No confirmation";
+  if (category === "relay") return "Could not reach the sending service";
+  if (category === "form_fill") return "Could not fill out the office form";
+  if (category === "bot_wall") return "The office blocked automated visits";
+  return "Other delivery error";
+}
+
+function routeProblem(route: keyof typeof ROUTES, rows: Attempt[], windows: string[]) {
+  for (const start of windows) {
+    const recent = rows.filter(r => r.at >= start);
+    if (recent.length < ALERT_RULES.routeMin) continue;
+    if (recent.some(r => r.status === "success" || r.status === "queued_an")) return null;
+
+    const offices = new Set(recent.map(r => r.office)).size;
+    if (route !== "sender" && offices < 2) continue;
+    const reasons = new Map<string, number>();
+    for (const row of recent) {
+      const reason = failureType(row);
+      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+    }
+    const errors = [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([reason, n]) => `${reason} (${n})`);
+    const when = start.slice(0, 16).replace("T", " ");
+    const count = `${recent.length} of ${recent.length} letters to ${offices} office${offices === 1 ? "" : "s"}`;
+    return { start, text: `Since ${when} UTC, ${count} failed or weren't confirmed, and some may still be retried.\n${errors.join("\n")}` };
+  }
+  return null;
+}
+
+async function routeAlert(env: AlertEnv, route: keyof typeof ROUTES, rows: Attempt[], windows: string[]): Promise<boolean> {
+  const label = ROUTES[route];
+  const key = `delivery-${route}`;
+  const active = `${key}-since`;
+  const problem = routeProblem(route, rows, windows);
+  if (problem) {
+    // An overlapping run may have just reported a recovery these rows are too old to show.
+    const recovered = await env.DB.prepare("SELECT 1 FROM alert_log WHERE key = ? AND sent_at > ?")
+      .bind(`${key}-recovered`, new Date(Date.now() - RECOVERY_GAP_HOURS * 3600_000).toISOString()).first();
+    if (recovered) return false;
+    // Only a letter written since the latest failures can show the route works again.
+    // Move an alerted outage's start first, in case this email fails.
+    const mark = () => env.DB.prepare(`INSERT INTO alert_log (key, sent_at) SELECT ?1, ?2
+      WHERE EXISTS (SELECT 1 FROM alert_log WHERE key IN (?1, ?3)) ON CONFLICT(key) DO UPDATE SET sent_at = excluded.sent_at`)
+      .bind(active, problem.start, key).run();
+    await mark();
+    if (!await sendOnce(env, key, `Democracy.io: ${label} is failing`, `${label}\n${problem.text}`, ALERT_RULES.repeatHours)) return false;
+    await mark();
+    return true;
+  }
+
+  const start = await env.DB.prepare("SELECT sent_at FROM alert_log WHERE key = ?").bind(active).first<string>("sent_at");
+  if (!start || !rows.some(r => r.status === "success" && r.at >= start)) return false;
+  if (!await sendOnce(env, `${key}-recovered`, `Democracy.io: ${label} is working again`, `${label} resumed. At least one letter got through.`, RECOVERY_GAP_HOURS)) return false;
+  // Forget this outage, so a new one is reported at once.
+  await env.DB.prepare("DELETE FROM alert_log WHERE key IN (?, ?)").bind(active, key).run();
+  return true;
+}
+
+async function routeAlerts(env: AlertEnv) {
+  const now = Date.now();
+  const since = (hours: number) => new Date(now - hours * 3600_000).toISOString();
+  const windows = Array.from({ length: ALERT_RULES.routeHours }, (_, i) => since(i + 1));
+  // Retries keep the original submission time. Only the latest older success per office matters.
+  // Use the time index so SQLite doesn't scan every success even with no active outage.
+  const { results } = await env.DB.prepare(
+    `SELECT bioguide_id AS office, submitted_at AS at, delivery_status AS status,
+            CASE WHEN delivery_status IN ('success', 'queued_an') THEN 'none' ELSE ${CATEGORY} END AS category,
+            substr(delivery_error, 1, 40) AS error
+       FROM message_submissions INDEXED BY message_submissions_submitted_at_idx
+      WHERE submitted_at BETWEEN ?1 AND ?2 AND ltrim(subject) NOT LIKE ?3
+        AND delivery_uid IS NULL
+        AND (delivery_status IN ('success', 'queued_an')
+          OR (coalesce(delivery_error, '') NOT LIKE ?4 AND
+             (delivery_status = 'error' OR (delivery_status = 'queued' AND delivery_error IS NOT NULL))))
+      UNION ALL
+     SELECT bioguide_id, max(submitted_at), 'success', 'none', NULL
+       FROM message_submissions INDEXED BY message_submissions_submitted_at_idx
+      WHERE submitted_at >= (SELECT min(sent_at) FROM alert_log WHERE key LIKE 'delivery-%-since')
+        AND submitted_at < ?1 AND ltrim(subject) NOT LIKE ?3
+        AND delivery_uid IS NULL AND delivery_status = 'success'
+      GROUP BY bioguide_id`,
+  ).bind(since(ALERT_RULES.routeHours), since(0), TEST_SUBJECT, `${CANCELLED_PREFIX}%`).all<Attempt>();
+  if (!results.length) return false;
+  const { index } = await getLegislatorData();
+  const attempts: Record<keyof typeof ROUTES, Attempt[]> = { house: [], senate: [], sender: [] };
+  for (const row of results) {
+    if (noFormOffice(row.office) || EXCLUDED.has(row.category)) continue;
+    if (row.status === "queued" && !/^(Relay|Sender) (returned|unreachable)\b/.test(row.error ?? "")) continue;
+    const route = ownSenderOffice(row.office) ? "sender" : index.byBioguideId(row.office)?.chamber;
+    // Our sender often can't tell. From Phantom it means a timeout or an odd answer, so a whole route of them is an outage.
+    if (route === "sender" && row.category === "submitted_unconfirmed") continue;
+    if (route) attempts[route].push(row);
+  }
+
+  let sent = false;
+  const errors: unknown[] = [];
+  for (const route of Object.keys(ROUTES) as (keyof typeof ROUTES)[]) {
+    if (!attempts[route].length) continue;
+    // One route's failed email mustn't hide another route's outage.
+    if (await routeAlert(env, route, attempts[route], windows).catch(err => void errors.push(err))) sent = true;
+  }
+  if (errors.length) throw errors[0];
+  return sent;
 }
 
 function periodKey(reset: string | null, now = new Date()): string {
@@ -108,7 +252,7 @@ function periodKey(reset: string | null, now = new Date()): string {
 
 export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch): Promise<{ spend: boolean; delivery: boolean }> {
   const site = env.SITE_URL ?? "";
-  const production = /^https:\/\/(www\.)?democracy\.io\/?$/.test(site);
+  const production = productionSite(env);
   let spend = false;
   const s = await openRouterSpend(env, fetchImpl).catch(() => null);
   if (s && s.usage >= ALERT_RULES.spendShare * s.limit) {
@@ -136,6 +280,7 @@ export async function checkAlerts(env: AlertEnv, fetchImpl: typeof fetch = fetch
         ALERT_RULES.repeatHours,
       );
     }
+    if (await routeAlerts(env)) delivery = true;
   }
   return { spend, delivery };
 }

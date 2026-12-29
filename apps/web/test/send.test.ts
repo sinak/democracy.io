@@ -389,6 +389,26 @@ describe("failures during a send", () => {
 });
 
 describe("validateSend", () => {
+  it("rejects a subject or name that cleaning leaves blank", () => {
+    const blank = "\u0000\u0085";
+    expect.soft(validateSend({ ...base, subject: blank })).toEqual(["Add a subject."]);
+    for (const field of ["firstName", "lastName"]) {
+      const sender = { ...base.sender, [field]: blank };
+      expect.soft(validateSend({ ...base, sender }), field).toEqual(["Add your first and last name."]);
+    }
+  });
+
+  it("rejects an email that cleaning would change even if the result is valid", () => {
+    const sender = { ...base.sender, email: base.sender.email.replace("@", "\u0000@") };
+    expect(validateSend({ ...base, sender })).toEqual(["Add a valid email address."]);
+  });
+
+  it("counts only the message that reaches the office", () => {
+    const message = "1".repeat(9) + "\u0000";
+    expect(validateSend({ ...base, message })).toEqual(["Write a message (at least a sentence)."]);
+    expect(validateSend({ ...base, message: message + "2" })).toEqual([]);
+  });
+
   it("explains what's missing in plain words", () => {
     expect(validateSend({ subject: "", message: "hi", recipients: [], sender: { firstName: "", lastName: "", email: "nope" } })).toEqual([
       "Choose at least one legislator.",

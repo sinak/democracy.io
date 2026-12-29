@@ -1,8 +1,9 @@
 // Each office uses one signed service, either our sender or the fixed-IP relay to Phantom.
-import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
+import { OWN_SENDER_OFFICES, ownSenderOffice, phantomHandsOff, cleanFormField, hasLengthOption, parseFormElements, signRelayRequest, type FormElement, type NoFormReason, type POTCMessage } from "@dio/core";
 import { fillFields, type OfficeFields } from "./office-fields";
 import { MAX_MESSAGE, MAX_SUBJECT } from "./constants";
 import { letterBody } from "./letter";
+import { phantomReason } from "./phantom-error";
 import type { AppEnv } from "./config.server";
 
 export interface RelayConfig {
@@ -26,8 +27,30 @@ export function pinSender(cfg: RelayConfig, id: string): RelayConfig {
 }
 
 export class RelayUnavailableError extends Error {
-  constructor(message: string, readonly retryable = true) {
+  constructor(message: string, readonly retryable = true, readonly outage?: "unreachable" | "server") {
     super(message);
+  }
+}
+
+const CONNECT_ERRORS = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ENETDOWN", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
+
+function timedOut(err: unknown) {
+  const name = (err as Error)?.name;
+  return name === "TimeoutError" || name === "AbortError";
+}
+
+async function readReply(res: Response) {
+  return res.json().catch(err => {
+    // A broken connection leaves the outcome unknown even after the headers arrived.
+    return err instanceof SyntaxError ? null : undefined;
+  });
+}
+
+function replyCode(text: string): string | undefined {
+  try {
+    return (JSON.parse(text) as { code?: string } | null)?.code;
+  } catch {
+    return undefined;
   }
 }
 
@@ -37,6 +60,8 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
   if (!service?.url || !service.secret || (own && service.secret.length < 32)) throw new RelayUnavailableError(own ? "Sender is not configured." : "Delivery relay is not configured.", false);
   const text = JSON.stringify(body);
   const headers = await signRelayRequest(service.secret, "POST", path, text);
+  const fill = !own && path === "/fill-out-form";
+  if (fill && (!URL.canParse(service.url) || !/^https?:\/\//i.test(service.url))) throw new RelayUnavailableError("Delivery relay is not configured.", false);
   let res: Response;
   try {
     res = await fetchImpl(new URL(path, service.url), {
@@ -46,10 +71,13 @@ async function relayPost(cfg: RelayConfig, own: boolean, path: string, body: unk
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`);
+    if (fill && timedOut(err)) throw err;
+    throw new RelayUnavailableError(`${name} unreachable: ${(err as Error).name}`, true, fill ? "server" : undefined);
   }
+  if (fill) return res;
   if (res.status >= 500 || (own && !res.ok)) {
-    throw new RelayUnavailableError(`${name} returned ${res.status}`, res.status >= 500 || res.status === 408 || res.status === 429);
+    const reason = own ? null : await res.text().then(phantomReason).catch(() => null);
+    throw new RelayUnavailableError(`${name} returned ${res.status}${reason ? ` (${reason})` : ""}`, res.status >= 500 || res.status === 408 || res.status === 429);
   }
   return res;
 }
@@ -266,8 +294,11 @@ function errorText(raw: { message?: unknown; error?: unknown } | null) {
 }
 
 async function deliveryResult(res: Response, bioguideId: string, ownOffices?: ReadonlySet<string>): Promise<DeliveryResult> {
-  const raw = ((await res.json().catch(() => null)) ?? {}) as Parameters<typeof toResult>[0];
-  if (ownSenderOffice(bioguideId, ownOffices)) {
+  const own = ownSenderOffice(bioguideId, ownOffices);
+  const reply = await readReply(res);
+  if (!own && reply === undefined) return { status: "error", error: "submitted_unconfirmed" };
+  const raw = (reply ?? {}) as Parameters<typeof toResult>[0];
+  if (own) {
     if (raw?.status === "success") return { status: "success" };
     const message = raw?.message;
     if (raw?.status === "error" && typeof message === "string" && (
@@ -278,6 +309,8 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
     throw new RelayUnavailableError("Sender unreachable: Invalid response");
   }
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: errorText(raw) ?? `HTTP ${res.status}` };
+  // An answer we can't read may have followed a submission.
+  if (res.ok && result.error === "unknown") return { status: "error", error: "submitted_unconfirmed" };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {
@@ -288,9 +321,30 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
 
 export async function fillOutForm(cfg: RelayConfig, msg: POTCMessage, submissionId: string, fetchImpl: typeof fetch = fetch): Promise<DeliveryResult> {
   const own = ownSenderOffice(msg.bio_id, cfg.ownOffices);
-  const body = own ? { ...msg, submission_id: submissionId } : msg;
-  const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
-  return deliveryResult(res, msg.bio_id, cfg.ownOffices);
+  const fields = { ...msg.fields };
+  for (const [field, value] of Object.entries(fields)) {
+    // The topic must still match the office's exact option value.
+    if (field !== "$TOPIC" && typeof value === "string") fields[field] = cleanFormField(field, value);
+  }
+  const body = own ? { ...msg, fields, submission_id: submissionId } : { ...msg, fields };
+  try {
+    const res = await relayPost(cfg, own, "/fill-out-form", body, fetchImpl);
+    if (!own && res.status >= 500) {
+      // A gateway gave up waiting: the letter may have been submitted.
+      if (res.status === 504 || res.status === 524) return { status: "error", error: "submitted_unconfirmed" };
+      const text = await res.text().catch(() => undefined);
+      // Phantom can return its own 502. Only a connection failure proves it never got the letter.
+      const code = res.status === 502 && text ? replyCode(text) : undefined;
+      const unreachable = res.status === 530 || CONNECT_ERRORS.has(code ?? "");
+      if (text === undefined || (code != null && !unreachable)) return { status: "error", error: "submitted_unconfirmed" };
+      const reason = phantomReason(text);
+      throw new RelayUnavailableError(`Relay returned ${res.status}${reason ? ` (${reason})` : ""}`, true, unreachable ? "unreachable" : "server");
+    }
+    return await deliveryResult(res, msg.bio_id, cfg.ownOffices);
+  } catch (err) {
+    if (!own && timedOut(err)) return { status: "error", error: "submitted_unconfirmed" };
+    throw err;
+  }
 }
 
 export async function fillOutCaptcha(
@@ -363,7 +417,7 @@ export function officeErrors(
     if (filled.length > MAX_MESSAGE) errors.push(`Shorten the message for ${o.name} to ${MAX_MESSAGE.toLocaleString("en-US")} characters after fields are filled in.`);
     const subjectLimit = form.elements.find((e) => e.value === "$SUBJECT")?.maxLength;
     const limit = Math.min(MAX_SUBJECT, subjectLimit ?? MAX_SUBJECT);
-    if (fillFields(subject, o.fields).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
+    if (cleanFormField("$SUBJECT", fillFields(subject, o.fields)).length > limit) errors.push(`Shorten the subject for ${o.name} to ${limit} characters.`);
     const max = messageMaxLength([form]);
     if (max !== null) {
       // What the office gets is longer than what they wrote: the greeting and signature count too.

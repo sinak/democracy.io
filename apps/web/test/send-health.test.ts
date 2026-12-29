@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRange, safeDetail, sendHealth, sourceLabel } from "../app/lib/send-health.server";
 import { bucketSlots, deliveredPct, verdict } from "../app/lib/send-health";
 import { deliveryHealth } from "../app/lib/alerts.server";
@@ -6,6 +6,8 @@ import { campaignStats } from "../app/lib/campaign-stats.server";
 import { refreshRecentCounts } from "../app/lib/send-counts.server";
 import { checkFormHealth, officeDeliveryStats } from "../app/lib/triage.server";
 import { freshDb, insertSubmission } from "./helpers/d1";
+
+vi.mock("cloudflare:workers", () => ({ env: {}, waitUntil() {} }));
 
 let db: D1Database;
 let dispose: () => Promise<void>;
@@ -305,6 +307,8 @@ describe("labels and verdicts", () => {
     expect(safeDetail("missing_fields", "Missing parameters ($PHONE, $NAME_PREFIX) for Jane Doe")).toBe("Missing: PHONE, NAME_PREFIX");
     expect(safeDetail("missing_fields", "Missing parameters ($PHONE) while processing payment handle $JANE_DOE")).toBe("Missing: PHONE");
     expect(safeDetail("relay", "Relay returned 502")).toBe("Status 502");
+    expect(safeDetail("relay", "Relay returned 500 (ECONNRESET)")).toBe("Status 500 (ECONNRESET)");
+    expect(safeDetail("relay", "Relay returned 500 (ECONNRESET extra)")).toBe("Status 500");
     expect(safeDetail("relay", "Relay unreachable: TypeError")).toBe("Unreachable");
     expect(safeDetail("other", "Jane Doe wrote: please vote no")).toBeNull();
     expect(sourceLabel("/write?c")).toBe("Democracy.io");

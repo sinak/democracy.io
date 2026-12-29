@@ -70,12 +70,15 @@ push again.
 list it, create it with `npx wrangler d1 create democracy-io-staging` and put the new ID in
 `apps/web/wrangler.jsonc` under `env.staging`.
 
-### 4. Optional: staging.democracy.io
+### 4. Optional: a custom domain
 
-`SITE_URL` for staging is `https://staging.democracy.io`, which is used in email links and
-canonical URLs. To serve that address, open the `democracy-io-staging` Worker in the
-Cloudflare dashboard → **Settings → Domains & Routes → Add → Custom domain** →
-`staging.democracy.io`. This only works if the democracy.io zone is on Cloudflare.
+`SITE_URL` for staging is `https://democracy-io-staging.waveform.workers.dev`, which is used in
+email links and other absolute links. To serve staging from another address, open the `democracy-io-staging` Worker in the
+Cloudflare dashboard → **Settings → Domains & Routes → Add → Custom domain**, then change
+`SITE_URL` under `env.staging` in `apps/web/wrangler.jsonc` to match.
+
+`staging.democracy.io` is not this Worker. It pointed at the legacy site on the droplet, which was
+turned off on 2026-12-28 (see [Rollback](production.md#rollback)).
 
 ## Things to know
 

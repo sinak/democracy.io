@@ -118,6 +118,16 @@ it("keeps US thousands separators in the initial write page character count", as
   expect(count).toMatch(/^0 of 1,\d{3} characters\.$/);
 });
 
+it("keeps the sender's address in an element of its own", async () => {
+  const request = new Request(`https://democracy.io/write?a=${address}`);
+  const data = await writeLoader({ request } as never);
+  const html = render(<Write {...({ loaderData: data } as ComponentProps<typeof Write>)} />);
+  // iPhones link a ZIP code like 02109-9998 as a phone number. React allows that only where the address is an
+  // element's whole content; beside other elements it rebuilds the page and drops what was typed (triage #94).
+  expect(data.address.label).toBe("test");
+  expect(html).toMatch(/<(\w+)[^>]*>test<\/\1>/);
+});
+
 it("previews the first office, sends both filled letters and emails the signed first letter", async () => {
   const request = new Request(`https://democracy.io/write?a=${address}&c=campaign-with-step`);
   const data = await writeLoader({ request } as never);

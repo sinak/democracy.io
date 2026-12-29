@@ -35,7 +35,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const outage = forms.results.find((f) => f.bioguide_id === "_ALL");
   const health = await sendHealth(env.DB, { range, includeTests, issues });
   const repo = env.TRIAGE_REPO && env.TRIAGE_GITHUB_TOKEN ? env.TRIAGE_REPO : null;
-  // Letters kept for broken forms (lib/held-letters.server.ts): counts by office, never their contents.
+  // Held letters (lib/held-letters.server.ts): counts by office, never their contents.
   const { index } = await getLegislatorData().catch(() => ({ index: null }));
   const held = (await heldSummary(env.DB)).map((h) => {
     const l = index?.byBioguideId(h.bioguide_id);
@@ -44,7 +44,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { ...health, repo, outage: outage ? { issue: outage.github_issue } : null, held };
 }
 
-/** "Try again now" for an office's held letters, after its form is fixed. */
+/** "Try again now" for an office's held letters, after delivery recovers. */
 export async function action({ request }: Route.ActionArgs) {
   const user = await requireUser(env.DB, request);
   if (!isAdmin(user, env.ADMIN_EMAIL)) throw new Response("Not found", { status: 404 });
@@ -61,7 +61,7 @@ export async function action({ request }: Route.ActionArgs) {
 
 type Data = Route.ComponentProps["loaderData"];
 
-/** Letters waiting for a broken form, by office, with a way to send them now once it's fixed. */
+/** Held letters by office. */
 function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
   const nav = useNavigation();
   const result = useActionData<typeof action>();
@@ -70,13 +70,13 @@ function HeldLetters({ d, timeZone }: { d: Data; timeZone: string }) {
   return (
     <section aria-labelledby="held-h">
       <h2 id="held-h" className="font-display text-2xl font-semibold">
-        Letters waiting for a form fix
+        Letters waiting for delivery
       </h2>
       <p className="mt-2 max-w-2xl text-[15px] text-muted">
-        When an office's form rejects a message, we keep it and try again: one letter per office after 6 hours, 12 hours, then daily, and the next
-        hour after anyone else's message to that office gets through. When one goes through, the rest follow and each sender gets an email. After{" "}
-        {HOLD_DAYS} days we stop and email them how to reach the office. Once a form fix is live, “Try again now” sends one letter at once. Until
-        they're delivered, these letters count as failed in the numbers above.
+        After a form error or delivery outage, we try one letter per office after 6 hours, then 12 hours, then daily.
+        If we couldn't connect, we try again in an hour. A confirmed delivery can start a retry sooner.
+        “Try again now” sends one letter. If it goes through, the rest follow. We stop after {HOLD_DAYS} days and email each
+        sender the outcome. Waiting letters count as failed above.
       </p>
       {d.held.length === 0 ? (
         <p className="mt-3 text-body">No letters are waiting.</p>

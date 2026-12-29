@@ -15,6 +15,8 @@
 	// OPENROUTER_API_KEY, SESSION_SECRET, IP_SALT, HERE_API_KEY. See docs/configuration.md.
 	"vars": {
 		"SITE_URL": "https://democracy.io",
+		// Public page counts, production only. Remove to turn off (docs/analytics.md).
+		"GA_MEASUREMENT_ID": "G-1MYD224GDE",
 		"RELAY_URL": "https://relay.democracy.io",
 		"EMAIL_FROM": "Democracy.io <hello@democracy.io>",
 		"OPENROUTER_MODEL": "openai/gpt-6-luna",
@@ -51,7 +53,7 @@
 				{ "binding": "DB", "database_name": "democracy-io-staging", "database_id": "357743a5-4113-4b8a-b8c4-eb02f80a104f", "migrations_dir": "migrations" }
 			],
 			"vars": {
-				"SITE_URL": "https://staging.democracy.io",
+				"SITE_URL": "https://democracy-io-staging.waveform.workers.dev",
 				"RELAY_URL": "https://relay.democracy.io",
 				"EMAIL_FROM": "Democracy.io staging <hello@democracy.io>",
 				"OPENROUTER_MODEL": "openai/gpt-6-luna",

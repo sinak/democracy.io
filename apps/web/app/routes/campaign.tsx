@@ -27,8 +27,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   if (!c) throw data(null, { status: 404 });
   const user = await getUser(env.DB, request);
   const isOrganizer = user?.id === c.organizer_user_id;
-  // Drafts and blocked campaigns are visible only to their organizer.
-  if (!isOrganizer && (c.status === "draft" || c.status === "disabled" || c.moderation_status === "blocked")) throw data(null, { status: 404 });
+  // Only the organizer can see drafts, disabled campaigns and blocked campaigns.
+  const isPublic = c.status !== "draft" && c.status !== "disabled" && c.moderation_status !== "blocked";
+  if (!isOrganizer && !isPublic) throw data(null, { status: 404 });
   const [v, count, letters, all, issue, organizer, lastReview] = await Promise.all([
     currentVersion(env.DB, c),
     campaignCount(env.DB, c.id),
@@ -39,7 +40,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     isOrganizer ? env.DB.prepare("SELECT trigger FROM moderation_reviews WHERE item_type = 'campaign' AND item_id = ? ORDER BY created_at DESC LIMIT 1").bind(c.id).first<{ trigger: string }>() : null,
   ]);
   const url = new URL(request.url);
+  const named = c.status === "published" && c.moderation_status === "approved" && c.slug.toLowerCase() !== "campaign";
   return {
+    visit: !isPublic ? "skip" : named ? "named" : "grouped",
     c: {
       slug: c.slug,
       title: c.title,
@@ -183,7 +186,11 @@ export default function CampaignPage({ loaderData: d, actionData }: Route.Compon
     <Page>
       <JsonLd data={{ "@context": "https://schema.org", "@type": "WebPage", name: d.c.title, description: d.c.summary ?? undefined, url: `${SITE_URL}/c/${d.c.slug}` }} />
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-start gap-10 px-6 pt-10 pb-18">
-        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
+        <main
+          className="flex min-w-0 flex-[999_1_560px] flex-col gap-6"
+          data-visit-skip={d.visit === "skip" ? "" : undefined}
+          data-visit-campaign={d.visit === "named" ? d.c.slug : undefined}
+        >
           {d.isOrganizer && <OrganizerBar d={d} actionData={actionData} busy={nav.state === "submitting"} />}
           {d.issue && (
             <Link to={`/topics/${d.issue.slug}`} className="self-start rounded-md bg-tint px-2 py-1 text-[13px] font-semibold text-link no-underline">

@@ -15,7 +15,7 @@ for staging). Locally, copy `apps/web/.dev.vars.example` to `.dev.vars`; never c
 | `HERE_API_KEY` | Optional. HERE API key for street address suggestions as people type (Geocoding and Search v7 Autocomplete, called from `/api/address-suggest` so the key stays server-side). Base plan: 30,000 lookups a month free, then $0.83 per 1,000; `ADDRESS_SUGGEST_MONTHLY_LIMIT` caps the bill. Without it the street field is a plain text box. Not Mapbox Geocoding: its terms only allow results shown on a Mapbox map. |
 | `CONGRESS_API_KEY` | Optional. Free [Congress.gov API key](https://api.congress.gov/sign-up/) for "Recent bills" on the legislator pages. The hourly cron refreshes 60 members at a time into `member_bills`, each about once a day; pages only read that table. Without it no bills are shown. |
 | `OPENROUTER_API_KEY` | OpenRouter key for topic suggestions, the "Find your words" editor, issue tagging and moderation. Without it these fall back (keywords) or switch off. |
-| `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. Also derives a separate HMAC key for one-hour duplicate checks. At least 32 random characters. Rotating it signs everyone out, voids in-flight tokens and stops new sends from matching existing fingerprints. |
+| `SESSION_SECRET` | Signs address tokens, result tokens and sign-in sessions. Encrypts held letters and derives a separate HMAC key for duplicate checks. At least 32 random characters. Rotating it signs everyone out, voids in-flight tokens, makes existing holds unreadable and stops new sends from matching existing fingerprints. |
 | `IP_SALT` | Salt for hashing IP addresses before they're used for rate limits. IPs are never stored raw. |
 | `ADMIN_EMAIL` | Comma-separated emails that can open `/admin/sends`, `/admin/issues` and `/admin/feedback` and receive the weekly digest. Not secret, but kept out of the public repo. |
 | `TRIAGE_GITHUB_TOKEN` | Optional. Fine-grained GitHub token with Issues read/write on the private triage repo only. Feedback, errors and failing forms are filed there. See docs/feedback-loop.md. |
@@ -31,6 +31,8 @@ If either setting is missing, offices on the [own sender list](own-sender.md) fa
 | Name | Default | Notes |
 | - | - | - |
 | `SITE_URL` | `https://democracy.io` | Used in emails, canonical links and the MCP address shown on `/assistants`. |
+| `GA_MEASUREMENT_ID` | `G-1MYD224GDE` in production only | Google Analytics for public pages on the exact origin of `SITE_URL`. Remove to turn it off. See [Visit counts](analytics.md). |
+| `GA_DEV` | unset | Any origin other than `https://democracy.io` requires `1` to enable Google Analytics. The origin must still match `SITE_URL`. Stub the tag first as described in [Visit counts](analytics.md). |
 | `RELAY_URL` | `https://relay.democracy.io` | The fixed-IP relay in front of Phantom. |
 | `EMAIL_FROM` | `Democracy.io <hello@democracy.io>` | Must be a verified sender on the Cloudflare Email Sending domain. |
 | `OPENROUTER_MODEL` | `openai/gpt-6-luna` | Everyday model: questions, editor, topics, issue tagging, first-pass moderation, and topic news research. Chosen 2026-12-08 after `scripts/compare-models.ts`: the only model that passed every task, at about the same cost as Gemma 4 31B. |
@@ -59,6 +61,6 @@ If either setting is missing, offices on the [own sender list](own-sender.md) fa
 
 - `/mcp`: the remote MCP server (no auth). Rate limits: 300 requests per IP per hour; message preparation 20 per IP per hour, 3 per email per hour and 10 per email per day. Every prepared message needs the person's click on an emailed link.
 - `/admin/issues`: review AI-suggested issues. Only `ADMIN_EMAIL` accounts; everyone else gets a 404.
-- `/admin/sends`: whether messages reach Congress: delivered share against the period before, people/sends/office messages, a chart per hour, 4 hours, day or week (24 hours, 7, 30 or 90 days), failures grouped by reason and by office, where sends came from, and the latest 50 failed messages (no message text or sender details). Test sends (subject "TEST - please ignore…") are left out unless `?tests=1`. The hourly delivery alert email links here. Same access rule.
+- `/admin/sends`: whether messages reach Congress: delivered share against the period before, people/sends/office messages, a chart per hour, 4 hours, day or week (24 hours, 7, 30 or 90 days), failures grouped by reason and by office, where sends came from, and the latest 50 failed messages (no message text or sender details). Test sends (subject "TEST - please ignore…") are left out unless `?tests=1`. The hourly delivery alert links here. Phantom failures can show a recognized error code or exception alongside the HTTP status. See [production monitoring](production.md) for route alerts. Same access rule.
 - `/admin/feedback`: feedback, grouped errors and offices with failing forms (same access rule). Its "Send a test error" button sends one error from the Worker and one from the browser straight to Sentry.
 - `/api/diag`: the browser's Sentry reports, passed on to Sentry without the visitor's IP address. Only envelopes for our own DSN, at most 256 KB, 60 per IP per hour.

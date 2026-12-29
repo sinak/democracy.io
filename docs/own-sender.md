@@ -55,7 +55,7 @@ Only a confirmed success counts as delivered.
 | `GET /health` | HTTP 200 with `{"status":"ok"}`, or 503 during shutdown. The site's health page reports sender availability separately. |
 
 A letter already on hold keeps its retry schedule after an ordinary form
-failure. If the service is unavailable, the hold waits an hour without using
+failure. If our sender is unavailable, the hold waits an hour without using
 a form attempt. If an outcome email fails, only the email is retried.
 
 Success means the YAML's success text shows after the submit and wasn't on the page
@@ -66,8 +66,9 @@ Without such a step every letter to that office ends as `submitted_unconfirmed`.
 
 ## How the journal prevents duplicate letters
 
-For both delivery services, the Worker checks a one-hour fingerprint in
-D1 before contacting each office. Pressing Send again reuses the first
+For both delivery services, the Worker checks a fingerprint in D1 before
+contacting each office. It lasts an hour or until the letter leaves the
+queue and any active hold, whichever is later. Pressing Send again reuses the first
 submission ID and outcome unless delivery definitely failed. The Worker
 keeps recording the result for up to 30 seconds after a disconnect.
 

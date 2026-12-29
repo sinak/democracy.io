@@ -47,6 +47,7 @@ export function Hemicycle({ className = "" }: { className?: string }) {
 }
 
 interface RootData {
+  reports?: boolean;
   user: { signedIn: boolean } | null;
 }
 
@@ -63,7 +64,7 @@ export function SiteHeader({ children, minimal }: { children?: ReactNode; minima
   // Legislator profiles live at /senator/… and /representative/…, but belong to "Find your legislators".
   const inLegislators = /^\/(senator|representative)\//.test(useLocation().pathname);
   return (
-    <header className="relative z-10 border-b border-line bg-paper">
+    <header className="relative z-40 border-b border-line bg-paper">
       {/* First stop for keyboard users: jumps past the header to the page's content (Page's #content). */}
       <a
         href="#content"
@@ -172,6 +173,7 @@ const footerGroups: Array<{ heading: string; links: Array<{ label: string; to: s
 ];
 
 export function SiteFooter() {
+  const root = useRouteLoaderData("root") as RootData | undefined;
   return (
     <footer className="border-t border-line bg-sand">
       {/* Extra room at the bottom, so the floating Feedback button never covers a footer link. */}
@@ -193,6 +195,7 @@ export function SiteFooter() {
             <div key={group.heading}>
               <h2 className="mb-1 text-[12px] font-bold tracking-[0.14em] text-muted uppercase md:mb-2">{group.heading}</h2>
               <ul>
+                {root?.reports && group.heading === "About" && <li><Link to="/reports" className={footerLink}>Monthly reports</Link></li>}
                 {group.links.map((link) => (
                   <li key={link.to}>
                     {/^(https?|mailto):/.test(link.to) ? (
@@ -273,7 +276,7 @@ export function Breadcrumbs({ items }: { items: Array<{ label: string; to?: stri
 export function Steps({ current }: { current: 1 | 2 | 3 }) {
   const steps = ["Address", "Write", "Send"];
   return (
-    <ol className="relative flex w-[280px] max-w-full justify-between py-2" aria-label="Progress">
+    <ol className="relative isolate flex w-[280px] max-w-full justify-between py-2" aria-label="Progress">
       <span aria-hidden="true" className="absolute top-[21px] right-[30px] left-[30px] h-[2px] bg-line" />
       <span
         aria-hidden="true"

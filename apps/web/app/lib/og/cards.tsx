@@ -190,12 +190,12 @@ function Sub({ text, maxWidth, lines = 2, size = 30 }: { text: string; maxWidth?
 const TRUST = "Free · Nonpartisan · We never sell your data";
 
 /** Home and other pages without data of their own: a headline beside the chamber. */
-export function SiteCard({ eyebrow, headline, sub, width }: { eyebrow: string; headline: string; sub: string; width?: number }) {
+export function SiteCard({ eyebrow, headline, sub, width, report }: { eyebrow: string; headline: string; sub: string; width?: number; report?: boolean }) {
   return (
     <Frame
       art={
         <div style={{ display: "flex", position: "absolute", right: 64, bottom: 52 }}>
-          <Hemicycle width={420} opacity={0.9} />
+          <Hemicycle width={420} opacity={report ? 0.22 : 0.9} />
         </div>
       }
     >

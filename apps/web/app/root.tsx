@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   isRouteErrorResponse,
   Link,
   useLocation,
+  useMatches,
   useRouteLoaderData,
   Links,
   Meta,
@@ -18,15 +19,18 @@ import "./fonts.css";
 import publicSansLatin from "./fonts/public-sans-normal-latin.woff2?url";
 import sourceSerifLatin from "./fonts/source-serif-4-normal-latin.woff2?url";
 import { env } from "~/lib/config.server";
+import { hasReports } from "~/lib/reports.server";
 import { getUser } from "~/lib/auth.server";
 import { EARLY_ERROR_SCRIPT, installErrorReporter, reportError } from "~/lib/report-error";
 import { startSentry } from "~/lib/diag-client";
-import type { SentryBrowserConfig } from "~/lib/diag-client";
 import { sentryBrowserConfig } from "~/lib/sentry.server";
+import { measurementId } from "~/lib/visits.server";
+import { createVisits } from "~/lib/visits";
 import { FeedbackButton } from "~/components/feedback-button";
 import { useNonce } from "~/components/nonce";
 import { EmbedFrame, useEmbed } from "~/components/embed";
 import { embedStartHref, readEmbed } from "~/lib/embed";
+import { HYDRATION_URL_SCRIPT } from "~/lib/hydration-url";
 import { LEGACY_URL_SCRIPT } from "~/lib/legacy-urls";
 import { clearPageProblem, installFeedbackContext, notePageChange, notePageProblem, openFeedback } from "~/lib/feedback-context";
 
@@ -36,10 +40,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   // share images then come from this same deployment (production, staging or a PR preview).
   const site = new URL(request.url).origin;
   // Embedded pages never act as (or reveal) a signed-in visitor.
-  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site };
-  const user = await getUser(env.DB, request).catch(() => null);
+  if (readEmbed(new URL(request.url).searchParams)) return { user: null, sentry, site, visits: false };
+  const [user, reports] = await Promise.all([
+    getUser(env.DB, request).catch(() => null),
+    hasReports(env.DB).catch(() => false),
+  ]);
   // Only whether someone is signed in reaches every page; never the email.
-  return { user: user ? { signedIn: true } : null, sentry, site };
+  return { reports, user: user ? { signedIn: true } : null, sentry, site, visits: !!measurementId(request, env) };
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -53,8 +60,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const font = embedOptions?.font ?? "site";
   const preloadSans = font === "site" || font === "sans";
   const preloadSerif = font === "site";
+  const root = useRouteLoaderData<typeof loader>("root");
   // Public settings for the browser's error reporting (lib/diag-client.ts); absent when Sentry is off.
-  const sentry = useRouteLoaderData<{ sentry?: SentryBrowserConfig | null }>("root")?.sentry;
+  const sentry = root?.sentry;
+  // The script removes both attributes, so suppress the warning and keep props stable to avoid restoring them.
+  const [initial] = useState(() => ({ url: pathname + search, origin: root?.site }));
   // Inline scripts carry the response's CSP nonce (lib/csp.ts); only the server knows it, and browsers
   // hide it from the DOM, so hydration is told not to compare it.
   const nonce = useNonce();
@@ -63,7 +73,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        {/* Handle old hashes and stale imports before hydration (lib/legacy-urls.ts). */}
+        {/* iPhones link numbers that look like phone numbers while the page loads, such as the ZIP code 02109-9998.
+            React then rebuilds the page and drops what was typed (error 418). Our own tel: links still work. */}
+        <meta name="format-detection" content="telephone=no" />
+        {/* First: makes the address match this page before anything reads it (lib/hydration-url.ts). */}
+        <script
+          nonce={nonce}
+          data-url={initial.url}
+          data-origin={initial.origin}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: HYDRATION_URL_SCRIPT }}
+        />
+        {/* Handle legacy links, missing TextEncoderStream and stale imports before hydration. */}
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: LEGACY_URL_SCRIPT }} />
         {/* Holds errors from before our code runs, for lib/report-error.ts. */}
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: EARLY_ERROR_SCRIPT }} />
@@ -107,8 +128,35 @@ function useReporting() {
   useEffect(() => notePageChange(pathname), [pathname]);
 }
 
-export default function App() {
+// A 404 can delay App's first mount until after navigation.
+const landingPath = typeof window === "undefined" ? "" : window.location.pathname;
+
+// Keep the last public referrer and any block for the whole document, even
+// when the root error boundary replaces App and later hands back to it.
+let visits: ReturnType<typeof createVisits> | undefined;
+
+function useVisits(enabled: boolean) {
+  const { pathname, search } = useLocation();
+  // A campaign can change moderation status at the same URL.
+  const loaderData = useMatches().at(-1)?.loaderData;
+  useEffect(() => {
+    if (!enabled) return visits?.leave(pathname);
+    // Read the committed title and skip StrictMode's discarded first effect.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (document.querySelector("[data-visit-skip]")) return visits?.leave(pathname);
+      const campaign = document.querySelector("[data-visit-campaign]")?.getAttribute("data-visit-campaign");
+      visits ??= createVisits(landingPath);
+      visits.view(pathname, search, loaderData != null, campaign);
+    });
+    return () => { cancelled = true; };
+  }, [enabled, pathname, search, loaderData]);
+}
+
+export default function App({ loaderData }: Route.ComponentProps) {
   useReporting();
+  useVisits(loaderData.visits);
   // An embedded form has no Feedback button: it would float over the host site's page.
   const embed = useEmbed();
   return (
@@ -131,6 +179,8 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   const { pathname, search } = useLocation();
   const embed = useEmbed();
   useReporting();
+  // Back can land on a blocked campaign while this boundary is already mounted.
+  useEffect(() => visits?.leave(pathname), [pathname]);
   // Thrown errors and server errors (5xx) are logged; other 4xx pages aren't.
   const logged = !isRouteErrorResponse(error) || error.status >= 500;
   useEffect(() => {

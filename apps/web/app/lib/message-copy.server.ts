@@ -8,7 +8,7 @@ import { env, siteUrl } from "./config.server";
 import { signValue, verifyValue } from "./crypto.server";
 import { escapeHtml, sendEmail, simpleHtml } from "./email.server";
 import { heldStatusSql } from "./held-letters.server";
-import { notSentStatus, otherOffices, fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
+import { relayOutage, notSentStatus, otherOffices, fullCopyEmail, linkCopyEmail, type CopyRequest } from "./message-copy";
 import { getLegislatorData } from "./legislators.server";
 import { sessionSecret } from "./flow.server";
 
@@ -36,7 +36,7 @@ export interface MessageCopy {
   body: string;
   note: string;
   /** Each office and where its delivery stands now. */
-  offices: Array<{ name: string; status: string; phone?: string; contactUrl?: string }>;
+  offices: Array<{ name: string; status: string; outage?: boolean; phone?: string; contactUrl?: string }>;
   sentAt: string;
 }
 
@@ -67,14 +67,15 @@ export async function readCopy(token: string | null): Promise<MessageCopy | "mis
   }
   const needsContact = rows.some((r) => r.delivery_status === "submitted_unconfirmed" || notSentStatus(r.delivery_status));
   const members = needsContact ? await getLegislatorData().catch(() => null) : null;
-  // Leave Phantom-only copies as they were.
+  // Keep the original list for ordinary Phantom form errors.
   const hasSenderResult = needsContact || rows.some((r) => r.delivery_status === "error" &&
     (r.delivery_error === "no_form_definition" || r.delivery_error?.startsWith("Sender ") || ownSenderOffice(r.bioguide_id)));
   return {
     subject: first.subject ?? "",
     body: first.message_body!,
     note: otherOffices(
-      rows.filter((r) => r !== first && (!hasSenderResult || ["success", "queued", "queued_an", "held", "captcha_needed"].includes(r.delivery_status)))
+      rows.filter((r) => r !== first && r.delivery_status !== "cancelled" && !relayOutage(r.delivery_error)
+        && (!hasSenderResult || ["success", "queued", "queued_an", "held", "captcha_needed"].includes(r.delivery_status)))
         .map((r) => /^Dear ([^\n]+),\n/.exec(r.message_body ?? "")?.[1] ?? r.recipient_name ?? "")
         .filter(Boolean),
     ),
@@ -82,7 +83,7 @@ export async function readCopy(token: string | null): Promise<MessageCopy | "mis
       .filter((r) => r.recipient_name)
       .map((r) => {
         const l = members?.index.byBioguideId(r.bioguide_id);
-        return { name: r.recipient_name!, phone: l?.phone, contactUrl: l?.contactUrl ?? l?.website, status: r.delivery_status };
+        return { name: r.recipient_name!, phone: l?.phone, contactUrl: l?.contactUrl ?? l?.website, status: r.delivery_status, outage: relayOutage(r.delivery_error) };
       }),
     sentAt: first.submitted_at,
   };

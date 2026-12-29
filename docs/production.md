@@ -104,9 +104,12 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
 
 - **Bad release:** `npx wrangler rollback` in `apps/web` (with `CLOUDFLARE_ENV` unset), or run
   **Deploy production** with an older commit as `ref`.
-- **Back to the legacy site:** Workers → `democracy-io` → Settings → Domains & Routes → remove
-  both Custom Domains, then add proxied A records for `democracy.io` and `www` pointing to
-  209.38.77.171. Takes effect within a minute or two. Also take the two entries out of `routes`
+- **Back to the legacy site:** the legacy app has been off since 2026-12-28, so turn it back on
+  first: `ssh democracy-new 'bash /root/dio-legacy-restore.sh'` (backup of its config in
+  `/root/dio-legacy-off-20261228`). Its origin certificate expires on 2027-02-15 and may not have
+  renewed, so check it before switching. Then Workers → `democracy-io` → Settings → Domains &
+  Routes → remove both Custom Domains, then add proxied A records for `democracy.io` and `www`
+  pointing to 209.38.77.171. Takes effect within a minute or two. Also take the two entries out of `routes`
   in `wrangler.jsonc`, or the next deploy attaches them again.
 - **Database:** D1 Time Travel restores to any minute in the last 30 days:
   `npx wrangler d1 time-travel restore democracy-io --timestamp <ISO time>`.
@@ -120,12 +123,23 @@ democracy.io zone, or the Custom Domain step of **Deploy production** fails.
   `https://sender.democracy.io/health` separately and check `/admin/sends` for delivery errors.
 - **Scheduled jobs:** in production, each cron run checks in with a Sentry cron monitor (`hourly-jobs`, `weekly-digest`,
   workers/app.ts), so a run that never happens or hangs raises an alert. Staging doesn't check in.
-- **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when deliveries fail or get stuck, or OpenRouter
-  spending passes 80% (app/lib/alerts.server.ts).
+- **Deliveries and AI spend:** the hourly job emails ADMIN_EMAIL when OpenRouter spending passes 80%.
+  In production it also checks for widespread failures, a stuck queue and outages on each route
+  (House via Phantom, Senate via Phantom and our own sender).
+  It checks the last hour, adding an hour at a time up to four hours to find three letters
+  (and, for the House and Senate, two offices).
+  Three catches a slow night at one letter an hour while ignoring one or two isolated failures.
+  The route check skips test letters, cancellations, offices without forms, CAPTCHAs and missing fields.
+  It counts a queued letter only when the first send failed. A route alert requires every attempt
+  in the window to fail. For the House and Senate, the failures must affect at least two offices.
+  One office is enough for our sender. The job sends at most one outage email per route every six hours, unless it recovered in between.
+  A handoff to Action Network prevents an outage alert.
+  Only a confirmed success triggers the one-time recovery email.
 
 ## Security headers
 
 workers/app.ts adds HSTS (6 months, no subdomains or preload yet), COOP, and `Cache-Control: private, no-store` on
 pages whose URLs carry signed tokens. HTML pages get a nonce-based Content-Security-Policy from entry.server.tsx
 (app/lib/csp.ts); violations land in /admin/feedback as "CSP blocked …" errors via /api/csp-report. A new outside
-script, font, frame or fetch target needs an entry in app/lib/csp.ts, or browsers will block it.
+script, font, frame or fetch target on those pages needs an entry in app/lib/csp.ts, or browsers will block it.
+The [visit counter](analytics.md) has its own policy on `/visits-frame` only.

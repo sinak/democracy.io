@@ -3,6 +3,7 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/home.tsx"),
   route("health", "routes/health.ts"),
+  route("visits-frame", "routes/visits-frame.ts"),
   // Send flow
   route("write", "routes/write.tsx"),
   route("sent", "routes/sent.tsx"),
@@ -28,6 +29,11 @@ export default [
   // Topics
   route("topics", "routes/topics-index.tsx"),
   route("topics/:slug", "routes/topic.tsx"),
+  route("reports", "routes/reports.tsx"),
+  route("reports/:month.csv", "routes/report-csv.ts"),
+  route("reports/:month", "routes/report.tsx"),
+  route("admin/reports", "routes/admin.reports.tsx"),
+  route("admin/reports/:month", "routes/admin.report.tsx"),
   route("admin/issues", "routes/admin.issues.tsx"),
   route("admin/feedback", "routes/admin.feedback.tsx"),
   route("admin/sends", "routes/admin.sends.tsx"),

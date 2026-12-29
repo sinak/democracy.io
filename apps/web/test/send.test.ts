@@ -349,6 +349,22 @@ describe("failures during a send", () => {
     expect(out).toMatchObject({ status: "error", error: "error" });
   });
 
+  it("says Congress's system refused a letter only when Phantom gives no message at all", async () => {
+    const answers = [{ status: "error" }, { status: "error", message: "error" }, { status: "error", message: "Congress member with provided bio id not found" }];
+    const stored = [];
+    for (const answer of answers) {
+      const queued: QueuedDelivery[] = [];
+      const [out] = await sendMessages({ ...base, recipients: [base.recipients[1]] }, {
+        db, relay, defaultCampaignTag: "d", hold: { secret: SECRET }, queue: { send: async (b) => void queued.push(b) },
+        fetchImpl: fakeRelay({ K000397: () => json(answer) }),
+      });
+      expect(queued).toHaveLength(0);
+      stored.push(await db.prepare("SELECT delivery_error FROM message_submissions WHERE id = ?").bind(out.submissionId).first("delivery_error"));
+    }
+    expect(stored).toEqual(["cwc_refused", "error", "Congress member with provided bio id not found"]);
+    expect(await db.prepare("SELECT count(*) AS n FROM held_letters WHERE bioguide_id = 'K000397'").first("n")).toBe(0);
+  });
+
   it("keeps all three outcomes when only one office's write fails", async () => {
     await db.prepare(`CREATE TRIGGER reject_one BEFORE INSERT ON message_submissions
       WHEN NEW.bioguide_id = 'K000397' BEGIN SELECT RAISE(ABORT, 'write failed'); END`).run();

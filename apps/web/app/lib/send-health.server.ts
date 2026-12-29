@@ -38,6 +38,7 @@ export const CATEGORY = `CASE
   WHEN delivery_error = 'captcha_after_retry' THEN 'captcha_retry'
   WHEN delivery_error = 'captcha_required' THEN 'captcha_required'
   WHEN delivery_error = 'bot_wall' THEN 'bot_wall'
+  WHEN delivery_error = 'cwc_refused' THEN 'cwc_refused'
   WHEN delivery_error GLOB 'over_limit ($*)' THEN 'over_limit'
   WHEN delivery_error = 'no_form_definition' THEN 'no_form_definition'
   WHEN delivery_error = 'submitted_unconfirmed' THEN 'submitted_unconfirmed'
@@ -59,6 +60,7 @@ export const REASONS: Record<string, string> = {
   captcha_retry: "Retried later, and the office asked for a CAPTCHA with nobody there to solve it",
   captcha_required: NOT_SENT.captcha_required.note,
   bot_wall: "The office's website blocks automated visits",
+  cwc_refused: "Congress's message system refused it, with no reason",
   over_limit: "A field was too long for the office's form",
   no_form_definition: "Our sender has no form for this office",
   submitted_unconfirmed: "The office's website didn't confirm receipt",

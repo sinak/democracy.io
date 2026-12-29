@@ -335,6 +335,9 @@ async function deliveryResult(res: Response, bioguideId: string, ownOffices?: Re
   const result: DeliveryResult = res.ok ? toResult(raw) : { status: "error", error: errorText(raw) ?? `HTTP ${res.status}` };
   // An answer we can't read may have followed a submission.
   if (res.ok && result.error === "unknown") return { status: "error", error: "submitted_unconfirmed" };
+  // Phantom gives no message only when Congress's own intake system (CWC) rejects the letter, so nothing was delivered.
+  // It keeps the reason in its own log.
+  if (res.ok && result.error === "error" && raw.message === undefined && raw.error === undefined) return { status: "error", error: "cwc_refused" };
   // Only infer a handoff where Phantom's history shows six-hour batches.
   // Keep the raw response for audit. Retrying here risks a duplicate.
   if (result.status === "error" && FORM_FILL_ERROR.test(result.error ?? "") && phantomHandsOff(bioguideId, ownOffices)) {

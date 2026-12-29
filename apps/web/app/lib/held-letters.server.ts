@@ -666,7 +666,7 @@ export function heldStatusSql(m = ""): string {
   WHEN ${m}delivery_status = 'error' AND (${m}delivery_error = 'submitted_unconfirmed'
     OR ${m}delivery_error GLOB 'Sender unreachable:*'
     OR (${m}delivery_error GLOB 'Sender returned 5[0-9][0-9]' AND ${m}delivery_error != 'Sender returned 503')) THEN 'submitted_unconfirmed'
-  WHEN ${m}delivery_status = 'error' AND ${m}delivery_error IN ('captcha_required', 'bot_wall') THEN ${m}delivery_error
+  WHEN ${m}delivery_status = 'error' AND ${m}delivery_error IN ('captcha_required', 'bot_wall', 'cwc_refused') THEN ${m}delivery_error
   WHEN ${m}delivery_status = 'error' AND ${m}delivery_error = 'over_limit ($SUBJECT)' THEN 'subject_over_limit'
   WHEN ${m}delivery_status = 'error' AND ${m}delivery_error GLOB 'over_limit ($*)' THEN 'over_limit'
   WHEN ${m}delivery_status = 'error' AND EXISTS (SELECT 1 FROM held_letters h WHERE h.submission_id = ${m}id AND h.state IN ('waiting', 'queued', 'sending')) THEN 'held'

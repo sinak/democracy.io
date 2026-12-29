@@ -11,7 +11,7 @@ Production still runs the legacy stack from `master` (`frontend/` + `backend/`) 
   - `app/routes/`: route modules; register each in `app/routes.ts`
   - `workers/app.ts`: Worker entry
   - `wrangler.jsonc`: Worker config (`--env staging` for staging)
-- `apps/relay/`: Node service on the fixed-IP droplet. Forwards HMAC-signed requests to Action Network's Phantom (POTC). Only `/retrieve-form-elements`, `/fill-out-form` and `/fill-out-captcha` are allowed.
+- `apps/relay/`: Node service on the fixed-IP droplet. Forwards HMAC-signed requests to Action Network's Phantom (POTC). Only `/retrieve-form-elements`, `/fill-out-form`, `/fill-out-captcha` and `/letter-status` are allowed.
 - `apps/sender/` is the Playwright service for Senate forms Phantom can't fill. Its YAMLs live in `members/`. Route only offices listed in `packages/core/src/own-sender-offices.json` to it. See `docs/own-sender.md`.
 - `packages/form-filler/` runs the contact-congress form steps shared by the sender and `apps/form-check/`, the local form checker.
 - `packages/core/`: shared, Workers-safe domain logic (no Node-only APIs). Imported as `@dio/core`.

@@ -39,12 +39,13 @@ describe("sendHealth", () => {
   });
 
   it("separates sender failures and counts only returned lookup errors as relay failures", async () => {
-    for (const delivery_error of ["bot_wall", "over_limit ($MESSAGE)", "over_limit ($SUBJECT)", "no_form_definition", "Form lookup failed", "Form lookup returned 500"]) {
+    for (const delivery_error of ["bot_wall", "cwc_refused", "over_limit ($MESSAGE)", "over_limit ($SUBJECT)", "no_form_definition", "Form lookup failed", "Form lookup returned 500"]) {
       await insertSubmission(db, { delivery_status: "error", delivery_error, submitted_at: "2026-12-12T04:30:00.000Z" });
     }
     const { reasons } = await sendHealth(db, { range: "7d", now: NOW });
     expect(reasons).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "bot_wall", label: expect.stringContaining("blocks automated visits"), count: 1 }),
+      expect.objectContaining({ key: "cwc_refused", label: expect.stringContaining("Congress's message system"), count: 1 }),
       expect.objectContaining({ key: "over_limit", label: expect.stringContaining("too long"), count: 2 }),
       expect.objectContaining({ key: "no_form_definition", label: expect.stringContaining("no form"), count: 1 }),
       expect.objectContaining({ key: "relay", count: 1 }),

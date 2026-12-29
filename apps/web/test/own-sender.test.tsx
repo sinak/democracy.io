@@ -572,6 +572,18 @@ it("sends no copy for a plain Phantom error", async () => {
   expect(await signedInCopy([theirs], () => failure("error"))).toHaveLength(0);
 });
 
+it("tells the sender when Congress's system refused their letter", async () => {
+  const { deps } = services(() => Response.json({ status: "error" }));
+  const results = await sendMessages({ ...request(theirs), userId: "u1" }, deps);
+  const receipt = await receiptPage(await newReceipt(results, null, true));
+  for (const html of [receipt, await copyPage([results[0].submissionId])]) {
+    expect(html).toContain("Not sent");
+    expect(html).toContain("message system refused it");
+    expect(html).not.toMatch(/temporarily broken|didn't accept it|on its way/i);
+  }
+  expect((await messageHistory(db, "u1")).results[0].recipients).toContain("message system refused it");
+});
+
 it.each([
   [unconfirmed, unconfirmed, "didn't confirm it arrived"],
   ["captcha_required", "captcha_required", captchaNote],

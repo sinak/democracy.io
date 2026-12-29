@@ -16,6 +16,7 @@ const notSent = { text: "Not sent", tone: "text-danger" };
 export const NOT_SENT = {
   captcha_required: { ...notSent, note: "This office's form asks you to prove you're a person, which we can't do for you." },
   bot_wall: { ...notSent, note: "The office's website blocks automated visits, so we couldn't send your message." },
+  cwc_refused: { ...notSent, note: "Congress's message system refused it and didn't tell us why." },
   over_limit: { ...notSent, note: "Your message is too long for this office's form. Shorten it and send it again." },
   subject_over_limit: { ...notSent, note: "Your subject is too long for this office's form. Shorten it and send it again." },
 };

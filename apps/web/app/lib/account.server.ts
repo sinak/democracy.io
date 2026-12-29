@@ -18,6 +18,7 @@ export function messageHistory(db: D1Database, userId: string) {
               group_concat(coalesce(recipient_name, bioguide_id) || CASE lower(status)
                 WHEN 'captcha_required' THEN ' (Not sent. ' || ? || ')'
                 WHEN 'bot_wall' THEN ' (not sent because the office blocks automated visits)'
+                WHEN 'cwc_refused' THEN ' (not sent because Congress''s message system refused it)'
                 WHEN 'over_limit' THEN ' (not sent because the message is too long)'
                 WHEN 'subject_over_limit' THEN ' (not sent because the subject is too long)'
                 WHEN 'submitted_unconfirmed' THEN ' (the office didn''t confirm it arrived)'

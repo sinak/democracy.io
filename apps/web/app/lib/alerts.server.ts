@@ -142,6 +142,7 @@ function failureType({ category, error }: Attempt) {
   if (category === "relay") return "Could not reach the sending service";
   if (category === "form_fill") return "Could not fill out the office form";
   if (category === "bot_wall") return "The office blocked automated visits";
+  if (category === "cwc_refused") return "Congress's message system refused the letters";
   return "Other delivery error";
 }
 

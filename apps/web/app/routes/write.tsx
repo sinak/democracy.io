@@ -488,6 +488,12 @@ export default function Write({ loaderData, actionData }: Route.ComponentProps) 
     const first = read("firstName");
     const last = read("lastName");
     if (first !== undefined || last !== undefined) setNames((was) => ({ first: first ?? was.first, last: last ?? was.last }));
+    // So do a subject and message. Not on a campaign: Back could restore an older letter the organizer has since
+    // changed, and it would send as if it were the new one.
+    if (d.campaign) return;
+    setSubject((was) => read("subject") ?? was);
+    setMessage((was) => messageRef.current?.value ?? was);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // The campaign letter, shown as written, is never typed over.
   useEffect(() => {
